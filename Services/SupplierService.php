@@ -488,9 +488,9 @@ class SupplierService
             $supplier['id_tipo_persona'] ?? 'F',
             $supplier['origen'] ?? 'Nacional'
         );
-        
+
         // 3. Obtener lo que ya subió
-        $uploaded = $this->expedienteModel->uploadedDocuments($supplierId);        
+        $uploaded = $this->expedienteModel->uploadedDocuments($supplierId);
         $uploadedIndexed = array_column($uploaded, null, 'tipo_documento');
 
         // 4. Cruzar información
@@ -530,13 +530,13 @@ class SupplierService
         // 5. Calcular progreso dinámico (misma lógica que calculateOnboardingProgress)
         $totalForCalculation = $requiredCount + $uploadedOptional;
         $totalApproved = $approvedRequired + $approvedOptional;
-        
+
         if ($totalForCalculation === 0) {
             $progress = 0;
         } else {
             $progress = round(($totalApproved / $totalForCalculation) * 100);
         }
-        
+
         return ServiceResponse::success([
             'documents' => $finalList,
             'progress' => $progress

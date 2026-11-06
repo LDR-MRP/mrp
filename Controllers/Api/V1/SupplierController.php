@@ -44,10 +44,23 @@ class SupplierController
      */
     public function uploadDocument(): string
     {
-       
-        $response = $this->supplierService->uploadDocument($this->request['auth_user']);
-        
-        return $this->apiResponse($response);
+        // Validar que el usuario esté autenticado
+        if (!isset($this->request['auth_user']) || empty($this->request['auth_user'])) {
+            return $this->apiResponse([
+                'status' => false,
+                'error' => 'No autorizado: Token de autenticación no proporcionado o inválido'
+            ], 401);
+        }
+
+        try {
+            $response = $this->supplierService->uploadDocument($this->request['auth_user']);
+            return $this->apiResponse($response);
+        } catch (\Exception $e) {
+            return $this->apiResponse([
+                'status' => false,
+                'error' => $e->getMessage()
+            ], 500);
+        }
     }
 
     /**
@@ -57,6 +70,7 @@ class SupplierController
     public function getDocuments(int $id): string
     {
         $response = $this->supplierService->documents($id);
+
         return $this->apiResponse($response);
     }
 
