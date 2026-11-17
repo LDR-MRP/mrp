@@ -78,6 +78,158 @@ class Inv_unidadesModel extends Mysql
                                                              FROM wms_movimientos_inventario_series ms2
                                                              WHERE ms2.id_numeros_serie = ns.id_numeros_serie)))))
                 ORDER BY i.descripcion, a.cve_almacen, ns.numero_serie";
-        return $this->select_all($sql);
+        return array_merge($this->select_all($sql), $this->selectUnidadesSinVin());
+    }
+
+    /**
+     * Almacenes cuyas unidades se controlan por existencia y no por VIN (XIAN y VELCEN):
+     * entran con movimientos de compra sin lote ni VIN generado.
+     */
+    public const ALMACENES_SIN_VIN = ['ALM-XIAN', 'ALM-VELCEN'];
+
+    /**
+     * Unidades sin VIN de los almacenes de ALMACENES_SIN_VIN: existencia del último
+     * movimiento vigente por producto y almacén, menos los VIN tatuados que ya tenga
+     * ahí (para no contarlos dos veces si después se les generan VINs). Se devuelve un
+     * renglón por unidad, con la misma forma que selectUnidades() y numero_serie
+     * 'SIN VIN', para que la pantalla y el reporte ejecutivo las cuenten igual.
+     */
+    public function selectUnidadesSinVin(): array
+    {
+        $claves = "'" . implode("','", self::ALMACENES_SIN_VIN) . "'";
+        $sql = "SELECT i.idinventario AS inventarioid,
+                       i.cve_articulo,
+                       i.descripcion,
+                       COALESCE(sl.cve_sublinea_producto, 'SIN SUBLINEA') AS sublinea,
+                       COALESCE(sl.descripcion, 'Sin sublínea') AS sublinea_desc,
+                       a.idalmacen AS almacenid,
+                       a.cve_almacen,
+                       a.descripcion AS almacen,
+                       " . self::PLANTA_SQL . " AS planta,
+                       " . self::PLANTA_NOMBRE_SQL . " AS planta_nombre,
+                       m.existencia - COALESCE(v.vins, 0) AS cantidad,
+                       DATE_FORMAT(m.fecha_movimiento, '%Y-%m-%d') AS fecha
+                FROM (SELECT inventarioid, almacenid, MAX(idmovinventario) AS idmov
+                      FROM wms_movimientos_inventario
+                      WHERE estado = 2
+                      GROUP BY inventarioid, almacenid) u
+                INNER JOIN wms_movimientos_inventario m ON m.idmovinventario = u.idmov
+                INNER JOIN wms_almacenes a ON a.idalmacen = u.almacenid
+                INNER JOIN wms_inventario i ON i.idinventario = u.inventarioid
+                LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
+                LEFT JOIN (SELECT inventarioid, almacenid, COUNT(*) AS vins
+                           FROM wms_numeros_series WHERE estado = '2'
+                           GROUP BY inventarioid, almacenid) v
+                       ON v.inventarioid = u.inventarioid AND v.almacenid = u.almacenid
+                " . self::SUBLINEA_JOIN . "
+                WHERE UPPER(TRIM(a.cve_almacen)) IN ($claves)
+                  AND i.tipo_elemento = 'P'
+                  AND i.estado = '2'
+                  AND m.existencia - COALESCE(v.vins, 0) > 0
+                ORDER BY i.descripcion, a.cve_almacen";
+        $out = [];
+        foreach ($this->select_all($sql) as $r) {
+            $n = (int) $r['cantidad'];
+            for ($k = 1; $k <= $n; $k++) {
+                $out[] = [
+                    'id_numeros_serie' => 'SV-' . $r['almacenid'] . '-' . $r['inventarioid'] . '-' . $k,
+                    'numero_serie'  => 'SIN VIN',
+                    'sin_vin'       => 1,
+                    'color'         => null,
+                    'inventarioid'  => $r['inventarioid'],
+                    'cve_articulo'  => $r['cve_articulo'],
+                    'descripcion'   => $r['descripcion'],
+                    'sublinea'      => $r['sublinea'],
+                    'sublinea_desc' => $r['sublinea_desc'],
+                    'almacenid'     => $r['almacenid'],
+                    'cve_almacen'   => $r['cve_almacen'],
+                    'almacen'       => $r['almacen'],
+                    'planta'        => $r['planta'],
+                    'planta_nombre' => $r['planta_nombre'],
+                    'en_transito'   => 0,
+                    'estado'        => '2',
+                    'anio'          => null,
+                    'referencia'    => null,
+                    'numero_motor'  => null,
+                    'vin_origen'    => null,
+                    'fecha'         => $r['fecha'],
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /** JOIN de sublínea (Ingeniería primero, luego wms_inventario_linea) para el alias i = wms_inventario. */
+    private const SUBLINEA_JOIN = "LEFT JOIN (SELECT id_inventario, MIN(id_sublineaproducto) AS idsub
+                           FROM ing_modelo_configuracion
+                           WHERE deleted_at IS NULL AND id_inventario IS NOT NULL
+                           GROUP BY id_inventario) cfg ON cfg.id_inventario = i.idinventario
+                LEFT JOIN (SELECT inventarioid, MIN(sublineaproductoid) AS idsub
+                           FROM wms_inventario_linea WHERE estado = 2
+                           GROUP BY inventarioid) il ON il.inventarioid = i.idinventario
+                LEFT JOIN wms_sublinea_producto sl ON sl.idsublineaproducto = COALESCE(cfg.idsub, il.idsub)";
+
+    /**
+     * Unidades en tránsito del Order delivery plan (wms_odp) por producto y mes de carga.
+     * No tienen entrada al inventario; regresa [] si el módulo aún no tiene tablas.
+     */
+    public function selectTransitoODP(): array
+    {
+        $t = $this->select("SELECT COUNT(*) AS n FROM information_schema.tables
+                            WHERE table_schema = DATABASE() AND table_name = 'wms_odp'");
+        if ((int) ($t['n'] ?? 0) === 0) {
+            return [];
+        }
+        return $this->select_all(
+            "SELECT o.inventarioid,
+                    i.cve_articulo,
+                    i.descripcion,
+                    COALESCE(sl.cve_sublinea_producto, 'SIN SUBLINEA') AS sublinea,
+                    COALESCE(sl.descripcion, 'Sin sublínea') AS sublinea_desc,
+                    DATE_FORMAT(o.mes_carga, '%Y-%m') AS mes,
+                    SUM(o.qty) AS qty
+             FROM wms_odp o
+             INNER JOIN wms_inventario i ON i.idinventario = o.inventarioid
+             " . self::SUBLINEA_JOIN . "
+             GROUP BY o.inventarioid, i.cve_articulo, i.descripcion, sublinea, sublinea_desc, mes"
+        );
+    }
+
+    /** Renglones del Order delivery plan agrupados por contrato (detalle de la vista En tránsito). */
+    public function selectTransitoContratos(): array
+    {
+        $t = $this->select("SELECT COUNT(*) AS n FROM information_schema.tables
+                            WHERE table_schema = DATABASE() AND table_name = 'wms_odp'");
+        if ((int) ($t['n'] ?? 0) === 0) {
+            return [];
+        }
+        return $this->select_all(
+            "SELECT o.inventarioid,
+                    COALESCE(o.contrato, '') AS contrato,
+                    COALESCE(o.modelo, '') AS modelo,
+                    COALESCE(DATE_FORMAT(o.eta_pod, '%Y-%m-%d'), o.eta_pod_txt, '') AS eta,
+                    COALESCE(o.status, '') AS status,
+                    DATE_FORMAT(o.mes_carga, '%Y-%m') AS mes,
+                    SUM(o.qty) AS qty
+             FROM wms_odp o
+             GROUP BY o.inventarioid, contrato, modelo, eta, status, mes
+             ORDER BY mes, contrato"
+        );
+    }
+
+    /** [inventarioid => nombre comercial de Ingeniería] de los productos tipo P. */
+    public function selectNombresComerciales(): array
+    {
+        $out = [];
+        foreach ($this->select_all(
+            "SELECT id_inventario, MIN(nombre_comercial) AS nombre
+             FROM ing_modelo_configuracion
+             WHERE deleted_at IS NULL AND id_inventario IS NOT NULL
+               AND nombre_comercial IS NOT NULL AND TRIM(nombre_comercial) <> ''
+             GROUP BY id_inventario"
+        ) as $r) {
+            $out[(int) $r['id_inventario']] = trim($r['nombre']);
+        }
+        return $out;
     }
 }
