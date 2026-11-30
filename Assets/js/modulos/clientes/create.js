@@ -2034,7 +2034,7 @@ function construirFilaContacto(contacto) {
         </td>
         <td class="text-nowrap" data-estado-correo-contacto></td>
         <td class="text-end text-nowrap">
-            <button type="button" class="btn btn-sm btn-soft-primary me-1 btn-enviar-acceso-contacto d-none"
+            <button type="button" class="btn btn-sm btn-soft-primary me-1 btn-enviar-acceso-contacto"
                 title="Generar contraseña temporal y enviar accesos" hidden>
                 <i class="ri-mail-send-line"></i>
             </button>
