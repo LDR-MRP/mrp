@@ -189,7 +189,7 @@
                         <!-- Aviso de recepción cerrada -->
                         <div class="alert alert-success d-none align-items-center gap-2" id="avisoCerrada">
                             <i class="ri-lock-line fs-18"></i>
-                            <div>Esta recepción está <strong>cerrada</strong>: todo el material fue recibido y la OC quedó cerrada. Solo es consulta.</div>
+                            <div>Esta recepción está <strong>cerrada</strong>: todo el material fue recibido y la OC quedó como <strong>recibida</strong> (Compras se encarga de cerrarla). Solo es consulta.</div>
                         </div>
 
                         <!-- Escáner -->

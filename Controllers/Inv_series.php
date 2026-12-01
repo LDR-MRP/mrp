@@ -615,7 +615,7 @@ class Inv_series extends Controllers
                  INNER JOIN wms_inventario i ON i.idinventario = s.inventarioid
                  LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
                  WHERE $where
-                 ORDER BY s.referencia, s.numero_serie",
+                 ORDER BY s.referencia, RIGHT(s.numero_serie, 6), s.numero_serie",
                 $params
             );
         }

@@ -1,6 +1,6 @@
 /* ==========================================================
    RECEPCIÓN DE MATERIALES (Inv_recepcion)
-   Flujo: OC en tránsito -> recepción parcial/total -> OC recibida_parcial / cerrada
+   Flujo: OC en tránsito -> recepción parcial/total -> OC recibida_parcial / recibida (Compras la cierra)
 ========================================================== */
 
 const RC = {
@@ -16,6 +16,7 @@ const ESTATUS_OC = {
   emitida: { t: "Emitida", c: "secondary" },
   en_transito: { t: "En tránsito", c: "warning" },
   recibida_parcial: { t: "Recibida parcial", c: "info" },
+  recibida: { t: "Recibida", c: "primary" },
   cerrada: { t: "Cerrada", c: "success" },
 };
 
@@ -590,7 +591,7 @@ async function guardarRecepcion() {
       return;
     }
 
-    await alertaModal("success", res.estatus_oc === "cerrada" ? "Recepción completa" : "Recepción parcial registrada", res.msg);
+    await alertaModal("success", res.estatus_recepcion === "cerrada" ? "Recepción completa" : "Recepción parcial registrada", res.msg);
     await cargarOrdenes(RC.compraid);
   } catch (err) {
     console.error(err);
