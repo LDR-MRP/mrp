@@ -75,13 +75,13 @@ class Ing_configuracionesModel extends Mysql
         // idénticas (decisión 22-oct-2026).
         $sql = "INSERT INTO ing_modelo_configuracion
             (id_sublineaproducto, tipo_origen, nombre_unidad, nombre_comercial, codigo_modelo, clave_vehicular,
-             peso_bruto, nivel_emisiones, id_motor, id_transmision, combustible, estado, version, version_unidad, paso_diferencial, created_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+             peso_bruto, nivel_emisiones, id_motor, id_transmision, combustible, id_tipo_motor_vin, id_tipo_vehiculo_vin, estado, version, version_unidad, paso_diferencial, created_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
         return $this->insert($sql, [
             $data['id_sublineaproducto'], $data['tipo_origen'], $data['nombre_unidad'], $data['nombre_comercial'],
             $data['codigo_modelo'], $data['clave_vehicular'], $data['peso_bruto'], $data['nivel_emisiones'],
-            $data['id_motor'], $data['id_transmision'], $data['combustible'], $data['estado'], $data['version'], $data['version_unidad'],
+            $data['id_motor'], $data['id_transmision'], $data['combustible'], $data['id_tipo_motor_vin'], $data['id_tipo_vehiculo_vin'], $data['estado'], $data['version'], $data['version_unidad'],
             $data['paso_diferencial'],
             $_SESSION['userData']['idusuario'] ?? null,
         ]);
@@ -93,16 +93,43 @@ class Ing_configuracionesModel extends Mysql
         $sql = "UPDATE ing_modelo_configuracion SET
             id_sublineaproducto = ?, tipo_origen = ?, nombre_unidad = ?, nombre_comercial = ?, codigo_modelo = ?,
             clave_vehicular = ?, peso_bruto = ?, nivel_emisiones = ?, id_motor = ?, id_transmision = ?,
-            combustible = ?, estado = ?, version = ?, version_unidad = ?, paso_diferencial = ?, updated_by = ?
+            combustible = ?, id_tipo_motor_vin = ?, id_tipo_vehiculo_vin = ?, estado = ?, version = ?, version_unidad = ?, paso_diferencial = ?, updated_by = ?
             WHERE id_configuracion = ?";
 
         return $this->update($sql, [
             $data['id_sublineaproducto'], $data['tipo_origen'], $data['nombre_unidad'], $data['nombre_comercial'],
             $data['codigo_modelo'], $data['clave_vehicular'], $data['peso_bruto'], $data['nivel_emisiones'],
-            $data['id_motor'], $data['id_transmision'], $data['combustible'], $data['estado'], $data['version'], $data['version_unidad'],
+            $data['id_motor'], $data['id_transmision'], $data['combustible'], $data['id_tipo_motor_vin'], $data['id_tipo_vehiculo_vin'], $data['estado'], $data['version'], $data['version_unidad'],
             $data['paso_diferencial'],
             $_SESSION['userData']['idusuario'] ?? null, $id,
         ]);
+    }
+
+    // TIPO DE VEHÍCULO DEL NIV (posición 4, cat_vin_tipo_vehiculo). Lo define
+    // Ingeniería; la captura del VIN base (Inv_captura_vin) lo toma de aquí.
+    public function selectTiposVehiculoVin()
+    {
+        return $this->select_all("SELECT id_tipo_vehiculo, caracter, descripcion, categoria, estatus_repuve, estado
+                                  FROM cat_vin_tipo_vehiculo ORDER BY caracter");
+    }
+
+    public function existeTipoVehiculoVinActivo(int $id): bool
+    {
+        return !empty($this->select("SELECT 1 AS ok FROM cat_vin_tipo_vehiculo WHERE id_tipo_vehiculo = ? AND estado = 1", [$id]));
+    }
+
+    // TIPO DE MOTOR DEL NIV (posición 6, cat_vin_tipo_motor). Es también el
+    // combustible: su clave_sku se guarda en "combustible" (entra al SKU).
+    public function selectTiposMotorVin()
+    {
+        return $this->select_all("SELECT id_tipo_motor, caracter, clave_sku, descripcion, estatus_repuve, estado
+                                  FROM cat_vin_tipo_motor ORDER BY caracter");
+    }
+
+    public function selectTipoMotorVin(int $id)
+    {
+        return $this->select("SELECT id_tipo_motor, caracter, clave_sku, descripcion, estado
+                              FROM cat_vin_tipo_motor WHERE id_tipo_motor = ?", [$id]);
     }
 
     // PASO DIFERENCIAL (16-oct-2026): obligatorio solo para el modelo
@@ -153,13 +180,19 @@ class Ing_configuracionesModel extends Mysql
                     t.modelo AS transmision_modelo,
                     tt.clave AS transmision_tipo,
                     t.numero_velocidades,
-                    t.descripcion AS transmision_descripcion
+                    t.descripcion AS transmision_descripcion,
+                    tv.caracter AS tipo_vehiculo_vin_caracter,
+                    tv.descripcion AS tipo_vehiculo_vin,
+                    tmv.caracter AS tipo_motor_vin_caracter,
+                    tmv.descripcion AS tipo_motor_vin
                 FROM ing_modelo_configuracion c
                 INNER JOIN wms_sublinea_producto s ON s.idsublineaproducto = c.id_sublineaproducto
                 INNER JOIN wms_linea_producto l ON l.idlineaproducto = s.lineaproductoid
                 LEFT JOIN ing_cat_motor m ON m.id_motor = c.id_motor
                 LEFT JOIN ing_cat_transmision t ON t.id_transmision = c.id_transmision
                 LEFT JOIN ing_cat_tipo_transmision tt ON tt.id_tipo_transmision = t.id_tipo_transmision
+                LEFT JOIN cat_vin_tipo_vehiculo tv ON tv.id_tipo_vehiculo = c.id_tipo_vehiculo_vin
+                LEFT JOIN cat_vin_tipo_motor tmv ON tmv.id_tipo_motor = c.id_tipo_motor_vin
                 LEFT JOIN wms_inventario wi ON wi.idinventario = c.id_inventario
                 WHERE c.id_configuracion = ? AND c.deleted_at IS NULL";
 

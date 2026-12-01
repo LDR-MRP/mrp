@@ -116,6 +116,8 @@ document.addEventListener("DOMContentLoaded", function () {
   cargarSelectSegmentos();
   cargarSelectMotores();
   cargarSelectTransmisiones();
+  cargarSelectTiposVehiculoVin();
+  cargarSelectTiposMotorVin();
 
   if (segmentoSelect) {
     segmentoSelect.addEventListener("change", function () {
@@ -170,6 +172,8 @@ document.addEventListener("DOMContentLoaded", function () {
     if (spanBtnText) spanBtnText.textContent = "REGISTRAR";
     if (idConfiguracionInput) idConfiguracionInput.value = "0";
     if (formConfiguraciones) formConfiguraciones.reset();
+    cargarSelectTiposVehiculoVin("");
+    cargarSelectTiposMotorVin("");
     if (sublineaSelect) {
       sublineaSelect.innerHTML = '<option value="">--Seleccione un segmento--</option>';
       sublineaSelect.disabled = true;
@@ -496,6 +500,49 @@ function cargarSelectTransmisiones() {
   };
 }
 
+// Catálogos del glosario VIN que se eligen en la configuración:
+//  - tipo de vehículo (posición 4, cat_vin_tipo_vehiculo)
+//  - tipo de motor / combustible (posición 6, cat_vin_tipo_motor; su clave entra al SKU)
+// Solo se listan los activos; al editar, si la configuración tiene uno
+// inactivo se agrega como opción para no perderlo.
+let catalogosVin = {};
+function cargarCatalogoVin(selector, endpoint, idCampo, valorSeleccionado, textoExtra) {
+  let sel = document.querySelector(selector);
+  if (!sel) return;
+  let pintar = function () {
+    let html = '<option value="">--Seleccione--</option>';
+    (catalogosVin[endpoint] || []).forEach(function (t) {
+      let activo = String(t.estado) === "1";
+      if (!activo && String(t[idCampo]) !== String(valorSeleccionado || "")) return;
+      let txt = t.caracter + " · " + t.descripcion + (textoExtra ? textoExtra(t) : "") +
+        (t.estatus_repuve === "PROPUESTA" ? " · Propuesta" : "") + (activo ? "" : " (inactivo)");
+      html += '<option value="' + t[idCampo] + '">' + txt.replace(/</g, "&lt;") + "</option>";
+    });
+    sel.innerHTML = html;
+    sel.value = valorSeleccionado || "";
+  };
+  if (catalogosVin[endpoint]) return pintar();
+  let request = new XMLHttpRequest();
+  request.open("GET", base_url + "/Ing_configuraciones/" + endpoint, true);
+  request.send();
+  request.onreadystatechange = function () {
+    if (request.readyState === 4 && request.status === 200) {
+      try { catalogosVin[endpoint] = JSON.parse(request.responseText) || []; } catch (e) { catalogosVin[endpoint] = []; }
+      pintar();
+    }
+  };
+}
+
+function cargarSelectTiposVehiculoVin(valorSeleccionado) {
+  cargarCatalogoVin("#id-tipo-vehiculo-vin-select", "getSelectTiposVehiculoVin", "id_tipo_vehiculo", valorSeleccionado);
+}
+
+function cargarSelectTiposMotorVin(valorSeleccionado) {
+  cargarCatalogoVin("#id-tipo-motor-vin-select", "getSelectTiposMotorVin", "id_tipo_motor", valorSeleccionado, function (t) {
+    return t.clave_sku ? " (" + t.clave_sku + ")" : " (sin clave SKU)";
+  });
+}
+
 // ------------------------------------------------------------------------
 // ESPECIFICACIONES (por configuración)
 // ------------------------------------------------------------------------
@@ -690,15 +737,10 @@ function fntEditInfo(idConfiguracion) {
     setFieldValue("#nombre-comercial-input", d.nombre_comercial || "");
     setFieldValue("#clave-vehicular-input", d.clave_vehicular || "");
     setFieldValue("#codigo-modelo-input", d.codigo_modelo || "");
-    // Registros anteriores pudieron guardarse con texto libre (ej. "Gasolina"): se agrega
-    // como opción temporal para no perder el dato al editar.
-    let selComb = document.querySelector("#combustible-input");
-    if (selComb) selComb.querySelectorAll("option[data-legacy]").forEach(function (o) { o.remove(); });
-    if (selComb && d.combustible && !Array.from(selComb.options).some(function (o) { return o.value === d.combustible; })) {
-      selComb.insertAdjacentHTML("beforeend", '<option value="' + String(d.combustible).replace(/"/g, "&quot;") + '" data-legacy="1">' + d.combustible + " (valor anterior)</option>");
-    }
-    setFieldValue("#combustible-input", d.combustible || "");
+    // Combustible = tipo de motor del glosario VIN (el código del SKU lo pone el servidor)
+    cargarSelectTiposMotorVin(d.id_tipo_motor_vin || "");
     setFieldValue("#peso-bruto-input", d.peso_bruto || "");
+    cargarSelectTiposVehiculoVin(d.id_tipo_vehiculo_vin || "");
     setFieldValue("#nivel-emisiones-input", d.nivel_emisiones || "");
     setFieldValue("#version-input", d.version || "");
     setFieldValue("#version-unidad-input", d.version_unidad || "");
@@ -851,8 +893,9 @@ function renderFichaTecnica(objData) {
   html += fichaFila("Nombre comercial", c.nombre_comercial);
   html += fichaFila("Código de modelo", c.codigo_modelo);
   html += fichaFila("Clave vehicular", c.clave_vehicular);
-  html += fichaFila("Combustible", c.combustible);
+  html += fichaFila("Tipo de motor / combustible", c.tipo_motor_vin ? c.tipo_motor_vin_caracter + " · " + c.tipo_motor_vin + (c.combustible ? " (" + c.combustible + ")" : "") : c.combustible);
   html += fichaFila("Peso bruto vehicular", c.peso_bruto, "kg");
+  html += fichaFila("Tipo de vehículo (NIV)", c.tipo_vehiculo_vin ? c.tipo_vehiculo_vin_caracter + " · " + c.tipo_vehiculo_vin : "");
   html += fichaFila("Nivel de emisiones", c.nivel_emisiones);
   html += fichaFila("Configuración", c.version);
   html += fichaFila("Versión", c.version_unidad);

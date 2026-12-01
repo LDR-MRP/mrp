@@ -299,17 +299,10 @@
                                     </div>
                                     <div class="col-lg-3 col-sm-6">
                                         <div class="mb-3">
-                                            <label class="form-label" for="combustible-input">COMBUSTIBLE</label>
-                                            <select class="form-select" id="combustible-input" name="combustible-input">
-                                                <option value="">Seleccione...</option>
-                                                <option value="DSL">DSL</option>
-                                                <option value="GSL">GSL</option>
-                                                <option value="CNG">CNG</option>
-                                                <option value="LNG">LNG</option>
-                                                <option value="EV">EV</option>
-                                                <option value="PHEV">PHEV</option>
-                                                <option value="MHEV">MHEV</option>
-                                                <option value="FCEV">FCEV</option>
+                                            <label class="form-label" for="id-tipo-motor-vin-select">TIPO DE MOTOR / COMBUSTIBLE</label>
+                                            <!-- Catálogo del glosario VIN (posición 6); su clave entra al SKU -->
+                                            <select class="form-select" id="id-tipo-motor-vin-select" name="id-tipo-motor-vin-select">
+                                                <option value="">--Seleccione--</option>
                                             </select>
                                         </div>
                                     </div>
@@ -322,19 +315,28 @@
                                 </div>
 
                                 <div class="row">
-                                    <div class="col-lg-4 col-sm-6">
+                                    <div class="col-lg-3 col-sm-6">
+                                        <div class="mb-3">
+                                            <label class="form-label" for="id-tipo-vehiculo-vin-select">TIPO DE VEHÍCULO (NIV)</label>
+                                            <select class="form-select" id="id-tipo-vehiculo-vin-select" name="id-tipo-vehiculo-vin-select">
+                                                <option value="">--Seleccione--</option>
+                                            </select>
+                                            <small class="text-muted">Posición 4 del VIN. La captura del VIN base lo toma de aquí.</small>
+                                        </div>
+                                    </div>
+                                    <div class="col-lg-3 col-sm-6">
                                         <div class="mb-3">
                                             <label class="form-label" for="nivel-emisiones-input">NIVEL DE EMISIONES</label>
                                             <input type="text" class="form-control" id="nivel-emisiones-input" name="nivel-emisiones-input" placeholder="Ej. EURO VI">
                                         </div>
                                     </div>
-                                    <div class="col-lg-4 col-sm-6">
+                                    <div class="col-lg-3 col-sm-6">
                                         <div class="mb-3">
                                             <label class="form-label" for="version-input">CONFIGURACIÓN</label>
                                             <input type="text" class="form-control" id="version-input" name="version-input" placeholder="4X4">
                                         </div>
                                     </div>
-                                    <div class="col-lg-4 col-sm-6">
+                                    <div class="col-lg-3 col-sm-6">
                                         <div class="mb-3">
                                             <label class="form-label" for="version-unidad-input">VERSIÓN</label>
                                             <input type="text" class="form-control" id="version-unidad-input" name="version-unidad-input" placeholder="Ej. V2" maxlength="50">

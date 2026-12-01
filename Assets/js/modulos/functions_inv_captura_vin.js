@@ -15,64 +15,54 @@ const NIV_SEG = {
 };
 
 let modelosNivCache = [];
+// Reglas de rango activas (posiciones 5, 7 y 8), de cat_vin_reglas_rango.
+// Son las mismas con las que el backend vuelve a calcular al guardar.
+let reglasVin = [];
 
 /* ---------------------------------------------------------------------
- * Reglas de cálculo (única fuente para la vista previa y la tabla)
+ * Reglas de cálculo (vista previa). El VIN base que se guarda lo arma
+ * el backend (VinBaseCalculadora) con estas mismas reglas.
  * ------------------------------------------------------------------- */
 
-// Categoría del tipo de vehículo → clasificación de distancia
-function clasificacionDistancia(categoria) {
-  if (!categoria) return "";
-  return categoria === "Automóvil" ? "AUTO" : "CAMION";
-}
+// Qué mide la posición 8 según el tipo de vehículo (cat_vin_tipo_vehiculo.medicion_pos8)
+const MEDICION_DISTANCIA = "DISTANCIA_EJES"; // milímetros
+const MEDICION_LONGITUD = "LONGITUD_TOTAL"; // metros
 
-function caracterPeso(peso) {
-  if (peso === "" || peso === null || isNaN(peso)) return "";
-  peso = parseFloat(peso);
-  if (peso < 3000) return "1";
-  if (peso < 10000) return "2";
-  if (peso < 20000) return "3";
-  return "4";
-}
-
-function caracterPotencia(hp) {
-  if (hp === "" || hp === null || isNaN(hp)) return "";
-  hp = parseFloat(hp);
-  if (hp <= 136) return "1";
-  if (hp <= 272) return "2";
-  if (hp <= 408) return "3";
-  return "4";
-}
-
-function caracterDistancia(distancia, clasificacion) {
-  if (distancia === "" || distancia === null || isNaN(distancia) || !clasificacion) return "";
-  distancia = parseFloat(distancia);
-
-  if (clasificacion === "AUTO") {
-    // milímetros
-    if (distancia <= 2000) return "E";
-    if (distancia <= 4500) return "F";
-    if (distancia <= 7000) return "G";
-    return "H";
+function reglaContiene(r, v) {
+  if (r.valor_min !== null && r.valor_min !== "") {
+    const min = parseFloat(r.valor_min);
+    if (+r.min_inclusivo === 1 ? v < min : v <= min) return false;
   }
-  // autobús / camión, metros
-  if (distancia <= 10) return "J";
-  if (distancia <= 15) return "L";
-  return "K";
+  if (r.valor_max !== null && r.valor_max !== "") {
+    const max = parseFloat(r.valor_max);
+    if (+r.max_inclusivo === 1 ? v > max : v >= max) return false;
+  }
+  return true;
+}
+
+// Carácter de la regla activa cuyo rango contiene al valor ("" si no hay)
+function caracterPorRegla(medicion, valor) {
+  if (valor === "" || valor === null || valor === undefined || isNaN(valor) || !medicion) return "";
+  const v = parseFloat(valor);
+  if (!(v > 0)) return "";
+  const r = reglasVin
+    .filter((x) => x.medicion === medicion && +x.estado === 1 && reglaContiene(x, v))
+    .sort((a, b) => +a.orden - +b.orden || +a.id_regla - +b.id_regla)[0];
+  return r ? String(r.caracter).toUpperCase() : "";
 }
 
 /**
- * d = { wmi, tipo, peso, motor, hp, clasificacion, distancia, anio, planta }
+ * d = { wmi, tipo, peso, motor, hp, medicion, distancia, anio, planta }
  * Regresa { wmi:"3LD", 4:"1", ... , 11:"A" } con "" donde falte el dato.
  */
 function calcularPosiciones(d) {
   return {
     wmi: d.wmi || "",
     4: d.tipo || "",
-    5: caracterPeso(d.peso),
+    5: caracterPorRegla("PESO_BRUTO", d.peso),
     6: d.motor || "",
-    7: caracterPotencia(d.hp),
-    8: caracterDistancia(d.distancia, d.clasificacion),
+    7: caracterPorRegla("POTENCIA", d.hp),
+    8: caracterPorRegla(d.medicion, d.distancia),
     10: d.anio || "",
     11: d.planta || "",
   };
@@ -149,7 +139,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Campos que se llenan desde Ingeniería. Si Ingeniería trae el dato, el
   // campo queda bloqueado (solo lectura); si no lo trae, se captura a mano.
-  const CAMPOS_ING = ["peso_bruto_kg", "potencia_hp", "id_tipo_motor", "distancia_ejes"];
+  const CAMPOS_ING = ["peso_bruto_kg", "potencia_hp", "distancia_ejes"];
 
   cargarInicial();
   actualizarPreview();
@@ -198,6 +188,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function llenarSelect(id, data, mapear) {
     const select = document.getElementById(id);
+    const previo = select.value; // al recargar (cambio de parámetros) se conserva lo elegido
     // Defensa contra doble carga: deja solo "Seleccionar"
     select.length = 1;
     (data || []).forEach((item) => {
@@ -208,6 +199,7 @@ document.addEventListener("DOMContentLoaded", function () {
       Object.entries(o.data || {}).forEach(([k, v]) => (option.dataset[k] = v ?? ""));
       select.appendChild(option);
     });
+    if (previo && [...select.options].some((o) => o.value === previo)) select.value = previo;
   }
 
   // Catálogos + listado en una sola llamada al abrir la pantalla
@@ -217,7 +209,9 @@ document.addEventListener("DOMContentLoaded", function () {
       .then((res) => res.json())
       .then((res) => {
         const d = res.success ? res.data : {};
+        reglasVin = d.reglas || [];
         llenarCatalogos(d);
+        aplicarClasificacionDistancia();
         modelosNivCache = d.modelos || [];
         document.getElementById("totalModelos").textContent = modelosNivCache.length;
         renderTabla(document.getElementById("buscarModelo").value);
@@ -245,19 +239,19 @@ document.addEventListener("DOMContentLoaded", function () {
 
     llenarSelect("id_tipo_vehiculo", d.tipos_vehiculo, (i) => ({
       value: i.id_tipo_vehiculo,
-      text: i.descripcion,
-      data: { codigo: i.caracter, categoria: i.categoria },
+      text: textoOpcion(i.caracter, i.descripcion, i.estatus_repuve),
+      data: { codigo: i.caracter, categoria: i.categoria, medicion: i.medicion_pos8 },
     }));
 
     llenarSelect("id_tipo_motor", d.tipos_motor, (i) => ({
       value: i.id_tipo_motor,
-      text: i.descripcion,
+      text: textoOpcion(i.caracter, i.descripcion, i.estatus_repuve),
       data: { codigo: i.caracter },
     }));
 
     llenarSelect("id_planta", d.plantas, (i) => ({
       value: i.id_planta,
-      text: i.planta,
+      text: textoOpcion(i.caracter, i.planta, i.estatus_repuve),
       data: { codigo: i.caracter },
     }));
 
@@ -267,6 +261,14 @@ document.addEventListener("DOMContentLoaded", function () {
       data: { codigo: a.codigo },
     }));
   }
+
+  // "C · Pick Up" (+ "· Propuesta" si REPUVE aún no lo registra)
+  function textoOpcion(caracter, descripcion, estatus) {
+    return `${caracter} · ${descripcion}` + (estatus === "PROPUESTA" ? " · Propuesta" : "");
+  }
+
+  // Al guardar parámetros del glosario se recargan catálogos y reglas
+  document.addEventListener("glosario:actualizado", cargarInicial);
 
   /* -------------------- datos desde Ingeniería --------------------- */
 
@@ -298,8 +300,39 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  // Tipo de vehículo (pos. 4) y tipo de motor (pos. 6) no se eligen aquí:
+  // vienen de la configuración de Ingeniería del producto. Sin ellos no se
+  // puede guardar.
+  const DESDE_ING = {
+    id_tipo_vehiculo: { help: "help_tipo_vehiculo", nombre: "tipo de vehículo" },
+    id_tipo_motor: { help: "help_tipo_motor", nombre: "tipo de motor / combustible" },
+  };
+
+  function ponerDesdeIngenieria(campo, id) {
+    const sel = document.getElementById(campo);
+    sel.value = id && [...sel.options].some((o) => o.value === String(id)) ? String(id) : "";
+    const help = document.getElementById(DESDE_ING[campo].help);
+    if (!document.getElementById("id_inventario").value) {
+      help.className = "text-muted";
+      help.innerHTML = '<i class="ri-flask-line align-bottom"></i> Se toma de Ingeniería al elegir el modelo';
+    } else if (!sel.value) {
+      help.className = "text-danger";
+      help.innerHTML = `<i class="ri-error-warning-line align-bottom"></i> Sin ${DESDE_ING[campo].nombre} en Ingeniería: asígnelo en Ingeniería › Configuraciones`;
+    } else {
+      help.className = "text-muted";
+      help.innerHTML = '<i class="ri-flask-line align-bottom"></i> Tomado de Ingeniería';
+    }
+    if (campo === "id_tipo_vehiculo") {
+      aplicarClasificacionDistancia();
+      if (ingDatos) ponerDistanciaIngenieria();
+    }
+    actualizarPreview();
+  }
+
   function limpiarIngenieria() {
     ingDatos = null;
+    ponerDesdeIngenieria("id_tipo_vehiculo", null);
+    ponerDesdeIngenieria("id_tipo_motor", null);
     CAMPOS_ING.forEach((id) => marcarIngenieria(id, false));
     const box = document.getElementById("ingResumen");
     box.className = "d-none";
@@ -316,7 +349,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     let valor = null;
     let etiqueta = "distancia entre ejes";
-    if (clasif === "AUTO") {
+    if (clasif === MEDICION_DISTANCIA) {
       valor = ingDatos.distancia_ejes_mm;
     } else {
       etiqueta = "longitud total";
@@ -364,10 +397,16 @@ document.addEventListener("DOMContentLoaded", function () {
           llenados.push(etiqueta);
         };
 
+        // Tipo de vehículo (pos. 4) y tipo de motor (pos. 6): siempre de Ingeniería
+        ponerDesdeIngenieria("id_tipo_vehiculo", d.id_tipo_vehiculo);
+        if (d.id_tipo_vehiculo) llenados.push("tipo de vehículo");
+        else faltan.push("tipo de vehículo");
+        ponerDesdeIngenieria("id_tipo_motor", d.id_tipo_motor);
+        if (d.id_tipo_motor) llenados.push("tipo de motor");
+        else faltan.push("tipo de motor");
+
         poner("peso_bruto_kg", d.peso_bruto_kg, "peso bruto");
         poner("potencia_hp", d.potencia_hp, "potencia");
-        // Tipo de motor según el combustible (los híbridos no traen uno: se eligen a mano)
-        poner("id_tipo_motor", d.id_tipo_motor, "tipo de motor");
         // Distancia entre ejes (automóvil, mm) o longitud total (camión/autobús, m)
         const dist = ponerDistanciaIngenieria();
         if (dist.ok) llenados.push(dist.etiqueta);
@@ -404,7 +443,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function aplicarClasificacionDistancia() {
     const sel = document.getElementById("id_tipo_vehiculo").selectedOptions[0];
-    const clasif = clasificacionDistancia(sel && sel.value ? sel.dataset.categoria : "");
+    const clasif = sel && sel.value ? sel.dataset.medicion || "" : "";
 
     const input = document.getElementById("distancia_ejes");
     const label = document.getElementById("label_distancia");
@@ -414,18 +453,18 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("tipo_distancia").value = clasif;
     input.disabled = !clasif;
 
-    if (clasif === "AUTO") {
+    if (clasif === MEDICION_DISTANCIA) {
       label.textContent = "Distancia entre ejes";
       unidad.textContent = "mm";
       input.placeholder = "Ej. 4500";
       input.step = "1";
-      help.innerHTML = '<i class="ri-information-line align-bottom"></i> Automóvil: capturar en milímetros';
-    } else if (clasif === "CAMION") {
+      help.innerHTML = '<i class="ri-information-line align-bottom"></i> Este tipo de vehículo usa distancia entre ejes: capturar en milímetros';
+    } else if (clasif === MEDICION_LONGITUD) {
       label.textContent = "Longitud total";
       unidad.textContent = "m";
       input.placeholder = "Ej. 12.5";
       input.step = "0.01";
-      help.innerHTML = '<i class="ri-information-line align-bottom"></i> Autobús / camión: capturar en metros';
+      help.innerHTML = '<i class="ri-information-line align-bottom"></i> Este tipo de vehículo usa longitud total: capturar en metros';
     } else {
       label.textContent = "Distancia entre ejes";
       unidad.textContent = "—";
@@ -449,7 +488,7 @@ document.addEventListener("DOMContentLoaded", function () {
       peso: document.getElementById("peso_bruto_kg").value,
       motor: codigo("id_tipo_motor"),
       hp: document.getElementById("potencia_hp").value,
-      clasificacion: document.getElementById("tipo_distancia").value,
+      medicion: document.getElementById("tipo_distancia").value,
       distancia: document.getElementById("distancia_ejes").value,
       anio: codigo("anio"),
       planta: codigo("id_planta"),
@@ -572,7 +611,8 @@ document.addEventListener("DOMContentLoaded", function () {
       .then((res) => res.json())
       .then((res) => {
         if (res.success) {
-          Swal.fire({ icon: "success", title: "Correcto", text: res.message, timer: 1800, showConfirmButton: false });
+          const vinOk = res.data && res.data.vin_base ? ` · VIN base ${res.data.vin_base}` : "";
+          Swal.fire({ icon: "success", title: "Correcto", text: res.message + vinOk, timer: 2200, showConfirmButton: false });
           limpiarFormulario();
           cargarTabla();
         } else {
@@ -637,6 +677,7 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("modelo").value = item.modelo;
     document.getElementById("estado").value = item.estado;
     document.getElementById("id_fabricante").value = item.id_fabricante;
+    // El tipo de vehículo se toma de Ingeniería (cargarDatosIngenieria, abajo)
     document.getElementById("id_tipo_vehiculo").value = item.id_tipo_vehiculo;
     document.getElementById("peso_bruto_kg").value = item.peso_bruto_kg;
     document.getElementById("id_tipo_motor").value = item.id_tipo_motor;
@@ -684,20 +725,9 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   }
 
+  // VIN base que arman los datos del modelo con las reglas vigentes (lo calcula el backend)
   function vinDeItem(item) {
-    return armarVinBase(
-      calcularPosiciones({
-        wmi: item.wmi,
-        tipo: item.caracter_vehiculo,
-        peso: item.peso_bruto_kg,
-        motor: item.caracter_motor,
-        hp: item.potencia_hp,
-        clasificacion: clasificacionDistancia(item.categoria),
-        distancia: item.distancia_ejes,
-        anio: item.codigo_anio,
-        planta: item.caracter_planta,
-      }),
-    );
+    return item.vin_calculado || "";
   }
 
   function chipVin(vin) {

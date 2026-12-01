@@ -25,6 +25,51 @@ class Inv_captura_vinService
             }
         }
 
+        // VIN BASE: lo arma el backend con los catálogos y las reglas del
+        // glosario; no se confía en el que manda la pantalla.
+        $previo = !empty($data['id'])
+            ? $this->model->select("SELECT * FROM cat_modelos_vin WHERE id_cat_modelo_vin = ?", [intval($data['id'])])
+            : [];
+        if (!empty($data['id']) && empty($previo)) {
+            return ServiceResponse::error("El modelo VIN que intenta actualizar no existe");
+        }
+
+        // TIPO DE VEHÍCULO (pos. 4): lo define Ingeniería en la configuración
+        // del producto; lo que mande la pantalla se ignora.
+        $conf = $this->model->selectConfiguracionIngenieria(intval($data['id_inventario'] ?? 0));
+        if (empty($conf) || empty($conf['id_tipo_vehiculo_vin'])) {
+            return ServiceResponse::error(
+                "El producto no tiene tipo de vehículo asignado en Ingeniería. Asígnelo en Ingeniería › Configuraciones (Tipo de vehículo NIV) y vuelva a intentar."
+            );
+        }
+        $data['id_tipo_vehiculo'] = $conf['id_tipo_vehiculo_vin'];
+
+        // TIPO DE MOTOR (pos. 6): también de Ingeniería (Configuraciones › Tipo de motor / combustible)
+        if (empty($conf['id_tipo_motor_vin'])) {
+            return ServiceResponse::error(
+                "El producto no tiene tipo de motor / combustible asignado en Ingeniería. Asígnelo en Ingeniería › Configuraciones y vuelva a intentar."
+            );
+        }
+        $data['id_tipo_motor'] = $conf['id_tipo_motor_vin'];
+
+        $calc = $this->calcularVinBase($data, $previo ?: null);
+        if (!empty($calc['error'])) {
+            return ServiceResponse::error($calc['error']);
+        }
+        if (!$calc['completo']) {
+            return ServiceResponse::error(
+                "No se puede armar el VIN base: " . implode('; ', $calc['faltantes'])
+            );
+        }
+
+        // Al editar se permite conservar el VIN base ya guardado (puede estar
+        // troquelado aunque los datos de Ingeniería armen otro). Fuera de ese
+        // caso, siempre se guarda el calculado.
+        $vinGuardado = $previo['vin_base'] ?? '';
+        $data['vin_base'] = ($vinGuardado !== '' && ($data['vin_base'] ?? '') === $vinGuardado)
+            ? $vinGuardado
+            : $calc['vin_base'];
+
         // VALIDAR DUPLICADOS
         $exist = $this->model->select(
 
@@ -70,7 +115,7 @@ class Inv_captura_vinService
                 $this->registrarCambiosHistorial($antes, $this->model->selectModeloVinDetalle($data['id']));
 
                 return ServiceResponse::success(
-                    [],
+                    ["vin_base" => $data['vin_base']],
                     "Modelo VIN actualizado"
                 );
             }
@@ -101,7 +146,7 @@ class Inv_captura_vinService
             ]);
 
             return ServiceResponse::success(
-                [],
+                ["vin_base" => $data['vin_base']],
                 "Modelo VIN guardado"
             );
         }
@@ -200,8 +245,89 @@ class Inv_captura_vinService
     {
 
         return ServiceResponse::success(
-            $this->model->getModelosVin()
+            $this->modelosConCalculo()
         );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | CÁLCULO DEL VIN BASE (backend)
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Listado de modelos NIV + el VIN base que arman sus datos con las reglas
+     * vigentes (vin_calculado). El listado compara ese contra el guardado.
+     */
+    public function modelosConCalculo(): array
+    {
+        $reglas = $this->model->selectReglasRango(true);
+        $modelos = $this->model->getModelosVin() ?: [];
+
+        foreach ($modelos as &$m) {
+            $c = VinBaseCalculadora::calcular([
+                'wmi' => $m['wmi'],
+                'tipo' => $m['caracter_vehiculo'],
+                'medicion_pos8' => $m['medicion_pos8'],
+                'peso' => $m['peso_bruto_kg'],
+                'motor' => $m['caracter_motor'],
+                'hp' => $m['potencia_hp'],
+                'distancia' => $m['distancia_ejes'],
+                'anio' => $m['codigo_anio'],
+                'planta' => $m['caracter_planta'],
+            ], $reglas);
+            $m['vin_calculado'] = $c['vin_base'];
+            $m['vin_calculado_completo'] = $c['completo'];
+            $m['vin_calculado_faltantes'] = $c['faltantes'];
+        }
+        unset($m);
+
+        return $modelos;
+    }
+
+    /**
+     * Arma el VIN base de lo capturado (ids de catálogo + valores).
+     * Los catálogos deben estar activos, salvo que sea el mismo valor que
+     * ya tenía el modelo que se edita ($previo).
+     *
+     * @return array resultado de VinBaseCalculadora::calcular, o ['error' => msg]
+     */
+    public function calcularVinBase(array $data, ?array $previo = null): array
+    {
+        $ref = [
+            // campo del form => [catálogo, columna del modelo, etiqueta]
+            'id_fabricante' => ['FABRICANTE', 'id_fabricante', 'Fabricante'],
+            'id_tipo_vehiculo' => ['TIPO_VEHICULO', 'id_tipo_vehiculo', 'Tipo de vehículo'],
+            'id_tipo_motor' => ['TIPO_MOTOR', 'id_tipo_motor', 'Tipo de motor'],
+            'anio' => ['ANIO', 'id_cat_anio_vin', 'Año modelo'],
+            'id_planta' => ['PLANTA', 'id_planta', 'Planta'],
+        ];
+
+        $filas = [];
+        foreach ($ref as $campo => [$catalogo, $colModelo, $etiqueta]) {
+            $id = intval($data[$campo] ?? 0);
+            $fila = $id > 0 ? $this->model->selectParametro($catalogo, $id) : null;
+            if (empty($fila)) {
+                return ['error' => "$etiqueta: valor no válido"];
+            }
+            $mismoQueAntes = $previo && intval($previo[$colModelo] ?? 0) === $id;
+            if (intval($fila['estado']) !== 1 && !$mismoQueAntes) {
+                return ['error' => "$etiqueta: el valor seleccionado está inactivo en el glosario"];
+            }
+            $filas[$catalogo] = $fila;
+        }
+
+        return VinBaseCalculadora::calcular([
+            'wmi' => $filas['FABRICANTE']['wmi'],
+            'tipo' => $filas['TIPO_VEHICULO']['caracter'],
+            'medicion_pos8' => $filas['TIPO_VEHICULO']['medicion_pos8'],
+            'peso' => $data['peso_bruto_kg'] ?? null,
+            'motor' => $filas['TIPO_MOTOR']['caracter'],
+            'hp' => $data['potencia_hp'] ?? null,
+            'distancia' => $data['distancia_ejes'] ?? null,
+            'anio' => $filas['ANIO']['codigo'],
+            'planta' => $filas['PLANTA']['caracter'],
+        ], $this->model->selectReglasRango(true));
     }
 
     /*
@@ -250,18 +376,9 @@ class Inv_captura_vinService
             $hp = $this->numero($this->spec($specs, ['potencia']));
         }
 
-        // ---- Tipo de motor (combustible) → cat_vin_tipo_motor
+        // ---- Tipo de motor (pos. 6): el que eligió Ingeniería en la configuración
         $combustible = $conf['combustible'] ?: ($conf['motor_tipo_combustible'] ?? '');
-        $tipoMotorTxt = $this->tipoMotorVin($combustible, $conf['tipo_motor'] ?? '');
-        $idTipoMotor = null;
-        if ($tipoMotorTxt) {
-            foreach ($this->model->selectTiposMotor() as $t) {
-                if ($this->normalizar($t['descripcion']) === $this->normalizar($tipoMotorTxt)) {
-                    $idTipoMotor = $t['id_tipo_motor'];
-                    break;
-                }
-            }
-        }
+        $idTipoMotor = !empty($conf['id_tipo_motor_vin']) ? (int) $conf['id_tipo_motor_vin'] : null;
 
         // ---- Distancias (se regresan en mm; el front decide cuál usar según la clasificación)
         $wb = $this->mm($specs, ['distancia entre ejes', 'wb']);
@@ -278,45 +395,12 @@ class Inv_captura_vinService
             "peso_bruto_kg" => $peso ? round($peso) : null,
             "potencia_hp" => $hp ? (int) round($hp) : null,
             "id_tipo_motor" => $idTipoMotor,
+            // Posición 4: siempre de Ingeniería (la captura no lo deja editar)
+            "id_tipo_vehiculo" => !empty($conf['id_tipo_vehiculo_vin']) ? (int) $conf['id_tipo_vehiculo_vin'] : null,
             "combustible" => $combustible,
             "distancia_ejes_mm" => $wb,
             "largo_total_mm" => $largo,
         ]);
-    }
-
-    // Combustible de Ingeniería → descripción de cat_vin_tipo_motor.
-    // Híbridos / combinados se dejan sin asignar (los decide el usuario).
-    private function tipoMotorVin($combustible, $tipoMotor)
-    {
-        $c = $this->normalizar($combustible);
-
-        // Claves del catálogo de Ingeniería (Ing_configuraciones)
-        $claves = [
-            'gsl' => 'Gasolina',
-            'dsl' => 'Diesel',
-            'cng' => 'Gas Natural',
-            'gnc' => 'Gas Natural',
-            'lng' => 'Gas Natural',
-            'ev'  => 'Eléctrico',
-            'ele' => 'Eléctrico',
-        ];
-        if (isset($claves[$c])) {
-            return $claves[$c];
-        }
-        // PHEV, MHEV, FCEV, HIB, GLP: no hay un solo tipo NIV → lo elige el usuario
-        if (in_array($c, ['phev', 'mhev', 'fcev', 'hib', 'glp'], true)) {
-            return null;
-        }
-
-        // Valores anteriores en texto libre
-        if (strpos($c, '+') !== false || strpos($c, 'hibrid') !== false || strpos($c, 'hev') !== false) {
-            return null;
-        }
-        if ($tipoMotor === 'ELECTRICO' || strpos($c, 'electric') !== false) return 'Eléctrico';
-        if (strpos($c, 'diesel') !== false) return 'Diesel';
-        if (strpos($c, 'gasolina') !== false) return 'Gasolina';
-        if (strpos($c, 'gnc') !== false || strpos($c, 'gas natural') !== false) return 'Gas Natural';
-        return null;
     }
 
     // Primer valor de especificación cuya clave contenga alguno de los textos

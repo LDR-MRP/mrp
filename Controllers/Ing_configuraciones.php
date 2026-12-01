@@ -100,13 +100,47 @@ class Ing_configuraciones extends Controllers
                     'nivel_emisiones'     => strClean($_POST['nivel-emisiones-input'] ?? ''),
                     'id_motor'            => !empty($_POST['id-motor-select']) ? intval($_POST['id-motor-select']) : null,
                     'id_transmision'      => !empty($_POST['id-transmision-select']) ? intval($_POST['id-transmision-select']) : null,
-                    'combustible'         => strClean($_POST['combustible-input'] ?? ''),
+                    // Combustible = tipo de motor del glosario VIN (posición 6). El código
+                    // para el SKU se toma de cat_vin_tipo_motor.clave_sku (ver abajo) [01-dic-2026]
+                    'id_tipo_motor_vin'   => !empty($_POST['id-tipo-motor-vin-select']) ? intval($_POST['id-tipo-motor-vin-select']) : null,
+                    'combustible'         => '',
+                    // Posición 4 del NIV; la captura del VIN base lo toma de aquí (30-nov-2026)
+                    'id_tipo_vehiculo_vin' => !empty($_POST['id-tipo-vehiculo-vin-select']) ? intval($_POST['id-tipo-vehiculo-vin-select']) : null,
                     'estado'              => $estado,
                     'version'             => strClean($_POST['version-input'] ?? ''),
                     'version_unidad'      => strClean($_POST['version-unidad-input'] ?? ''),
                     // Solo HEAVY DUTY TRUCK; en otros modelos se guarda NULL. Entra al SKU al final (ej. -3.78) desde el 20-oct-2026.
                     'paso_diferencial'    => null,
                 ];
+
+                // Tipo de motor / combustible (cat_vin_tipo_motor): debe existir, estar
+                // activo (salvo que no haya cambiado) y tener clave para el SKU.
+                if ($data['id_tipo_motor_vin'] !== null) {
+                    $mismoMotor = intval($antes['id_tipo_motor_vin'] ?? 0) === $data['id_tipo_motor_vin'];
+                    $tm = $this->model->selectTipoMotorVin($data['id_tipo_motor_vin']);
+                    if (empty($tm) || (intval($tm['estado']) !== 1 && !$mismoMotor)) {
+                        echo json_encode(array('status' => false, 'msg' => 'El tipo de motor / combustible seleccionado no es válido o está inactivo.'), JSON_UNESCAPED_UNICODE);
+                        die();
+                    }
+                    // Si no cambió, se conserva el código que ya tenía (no mueve el SKU,
+                    // ej. LNG dentro de Gas Natural)
+                    $data['combustible'] = ($mismoMotor && trim((string) ($antes['combustible'] ?? '')) !== '')
+                        ? $antes['combustible']
+                        : trim((string) $tm['clave_sku']);
+                    if ($data['combustible'] === '') {
+                        echo json_encode(array('status' => false, 'msg' => "El tipo de motor \"{$tm['descripcion']}\" no tiene clave SKU. Defínala en Captura de VIN › Parámetros del glosario (Tipo de motor)."), JSON_UNESCAPED_UNICODE);
+                        die();
+                    }
+                }
+
+                // Tipo de vehículo del NIV: debe existir y estar activo, salvo que sea
+                // el mismo que ya tenía la configuración (pudo desactivarse después)
+                if ($data['id_tipo_vehiculo_vin'] !== null
+                    && intval($antes['id_tipo_vehiculo_vin'] ?? 0) !== $data['id_tipo_vehiculo_vin']
+                    && !$this->model->existeTipoVehiculoVinActivo($data['id_tipo_vehiculo_vin'])) {
+                    echo json_encode(array('status' => false, 'msg' => 'El tipo de vehículo (NIV) seleccionado no es válido o está inactivo.'), JSON_UNESCAPED_UNICODE);
+                    die();
+                }
 
                 $requierePasoDif = $this->model->requierePasoDiferencial($data['id_sublineaproducto']);
                 if ($requierePasoDif) {
@@ -618,5 +652,27 @@ class Ing_configuraciones extends Controllers
         $class = $map[$estado] ?? 'bg-secondary';
         $label = $labels[$estado] ?? $estado;
         return '<span class="badge ' . $class . '">' . $label . '</span>';
+    }
+
+    // Catálogo de tipo de vehículo del NIV (posición 4) para el select de Configuraciones
+    public function getSelectTiposVehiculoVin()
+    {
+        if (empty($_SESSION['permisosMod']['r'])) {
+            echo json_encode([]);
+            die();
+        }
+        echo json_encode($this->model->selectTiposVehiculoVin() ?: [], JSON_UNESCAPED_UNICODE);
+        die();
+    }
+
+    // Catálogo de tipo de motor / combustible del NIV (posición 6) para Configuraciones
+    public function getSelectTiposMotorVin()
+    {
+        if (empty($_SESSION['permisosMod']['r'])) {
+            echo json_encode([]);
+            die();
+        }
+        echo json_encode($this->model->selectTiposMotorVin() ?: [], JSON_UNESCAPED_UNICODE);
+        die();
     }
 }
