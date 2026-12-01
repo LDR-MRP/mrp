@@ -28,7 +28,10 @@ class Inv_captura_vin extends Controllers
 		$data['page_tag'] = "Captura de vin";
 		$data['page_title'] = "Captura de vin";
 		$data['page_name'] = "Captura de vin";
-		$data['page_functions_js'] = "functions_inv_captura_vin.js";
+		// Parámetros del glosario: permiso propio (módulo MIGLOSARIOVIN)
+		$data['glosario_permisos'] = self::permisosGlosario();
+		// Captura de modelos NIV + parámetros del glosario (catálogos y reglas)
+		$data['page_functions_js'] = ["modulos/functions_inv_captura_vin.js", "modulos/functions_inv_glosario_vin.js"];
 		$this->views->getView($this, "inv_captura_vin", $data);
 	}
 
@@ -68,13 +71,16 @@ class Inv_captura_vin extends Controllers
 		echo json_encode([
 			"success" => true,
 			"data" => [
-				"modelos" => $this->model->getModelosVin(),
+				"modelos" => $this->service->modelosConCalculo(),
 				"productos" => $this->model->selectModelosInventario(),
 				"fabricantes" => $this->model->selectFabricantes(),
 				"tipos_vehiculo" => $this->model->selectTiposVehiculo(),
 				"tipos_motor" => $this->model->selectTiposMotor(),
 				"plantas" => $this->model->selectPlantas(),
 				"anios" => $this->model->selectAniosVin(),
+				// Reglas de rango activas (pos. 5, 7 y 8): la pantalla arma la
+				// vista previa con ellas; el backend vuelve a calcular al guardar
+				"reglas" => $this->model->selectReglasRango(true),
 			],
 		], JSON_UNESCAPED_UNICODE);
 		die();
@@ -144,5 +150,71 @@ class Inv_captura_vin extends Controllers
 		$request = $this->service->getHistorial($_GET['id'] ?? 0);
 		echo json_encode($request, JSON_UNESCAPED_UNICODE);
 		die();
+	}
+
+	/*
+	|--------------------------------------------------------------------------
+	| PARÁMETROS DEL GLOSARIO VIN
+	|--------------------------------------------------------------------------
+	*/
+
+	public function getParametros()
+	{
+		if (empty(self::permisosGlosario()['r'])) {
+			echo json_encode(["success" => false, "data" => null, "message" => "Sin permiso"]);
+			die();
+		}
+		echo json_encode($this->glosarioService()->getParametros(), JSON_UNESCAPED_UNICODE);
+		die();
+	}
+
+	public function guardarParametro()
+	{
+		try {
+			$request = $this->glosarioService()->guardar($_POST, self::permisosGlosario());
+			echo json_encode($request, JSON_UNESCAPED_UNICODE);
+		} catch (Exception $e) {
+			error_log('Inv_captura_vin::guardarParametro: ' . $e->getMessage());
+			echo json_encode(["success" => false, "message" => "Ocurrió un error al guardar el parámetro"], JSON_UNESCAPED_UNICODE);
+		}
+		die();
+	}
+
+	public function getHistorialParametro()
+	{
+		if (empty(self::permisosGlosario()['r'])) {
+			echo json_encode(["success" => false, "data" => []]);
+			die();
+		}
+		$request = $this->glosarioService()->getHistorial($_GET['catalogo'] ?? '', $_GET['id'] ?? 0);
+		echo json_encode($request, JSON_UNESCAPED_UNICODE);
+		die();
+	}
+
+	/**
+	 * Permisos del rol sobre "Parámetros del glosario VIN" (módulo propio,
+	 * se asigna en Roles › Permisos). getPermisos() ya dejó en
+	 * $_SESSION['permisos'] los de todos los módulos del rol.
+	 * Si la constante no existe en el Config del servidor, nadie tiene acceso.
+	 */
+	private static function permisosGlosario(): array
+	{
+		if (!defined('MIGLOSARIOVIN')) {
+			return ['r' => 0, 'w' => 0, 'u' => 0, 'd' => 0];
+		}
+		$m = MIGLOSARIOVIN;
+		return [
+			'r' => hasPermissions($m, 'r') ? 1 : 0,
+			'w' => hasPermissions($m, 'w') ? 1 : 0,
+			'u' => hasPermissions($m, 'u') ? 1 : 0,
+			'd' => hasPermissions($m, 'd') ? 1 : 0,
+		];
+	}
+
+	private function glosarioService(): Inv_glosario_vinService
+	{
+		$service = new Inv_glosario_vinService();
+		$service->model = $this->model;
+		return $service;
 	}
 }

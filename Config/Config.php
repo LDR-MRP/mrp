@@ -112,6 +112,7 @@ const MIZONAS = 68;
 const MIUBICACIONES = 69;
 const MIPICKING = 74;
 const MICAPTURAVIN = 65;
+const MIGLOSARIOVIN = 207; // Parámetros del glosario VIN (botón en Captura vin)
 const MITIPOCAMBIOMONEDA = 66;
 const MIRECEPCION = 64;
 const MIDESCUENTOS = 63;
