@@ -469,6 +469,12 @@
                                             data-key="t-detached">Generar VIN</a>
                                     </li>
                                 <?php } ?>
+                                <?php if (!empty($_SESSION['permisos'][65]['r'])) { ?>
+                                    <li class="nav-item">
+                                        <a href="<?= base_url(); ?>/inv_retatuado_vin" class="nav-link"
+                                            data-key="t-detached">Retatuado de VIN <span class="badge bg-warning-subtle text-warning ms-1">Maqueta</span></a>
+                                    </li>
+                                <?php } ?>
                             </ul>
                         </div>
                     </li> <!-- end VIN Menu -->

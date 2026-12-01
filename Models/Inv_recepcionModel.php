@@ -5,7 +5,8 @@ class Inv_recepcionModel extends Mysql
      * Estatus de OC que pueden recibirse en almacén.
      * - en_transito: Compras la marcó en tránsito.
      * - recibida_parcial: ya tiene al menos una recepción parcial.
-     * La OC pasa a 'cerrada' únicamente cuando la recepción se completa aquí.
+     * Al completar la recepción la OC pasa a 'recibida'; el cierre ('cerrada')
+     * lo hace Compras desde su módulo.
      */
     const OC_RECIBIBLES = ['en_transito', 'recibida_parcial'];
 
@@ -35,7 +36,7 @@ class Inv_recepcionModel extends Mysql
                     COALESCE(rc.recibido, 0) AS recibido,
                     COALESCE(s.partidas, 0) AS partidas,
                     CASE
-                        WHEN oc.estatus = 'cerrada' THEN 'cerrada'
+                        WHEN r.estatus = 'cerrada' THEN 'cerrada'
                         WHEN oc.estatus = 'recibida_parcial' THEN 'parcial'
                         ELSE 'pendiente'
                     END AS grupo
@@ -58,8 +59,8 @@ class Inv_recepcionModel extends Mysql
                 WHERE oc.deleted_at IS NULL
                 AND (
                     oc.estatus IN ('en_transito', 'recibida_parcial')
-                    -- Cerradas: solo las que se cerraron desde la recepción
-                    OR (oc.estatus = 'cerrada' AND r.estatus = 'cerrada')
+                    -- Recepciones cerradas: la OC queda 'recibida' (o 'cerrada' si Compras ya la cerró)
+                    OR (oc.estatus IN ('recibida', 'cerrada') AND r.estatus = 'cerrada')
                 )
                 ORDER BY oc.created_at DESC";
 
