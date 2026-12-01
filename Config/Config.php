@@ -14,6 +14,7 @@ date_default_timezone_set('America/Mexico_City');
 
 
 const DB_HOST = "localhost";
+const DB_PORT = 3307;
 const DB_NAME = "u546825723_dbmrp";
 const DB_USER = "u546825723_mrpuser";
 const DB_PASSWORD = "L=9xlH6~e";
@@ -111,6 +112,7 @@ const MIZONAS = 68;
 const MIUBICACIONES = 69;
 const MIPICKING = 74;
 const MICAPTURAVIN = 65;
+const MIGLOSARIOVIN = 207; // Parámetros del glosario VIN (botón en Captura vin)
 const MITIPOCAMBIOMONEDA = 66;
 const MIRECEPCION = 64;
 const MIDESCUENTOS = 63;

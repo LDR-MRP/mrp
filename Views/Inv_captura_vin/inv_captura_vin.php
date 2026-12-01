@@ -227,6 +227,15 @@
     .hist-cambio { font-family: var(--vz-font-monospace); font-size: .82rem; }
     .hist-cambio del { color: var(--vz-danger); }
     .hist-cambio ins { color: var(--vz-success); text-decoration: none; font-weight: 600; }
+
+    /* parámetros del glosario */
+    .gl-code {
+        display: inline-grid; place-items: center; min-width: 1.8em; padding: 1px 6px; border-radius: 4px;
+        font-family: var(--vz-font-monospace); font-weight: 700;
+        background: rgba(var(--vz-success-rgb), .1); color: rgb(var(--vz-success-rgb)); border: 1px solid rgba(var(--vz-success-rgb), .35);
+    }
+    .gl-code-input { font-family: var(--vz-font-monospace); font-weight: 700; max-width: 5rem; }
+    #glosarioTabs .nav-link { padding: .4rem .7rem; font-size: .82rem; }
 </style>
 
 <div id="contentAjax"></div>
@@ -274,6 +283,13 @@
                                     <h5 class="card-title mb-0">Configuración del modelo NIV</h5>
                                     <p class="text-muted mb-0 fs-12">Cada dato llena una posición del NIV base (posiciones 1 a 11)</p>
                                 </div>
+                                <?php $permGlosario = $data['glosario_permisos'] ?? []; ?>
+                                <?php if (!empty($permGlosario['r'])) { ?>
+                                <button type="button" id="btnParametrosGlosario" class="btn btn-sm btn-soft-secondary" title="Catálogos y reglas que arman cada posición del NIV"
+                                    data-w="<?= !empty($permGlosario['w']) ? 1 : 0 ?>" data-u="<?= !empty($permGlosario['u']) ? 1 : 0 ?>">
+                                    <i class="ri-settings-3-line align-bottom me-1"></i> Parámetros del glosario
+                                </button>
+                                <?php } ?>
                                 <span id="modoBadge" class="badge bg-success-subtle text-success fs-12">
                                     <i class="ri-add-line align-bottom"></i> Nuevo
                                 </span>
@@ -335,9 +351,13 @@
                                                 <label class="mb-0" for="id_tipo_vehiculo">Tipo de vehículo</label>
                                                 <span class="pos-chip is-empty" data-pos="4"><span class="p">Pos. 4</span><span class="v">-</span></span>
                                             </div>
-                                            <select class="form-select" name="id_tipo_vehiculo" id="id_tipo_vehiculo" required>
-                                                <option value="">Seleccionar</option>
+                                            <!-- Solo lectura: lo define Ingeniería (Configuraciones › Tipo de vehículo NIV) -->
+                                            <select class="form-select ing-lock" name="id_tipo_vehiculo" id="id_tipo_vehiculo" tabindex="-1" required>
+                                                <option value="">Se toma de Ingeniería</option>
                                             </select>
+                                            <small class="text-muted" id="help_tipo_vehiculo">
+                                                <i class="ri-flask-line align-bottom"></i> Se toma de Ingeniería al elegir el modelo
+                                            </small>
                                         </div>
 
                                         <div class="col-md-6">
@@ -356,9 +376,13 @@
                                                 <label class="mb-0" for="id_tipo_motor">Tipo de motor</label>
                                                 <span class="pos-chip is-empty" data-pos="6"><span class="p">Pos. 6</span><span class="v">-</span></span>
                                             </div>
-                                            <select class="form-select" name="id_tipo_motor" id="id_tipo_motor" required>
-                                                <option value="">Seleccionar</option>
+                                            <!-- Solo lectura: lo define Ingeniería (Configuraciones › Tipo de motor / combustible) -->
+                                            <select class="form-select ing-lock" name="id_tipo_motor" id="id_tipo_motor" tabindex="-1" required>
+                                                <option value="">Se toma de Ingeniería</option>
                                             </select>
+                                            <small class="text-muted" id="help_tipo_motor">
+                                                <i class="ri-flask-line align-bottom"></i> Se toma de Ingeniería al elegir el modelo
+                                            </small>
                                         </div>
 
                                         <div class="col-md-6">
@@ -532,6 +556,66 @@
             </div>
         </div>
     </div>
+
+    <?php if (!empty($permGlosario['r'])) { ?>
+    <!-- ================= MODAL PARÁMETROS DEL GLOSARIO ================= -->
+    <div class="modal fade" id="modalGlosario" tabindex="-1">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header border-bottom">
+                    <div>
+                        <h5 class="modal-title mb-0">Parámetros del glosario VIN</h5>
+                        <p class="text-muted mb-0 fs-12">Valores y reglas que arman cada posición del NIV base. Los cambios aplican a capturas nuevas; los VIN base ya guardados no se modifican.</p>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                        <ul class="nav nav-pills flex-grow-1" id="glosarioTabs"></ul>
+                        <div class="form-check form-switch mb-0">
+                            <input class="form-check-input" type="checkbox" id="glosarioVerInactivos">
+                            <label class="form-check-label fs-13" for="glosarioVerInactivos">Ver inactivos</label>
+                        </div>
+                    </div>
+                    <div id="glosarioBody"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="modalParametro" tabindex="-1" style="z-index:1065">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <form class="modal-content" id="formParametro" novalidate>
+                <div class="modal-header border-bottom">
+                    <h5 class="modal-title" id="parametroTitulo">Parámetro</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-3 gl-campos"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-success"><i class="ri-save-3-line align-bottom me-1"></i> Guardar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal fade" id="modalHistorialParametro" tabindex="-1" style="z-index:1065">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header border-bottom">
+                    <div>
+                        <h5 class="modal-title mb-0">Historial del parámetro</h5>
+                        <p class="text-muted mb-0 fs-12" id="historialParametroTitulo"></p>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body" id="historialParametroBody"></div>
+            </div>
+        </div>
+    </div>
+    <?php } ?>
 
     <footer class="footer">
         <div class="container-fluid">

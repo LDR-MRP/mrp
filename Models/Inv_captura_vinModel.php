@@ -121,6 +121,7 @@ WHERE id_cat_modelo_vin = ?";
                 tv.descripcion AS tipo_vehiculo,
                 tv.caracter AS caracter_vehiculo,
                 tv.categoria,
+                tv.medicion_pos8,
 
                 tm.descripcion AS motor,
                 tm.caracter AS caracter_motor,
@@ -167,6 +168,7 @@ WHERE id_cat_modelo_vin = ?";
 
         $sql = "SELECT *
                 FROM cat_anio_vin
+                WHERE estado = 1
                 ORDER BY anio DESC";
 
         return $this->select_all($sql);
@@ -187,7 +189,8 @@ WHERE id_cat_modelo_vin = ?";
 
         $sql = "SELECT *
                 FROM cat_vin_tipo_vehiculo
-                WHERE estado = 1";
+                WHERE estado = 1
+                ORDER BY caracter";
 
         return $this->select_all($sql);
     }
@@ -197,7 +200,8 @@ WHERE id_cat_modelo_vin = ?";
 
         $sql = "SELECT *
                 FROM cat_vin_tipo_motor
-                WHERE estado = 1";
+                WHERE estado = 1
+                ORDER BY caracter";
 
         return $this->select_all($sql);
     }
@@ -207,7 +211,8 @@ WHERE id_cat_modelo_vin = ?";
 
         $sql = "SELECT *
                 FROM cat_vin_plantas
-                WHERE estado = 1";
+                WHERE estado = 1
+                ORDER BY caracter";
 
         return $this->select_all($sql);
     }
@@ -271,6 +276,8 @@ WHERE id_cat_modelo_vin = ?";
                     c.estado,
                     c.peso_bruto,
                     c.combustible,
+                    c.id_tipo_vehiculo_vin,
+                    c.id_tipo_motor_vin,
                     m.modelo_motor,
                     m.tipo_motor,
                     m.potencia,
@@ -297,5 +304,148 @@ WHERE id_cat_modelo_vin = ?";
                   AND e.deleted_at IS NULL";
 
         return $this->select_all($sql, [$idConfiguracion]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | PARÁMETROS DEL GLOSARIO VIN
+    | Catálogos de las posiciones 1-3, 4, 6, 10, 11 y reglas de rango de las
+    | posiciones 5, 7 y 8. Solo estas tablas/columnas se pueden tocar (los
+    | nombres nunca vienen del request).
+    |--------------------------------------------------------------------------
+    */
+
+    public const PARAMETROS = [
+        'FABRICANTE' => [
+            'tabla' => 'cat_vin_fabricantes', 'pk' => 'id_fabricante', 'codigo' => 'wmi',
+            'fk_modelo' => 'id_fabricante', 'orden' => 'wmi',
+            'campos' => ['wmi', 'fabricante', 'observaciones', 'estado'],
+        ],
+        'TIPO_VEHICULO' => [
+            'tabla' => 'cat_vin_tipo_vehiculo', 'pk' => 'id_tipo_vehiculo', 'codigo' => 'caracter',
+            'fk_modelo' => 'id_tipo_vehiculo', 'orden' => 'caracter',
+            'campos' => ['caracter', 'categoria', 'descripcion', 'medicion_pos8', 'estatus_repuve', 'observaciones', 'estado'],
+        ],
+        'TIPO_MOTOR' => [
+            'tabla' => 'cat_vin_tipo_motor', 'pk' => 'id_tipo_motor', 'codigo' => 'caracter',
+            'fk_modelo' => 'id_tipo_motor', 'orden' => 'caracter',
+            'campos' => ['caracter', 'clave_sku', 'descripcion', 'estatus_repuve', 'observaciones', 'estado'],
+        ],
+        'ANIO' => [
+            'tabla' => 'cat_anio_vin', 'pk' => 'id_cat_anio_vin', 'codigo' => 'codigo',
+            'fk_modelo' => 'id_cat_anio_vin', 'orden' => 'anio DESC',
+            'campos' => ['anio', 'codigo', 'estado'],
+        ],
+        'PLANTA' => [
+            'tabla' => 'cat_vin_plantas', 'pk' => 'id_planta', 'codigo' => 'caracter',
+            'fk_modelo' => 'id_planta', 'orden' => 'caracter',
+            'campos' => ['caracter', 'planta', 'domicilio', 'estatus_repuve', 'observaciones', 'estado'],
+        ],
+        'REGLA' => [
+            'tabla' => 'cat_vin_reglas_rango', 'pk' => 'id_regla', 'codigo' => 'caracter',
+            'fk_modelo' => null, 'orden' => 'posicion, medicion, orden, id_regla',
+            'campos' => ['posicion', 'medicion', 'unidad', 'caracter', 'descripcion', 'valor_min', 'min_inclusivo',
+                         'valor_max', 'max_inclusivo', 'estatus_repuve', 'observaciones', 'orden', 'estado'],
+        ],
+    ];
+
+    /** Reglas de rango de las posiciones 5, 7 y 8 */
+    public function selectReglasRango(bool $soloActivas = false)
+    {
+        $sql = "SELECT * FROM cat_vin_reglas_rango"
+            . ($soloActivas ? " WHERE estado = 1" : "")
+            . " ORDER BY posicion, medicion, orden, id_regla";
+
+        return $this->select_all($sql);
+    }
+
+    /** Todos los registros (activos e inactivos) de un catálogo, con cuántos modelos NIV lo usan */
+    public function selectParametros(string $catalogo)
+    {
+        $c = self::PARAMETROS[$catalogo];
+        $usos = $c['fk_modelo']
+            ? "(SELECT COUNT(*) FROM cat_modelos_vin m WHERE m.{$c['fk_modelo']} = t.{$c['pk']})"
+            : "0";
+
+        $sql = "SELECT t.*, t.{$c['pk']} AS id, $usos AS modelos_usan
+                FROM {$c['tabla']} t
+                ORDER BY {$c['orden']}";
+
+        return $this->select_all($sql);
+    }
+
+    public function selectParametro(string $catalogo, int $id)
+    {
+        $c = self::PARAMETROS[$catalogo];
+        $sql = "SELECT t.*, t.{$c['pk']} AS id FROM {$c['tabla']} t WHERE t.{$c['pk']} = ?";
+
+        return $this->select($sql, [$id]);
+    }
+
+    /** Registros del catálogo con el mismo código (carácter / WMI / código de año), sin contar $excluirId */
+    public function selectParametrosPorCodigo(string $catalogo, string $codigo, int $excluirId = 0)
+    {
+        $c = self::PARAMETROS[$catalogo];
+        $sql = "SELECT t.*, t.{$c['pk']} AS id FROM {$c['tabla']} t
+                WHERE t.{$c['codigo']} = ? AND t.{$c['pk']} <> ?";
+
+        return $this->select_all($sql, [$codigo, $excluirId]);
+    }
+
+    public function selectAnioPorValor(int $anio, int $excluirId = 0)
+    {
+        return $this->select("SELECT * FROM cat_anio_vin WHERE anio = ? AND id_cat_anio_vin <> ?", [$anio, $excluirId]);
+    }
+
+    public function insertParametro(string $catalogo, array $data)
+    {
+        $c = self::PARAMETROS[$catalogo];
+        $campos = $c['campos'];
+        $sql = "INSERT INTO {$c['tabla']} (" . implode(', ', $campos) . ")
+                VALUES (" . implode(', ', array_fill(0, count($campos), '?')) . ")";
+
+        return $this->insert($sql, array_map(fn($k) => $data[$k] ?? null, $campos));
+    }
+
+    public function updateParametro(string $catalogo, int $id, array $data)
+    {
+        $c = self::PARAMETROS[$catalogo];
+        $campos = $c['campos'];
+        $sql = "UPDATE {$c['tabla']} SET " . implode(', ', array_map(fn($k) => "$k = ?", $campos))
+            . " WHERE {$c['pk']} = ?";
+
+        $valores = array_map(fn($k) => $data[$k] ?? null, $campos);
+        $valores[] = $id;
+        return $this->update($sql, $valores);
+    }
+
+    /** Historial de parámetros del glosario (cat_vin_parametros_historial) */
+    public function insertHistorialParametro(array $d)
+    {
+        $sql = "INSERT INTO cat_vin_parametros_historial
+                (catalogo, id_registro, accion, campo, valor_anterior, valor_nuevo, detalle, usuarioid, fecha)
+                VALUES (?,?,?,?,?,?,?,?,NOW())";
+
+        return $this->insert($sql, [
+            $d['catalogo'],
+            $d['id_registro'],
+            $d['accion'],
+            $d['campo'] ?? null,
+            isset($d['valor_anterior']) ? mb_substr((string) $d['valor_anterior'], 0, 255) : null,
+            isset($d['valor_nuevo']) ? mb_substr((string) $d['valor_nuevo'], 0, 255) : null,
+            isset($d['detalle']) ? mb_substr((string) $d['detalle'], 0, 500) : null,
+            !empty($d['usuarioid']) ? (int) $d['usuarioid'] : null,
+        ]);
+    }
+
+    public function selectHistorialParametro(string $catalogo, int $id)
+    {
+        $sql = "SELECT h.*, CONCAT_WS(' ', u.nombres, u.apellidos) AS usuario
+                FROM cat_vin_parametros_historial h
+                LEFT JOIN usuarios u ON u.idusuario = h.usuarioid
+                WHERE h.catalogo = ? AND h.id_registro = ?
+                ORDER BY h.fecha DESC, h.id_historial DESC";
+
+        return $this->select_all($sql, [$catalogo, $id]);
     }
 }
