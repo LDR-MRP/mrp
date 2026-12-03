@@ -928,9 +928,15 @@ class Lgs_enviosModel extends Mysql
 
     /**
      * Obtiene VINs disponibles para Acomodo:
-     * - Si es Pre-envío (PE-): muestra TODAS las unidades PT vigentes sin bloquear entre pre-envíos.
-     * - Si es Envío Oficial (EN-): muestra las unidades en Bandeja Operativa (autorizadas y no autorizadas)
-     *   más las unidades PT facturadas o con autorización de movimiento/excepción aprobada.
+     * - Muestra TODAS las unidades PT vigentes tanto en Pre-envíos (PE-) como en Envíos Oficiales (EN-).
+     * - En Pre-envío (PE-): permite arrastrar todas las unidades PT que no estén comprometidas en un EN- activo.
+     * - En Envío Oficial (EN-): muestra todas las unidades PT, pero solo habilita arrastre (`puede_arrastrar = 1`)
+     *   si no está comprometida en otro EN- activo y cumple al menos una de las 5 condiciones:
+     *     1. En Bandeja Operativa disponible (en_bandeja y id_estado_proceso <= 1)
+     *     2. Ya asignada a este mismo envío
+     *     3. Con Factura vigente (cumple_factura)
+     *     4. Con Autorización de movimiento / activación comercial (cumple_autorizacion o activado_comercial = 1)
+     *     5. Con Solicitud Excepcional aprobada para este envío
      *   Cada unidad incluye semáforo `se_envia` (1/0) y motivo detallado.
      */
     public function getVinsDisponiblesOrigen(int $idOrigen = 0, int $idEnvioActual = 0): array
@@ -987,18 +993,24 @@ class Lgs_enviosModel extends Mysql
                     $autExcepcion   = isset($vinsExcepcionAprobada[$vinClean]);
                     $envIdOf        = intval($pt['envio_id'] ?? 0);
 
-                    // En Envíos Oficiales (EN-) excluimos PT vírgenes sin bandeja, sin factura ni autorización
-                    if (!$esPreEnvio) {
-                        $enBandejaDisponible = ($enBandeja && $estadoProc <= 1);
-                        $yaEnEsteOficial     = ($envIdOf > 0 && $envIdOf === $idEnvioActual);
-                        if (!$enBandejaDisponible && !$yaEnEsteOficial && !$cumpleFactura && !$cumpleAut && !$autExcepcion) {
-                            continue;
-                        }
-                    }
-
                     $asignadoFolio = ($envIdOf > 0 && $envIdOf !== $idEnvioActual)
                         ? (string)($pt['envio_folio'] ?? ('EN-' . $envIdOf))
                         : null;
+
+                    $enBandejaDisponible    = ($enBandeja && $estadoProc <= 1);
+                    $yaEnEsteOficial        = ($envIdOf > 0 && $envIdOf === $idEnvioActual);
+                    $cumpleCondicionOficial = ($enBandejaDisponible || $yaEnEsteOficial || $cumpleFactura || $cumpleAut || $autExcepcion);
+
+                    if ($asignadoFolio !== null) {
+                        $puedeArrastrar = 0;
+                        $motivoBloqueo  = "Asignada al Envío Oficial {$asignadoFolio}";
+                    } elseif (!$esPreEnvio && !$cumpleCondicionOficial) {
+                        $puedeArrastrar = 0;
+                        $motivoBloqueo  = "No elegible para Envío Oficial: requiere estar en Bandeja Operativa disponible, tener Factura vigente, Autorización de Movimiento o Solicitud Excepcional aprobada.";
+                    } else {
+                        $puedeArrastrar = 1;
+                        $motivoBloqueo  = '';
+                    }
 
                     $origenTxt = trim((string)($pt['planta_nombre'] ?? ''));
                     if (!empty($pt['almacen_nombre'])) {
@@ -1040,14 +1052,114 @@ class Lgs_enviosModel extends Mysql
                         'estado_envio_motivo'      => $motivoEnvio,
                         'preenvio_folios'          => (string)($pt['preenvio_folios'] ?? ''),
                         'asignado_folio'           => $asignadoFolio,
+                        'puede_arrastrar'          => $puedeArrastrar,
+                        'motivo_bloqueo_arrastre'  => $motivoBloqueo,
                     ];
                 }
+
+                // Ordenar: primero las elegibles para arrastrar (y dentro de ellas, las listas se_envia = 1)
+                usort($res, static function (array $a, array $b): int {
+                    if ($a['puede_arrastrar'] !== $b['puede_arrastrar']) {
+                        return $b['puede_arrastrar'] <=> $a['puede_arrastrar'];
+                    }
+                    if ($a['se_envia'] !== $b['se_envia']) {
+                        return $b['se_envia'] <=> $a['se_envia'];
+                    }
+                    return 0;
+                });
+
                 return $res;
             }
             return [];
         } catch (Throwable $e) {
             return [];
         }
+    }
+
+    /**
+     * Valida server-side que los VINs que se intentan asignar a un Envío Oficial (EN-)
+     * cumplan al menos una de las 5 condiciones de elegibilidad para arrastre/acomodo.
+     * Retorna la lista de VINs bloqueados (vacía si todos son elegibles).
+     */
+    public function validarVinsElegiblesEnvioOficial(int $idEnvio, array $asignaciones): array
+    {
+        if (empty($asignaciones) || !file_exists("Models/Lgs_bandejaModel.php")) {
+            return [];
+        }
+
+        // Snapshot de unidades ya asignadas previamente a este envío (condición #2)
+        $yaEnEsteUnidad = [];
+        $yaEnEsteVin    = [];
+        $rowsPrev = $this->select_all("
+            SELECT ev.id_unidad, UPPER(TRIM(COALESCE(u.vin, ns.numero_serie, ''))) AS vin
+            FROM lgs_envios_vins ev
+            LEFT JOIN lgs_unidades_envios u ON u.id_unidad = ev.id_unidad
+            LEFT JOIN wms_numeros_series ns ON ns.id_numeros_serie = ev.id_numeros_serie
+            WHERE ev.id_envio = ?
+        ", [$idEnvio]) ?: [];
+        foreach ($rowsPrev as $rp) {
+            if (!empty($rp['id_unidad'])) {
+                $yaEnEsteUnidad[intval($rp['id_unidad'])] = true;
+            }
+            $vk = strtoupper(trim((string)($rp['vin'] ?? '')));
+            if ($vk !== '') {
+                $yaEnEsteVin[$vk] = true;
+            }
+        }
+
+        $vinsExcepcion = $this->getVinsAprobadosExcepcion($idEnvio);
+
+        require_once "Models/Lgs_bandejaModel.php";
+        $bandejaModel = new Lgs_bandejaModel();
+        $ptRows = $bandejaModel->getUnidadesPTGlobales([]);
+
+        $ptByVin = [];
+        $ptByIdU = [];
+        foreach ($ptRows as $pt) {
+            $vk = strtoupper(trim((string)($pt['vin'] ?? '')));
+            if ($vk !== '') {
+                $ptByVin[$vk] = $pt;
+            }
+            $idU = intval($pt['id_unidad'] ?? 0);
+            if ($idU > 0) {
+                $ptByIdU[$idU] = $pt;
+            }
+        }
+
+        $bloqueados = [];
+        foreach ($asignaciones as $asig) {
+            $idU = intval($asig['id_unidad'] ?? 0);
+            $vk  = strtoupper(trim((string)($asig['vin'] ?? '')));
+            if ($idU <= 0 && $vk === '') {
+                continue;
+            }
+
+            if (($idU > 0 && isset($yaEnEsteUnidad[$idU])) || ($vk !== '' && isset($yaEnEsteVin[$vk]))) {
+                continue; // Condición 2: ya estaba asignado a este mismo envío
+            }
+            if ($vk !== '' && isset($vinsExcepcion[$vk])) {
+                continue; // Condición 5: solicitud excepcional aprobada
+            }
+
+            $pt = ($vk !== '' && isset($ptByVin[$vk])) ? $ptByVin[$vk] : (($idU > 0 && isset($ptByIdU[$idU])) ? $ptByIdU[$idU] : null);
+            if ($pt === null) {
+                continue;
+            }
+
+            $enBandeja           = !empty($pt['en_bandeja']) || intval($pt['id_lgs_unidad'] ?? 0) > 0;
+            $estadoProc          = intval($pt['id_estado_proceso'] ?? 0);
+            $enBandejaDisponible = ($enBandeja && $estadoProc <= 1);
+            $cumpleFactura       = !empty($pt['cumple_factura']);
+            $cumpleAut           = !empty($pt['cumple_autorizacion']) || intval($pt['activado_comercial'] ?? 0) === 1;
+            $envIdOf             = intval($pt['envio_id'] ?? 0);
+            $yaEnEsteOficial     = ($envIdOf > 0 && $envIdOf === $idEnvio);
+
+            if (!$enBandejaDisponible && !$yaEnEsteOficial && !$cumpleFactura && !$cumpleAut) {
+                $bloqueados[] = $vk !== '' ? $vk : ('ID-' . $idU);
+            }
+        }
+
+        return array_values(array_unique($bloqueados));
     }
 
     /**

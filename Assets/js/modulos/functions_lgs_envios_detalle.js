@@ -48,6 +48,7 @@ function aplicarFiltrosPoolVins() {
     const fCob   = document.getElementById('filtro-vin-cobranza')?.value || '';
     const items  = document.querySelectorAll('#vins-disponibles li');
     let visibles = 0;
+    let visiblesElegibles = 0;
 
     items.forEach(item => {
         if (!item.getAttribute('data-vin')) return;
@@ -83,13 +84,20 @@ function aplicarFiltrosPoolVins() {
         if (match) {
             item.style.setProperty('display', '', 'important');
             visibles++;
+            if (!item.classList.contains('disabled-vin')) {
+                visiblesElegibles++;
+            }
         } else {
             item.style.setProperty('display', 'none', 'important');
         }
     });
 
     const lblPool = document.getElementById('badge-total-pool-vins');
-    if (lblPool) lblPool.textContent = `${visibles} disponibles`;
+    if (lblPool) {
+        lblPool.textContent = (visiblesElegibles < visibles)
+            ? `${visiblesElegibles} elegibles / ${visibles} total`
+            : `${visibles} disponibles`;
+    }
 }
 
 function renderBannerSolicitudExcepcion(sol) {
@@ -323,19 +331,31 @@ function renderPoolVins(vins) {
 
         let coincide = (v.coincide_destino !== false);
         let estaAsignado = Boolean(v.asignado_folio);
-        
-        // Solo deshabilitamos el arrastre si la unidad ya se encuentra asignada a otro envío oficial activo
-        let isDraggable = !estaAsignado;
-        
-        let liClass = isDraggable ? "cursor-move shadow-sm bg-white" : "disabled-vin bg-light opacity-50";
-        let dragger = isDraggable ? '<i class="ri-draggable fs-18 text-muted"></i>' : '<i class="ri-close-circle-line fs-18 text-danger"></i>';
-        let borderColor = seEnvia ? 'border-success' : 'border-primary';
-        
+        let puedeArrastrar = (v.puede_arrastrar === undefined) ? !estaAsignado : (parseInt(v.puede_arrastrar, 10) === 1);
+        let motivoBloqueo = v.motivo_bloqueo_arrastre || (estaAsignado
+            ? `Esta unidad ya se encuentra asignada al envío ${v.asignado_folio}`
+            : 'No elegible para Envío Oficial: requiere Bandeja disponible, Factura vigente, Autorización de Movimiento o Solicitud Excepcional aprobada.');
+
+        // Deshabilitamos el arrastre si ya está asignada a otro envío oficial o no cumple las condiciones de elegibilidad
+        let isDraggable = !estaAsignado && puedeArrastrar;
+
+        let liClass = isDraggable
+            ? "cursor-move shadow-sm bg-white"
+            : (estaAsignado ? "disabled-vin bg-light opacity-50" : "disabled-vin bg-light opacity-75");
+        let dragger = isDraggable
+            ? '<i class="ri-draggable fs-18 text-muted"></i>'
+            : (estaAsignado
+                ? `<i class="ri-close-circle-line fs-18 text-danger" title="${escapeHtml(motivoBloqueo)}"></i>`
+                : `<i class="ri-lock-line fs-18 text-secondary" title="${escapeHtml(motivoBloqueo)}"></i>`);
+        let borderColor = isDraggable ? (seEnvia ? 'border-success' : 'border-primary') : 'border-secondary';
+
         let badgeWarn = '';
         let btnAsignar = '';
 
         if (estaAsignado) {
             badgeWarn = `<span class="badge bg-danger ms-2" title="Esta unidad ya se encuentra asignada al envío ${escapeHtml(v.asignado_folio)}">Oficial ${escapeHtml(v.asignado_folio)}</span>`;
+        } else if (!puedeArrastrar) {
+            badgeWarn = `<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle ms-1" title="${escapeHtml(motivoBloqueo)}"><i class="ri-lock-line me-1"></i>No elegible</span>`;
         } else {
             if (!coincide) {
                 badgeWarn = '<span class="badge bg-warning-subtle text-warning border border-warning ms-1" title="El destino registrado en la unidad difiere textualmente de las paradas del envío. Puede asignarse con normalidad."><i class="ri-alert-line me-1"></i>Otro Dest.</span>';
@@ -368,7 +388,9 @@ function renderPoolVins(vins) {
             data-autorizado-excepcion="${v.autorizado_excepcion ? 1 : 0}"
             data-se-envia="${seEnvia ? 1 : 0}"
             data-estado-motivo="${escapeHtml(v.estado_envio_motivo || '')}"
-            data-preenvios="${escapeHtml(peFol)}">
+            data-preenvios="${escapeHtml(peFol)}"
+            data-puede-arrastrar="${isDraggable ? 1 : 0}"
+            data-motivo-bloqueo="${escapeHtml(motivoBloqueo)}">
             <div class="d-flex align-items-center">
                 <div class="flex-shrink-0 me-2">
                     ${dragger}
@@ -393,6 +415,9 @@ function renderPoolVins(vins) {
         </li>`;
     });
     poolUl.innerHTML = html;
+    if (typeof actualizarContadorPoolVins === 'function') {
+        actualizarContadorPoolVins();
+    }
 }
 
 function renderAcomodoExistente(existentes) {
@@ -1025,6 +1050,12 @@ function asignarVinRapido(btn) {
     if (typeof ENVIO_READONLY !== 'undefined' && ENVIO_READONLY) return;
     const li = btn.closest('li');
     if (!li) return;
+
+    if (li.classList.contains('disabled-vin') || li.getAttribute('data-puede-arrastrar') === '0') {
+        const motivo = li.getAttribute('data-motivo-bloqueo') || 'Esta unidad no cumple las condiciones de elegibilidad para asignarse a un Envío Oficial.';
+        Swal.fire("Unidad no elegible", motivo, "warning");
+        return;
+    }
 
     // Buscar contenedores de vehículos en la columna derecha
     const vehiculos = Array.from(document.querySelectorAll('.vehiculo-list'));
