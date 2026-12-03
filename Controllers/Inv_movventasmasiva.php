@@ -926,6 +926,9 @@ class Inv_movventasmasiva extends Controllers
 
 		try {
 			return $this->leerArchivo($_FILES['archivo']['tmp_name'], $hoja, $mapa, $requeridas);
+		} catch (\RuntimeException $e) {
+			echo json_encode(['status' => false, 'msg' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+			return null;
 		} catch (\Throwable $e) {
 			error_log('Inv_movventasmasiva::leerArchivo: ' . $e->getMessage());
 			echo json_encode(['status' => false, 'msg' => 'No fue posible leer el archivo. Usa el layout descargado de esta pantalla (hoja "' . $hoja . '").'], JSON_UNESCAPED_UNICODE);
@@ -980,7 +983,7 @@ class Inv_movventasmasiva extends Controllers
 			$reg = [];
 			$vacio = true;
 			foreach ($columnas as $col => $campo) {
-				$reg[$campo] = $this->valorComoTexto($sheet->getCellByColumnAndRow($col, $fila)->getValue());
+				$reg[$campo] = $this->valorComoTexto($this->valorCelda($sheet->getCellByColumnAndRow($col, $fila), $fila, $campo));
 				if ($reg[$campo] !== '') {
 					$vacio = false;
 				}
@@ -992,6 +995,23 @@ class Inv_movventasmasiva extends Controllers
 			$rows[] = $reg;
 		}
 		return $rows;
+	}
+
+	/**
+	 * Valor de una celda. Si trae fórmula (ej. =BUSCARX / XLOOKUP hacia otro libro)
+	 * se toma el último valor que Excel guardó, no el texto de la fórmula.
+	 */
+	private function valorCelda(\PhpOffice\PhpSpreadsheet\Cell\Cell $cell, int $fila, string $campo)
+	{
+		$valor = $cell->getValue();
+		if (is_string($valor) && strlen($valor) > 1 && $valor[0] === '=') {
+			$calculado = $cell->getOldCalculatedValue();
+			if ($calculado === null || (is_string($calculado) && $calculado !== '' && $calculado[0] === '#')) {
+				throw new \RuntimeException("La fila {$fila} trae una fórmula en " . strtoupper($campo) . " sin valor calculado. Copia la hoja y pégala como valores antes de subir el archivo.");
+			}
+			return $calculado;
+		}
+		return $valor;
 	}
 
 	private function quitarAcentos(string $texto): string

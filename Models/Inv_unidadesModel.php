@@ -23,10 +23,10 @@ class Inv_unidadesModel extends Mysql
     }
 
     /** Clave de planta: FK primero, prefijo de la clave como respaldo, 'SIN' si no hay ninguno. */
-    private const PLANTA_SQL = "COALESCE(pl.cve_planta, CASE WHEN a.cve_almacen REGEXP '^PL[0-9]{2}-' THEN LEFT(a.cve_almacen, 4) ELSE 'SIN' END)";
+    private const PLANTA_SQL = "COALESCE(pl.cve_planta, CASE WHEN UPPER(TRIM(a.cve_almacen)) LIKE 'ALM-XIAN%' THEN 'XIAN' WHEN UPPER(TRIM(a.cve_almacen)) LIKE 'ALM-VELCEN%' THEN 'VELCEN' WHEN a.cve_almacen REGEXP '^PL[0-9]{2}-' THEN LEFT(a.cve_almacen, 4) ELSE 'SIN' END)";
     /** Almacén de tránsito (clave ALM-TRANSITO): sus VINs se muestran aunque no estén tatuados. */
     private const TRANSITO_SQL = "(UPPER(TRIM(a.cve_almacen)) = 'ALM-TRANSITO' OR UPPER(TRIM(a.descripcion)) IN ('ALMACEN DE TRANSITO', 'ALMACÉN DE TRANSITO', 'ALMACÉN DE TRÁNSITO'))";
-    private const PLANTA_NOMBRE_SQL = "COALESCE(pl.nombre_planta, CASE WHEN a.cve_almacen REGEXP '^PL[0-9]{2}-' THEN CONCAT('Planta ', CAST(SUBSTRING(a.cve_almacen, 3, 2) AS UNSIGNED)) ELSE 'Sin planta asignada' END)";
+    private const PLANTA_NOMBRE_SQL = "COALESCE(pl.nombre_planta, CASE WHEN UPPER(TRIM(a.cve_almacen)) LIKE 'ALM-XIAN%' THEN 'XIAN' WHEN UPPER(TRIM(a.cve_almacen)) LIKE 'ALM-VELCEN%' THEN 'VELCEN' WHEN a.cve_almacen REGEXP '^PL[0-9]{2}-' THEN CONCAT('Planta ', CAST(SUBSTRING(a.cve_almacen, 3, 2) AS UNSIGNED)) ELSE 'Sin planta asignada' END)";
 
     /** Un renglon por VIN (unidad fisica). */
     /**
@@ -103,7 +103,8 @@ class Inv_unidadesModel extends Mysql
     {
         // Si también se cuentan los VIN Disponibles, se descuentan para no contarlos dos veces
         $estadosVin = $conDisponibles ? "('1','2')" : "('2')";
-        $claves = "'" . implode("','", self::ALMACENES_SIN_VIN) . "'";
+        // Por prefijo: ALM-XIAN-PT, ALM-XIAN-CUAREN, ALM-VELCEN-PT, ALM-VELCEN-CUAREN...
+        $claves = implode(' OR ', array_map(fn($c) => "UPPER(TRIM(a.cve_almacen)) LIKE '" . $c . "%'", self::ALMACENES_SIN_VIN));
         $sql = "SELECT i.idinventario AS inventarioid,
                        i.cve_articulo,
                        i.descripcion,
@@ -129,7 +130,7 @@ class Inv_unidadesModel extends Mysql
                            GROUP BY inventarioid, almacenid) v
                        ON v.inventarioid = u.inventarioid AND v.almacenid = u.almacenid
                 " . self::SUBLINEA_JOIN . "
-                WHERE UPPER(TRIM(a.cve_almacen)) IN ($claves)
+                WHERE ($claves)
                   AND i.tipo_elemento = 'P'
                   AND i.estado = '2'
                   AND m.existencia - COALESCE(v.vins, 0) > 0
