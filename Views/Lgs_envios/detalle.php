@@ -503,13 +503,13 @@
                                 <h6 class="card-title mb-0 fw-bold text-dark fs-14">
                                     <i class="ri-car-line text-primary me-1 align-middle"></i> VINs Disponibles
                                     <?php if ($esPreEnvioDetalle): ?>
-                                        <span class="badge bg-info text-white fs-10 ms-1">Todos los PT</span>
+                                        <span class="badge bg-info text-white fs-10 ms-1">Todos los VINs</span>
                                     <?php else: ?>
                                         <span class="badge bg-soft-primary text-primary fs-10 ms-1">Bandeja / Facturadas</span>
                                     <?php endif; ?>
                                 </h6>
                                 <small class="text-muted fs-11">
-                                    <?= $esPreEnvioDetalle ? 'Todas las unidades PT vigentes (no bloquea VINs entre Pre-envíos)' : 'Unidades en Bandeja / Facturadas con estatus Sí / No para envío'; ?>
+                                    <?= $esPreEnvioDetalle ? 'Todas las unidades activas (sin importar almacén, factura, pago o autorización · no bloquea VINs entre Pre-envíos)' : 'Unidades en Bandeja / Facturadas con estatus Sí / No para envío'; ?>
                                 </small>
                             </div>
                             <span class="badge bg-primary-subtle text-primary rounded-pill fs-11" id="badge-total-pool-vins">Pool</span>

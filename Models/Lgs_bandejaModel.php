@@ -122,6 +122,18 @@ class Lgs_bandejaModel extends Mysql {
             if (!in_array('fecha_activacion_comercial', $colNames)) {
                 $this->insert("ALTER TABLE lgs_unidades ADD COLUMN fecha_activacion_comercial datetime DEFAULT NULL AFTER activado_comercial", []);
             }
+            if (!in_array('estatus_planta', $colNames)) {
+                $this->insert("ALTER TABLE lgs_unidades ADD COLUMN estatus_planta varchar(20) DEFAULT NULL AFTER activado_comercial", []);
+            }
+            if (!in_array('confirmacion_comercial_destino', $colNames)) {
+                $this->insert("ALTER TABLE lgs_unidades ADD COLUMN confirmacion_comercial_destino tinyint(1) NOT NULL DEFAULT 0 AFTER estatus_planta", []);
+            }
+            if (!in_array('confirmacion_comercial_by', $colNames)) {
+                $this->insert("ALTER TABLE lgs_unidades ADD COLUMN confirmacion_comercial_by int(11) DEFAULT NULL AFTER confirmacion_comercial_destino", []);
+            }
+            if (!in_array('confirmacion_comercial_at', $colNames)) {
+                $this->insert("ALTER TABLE lgs_unidades ADD COLUMN confirmacion_comercial_at datetime DEFAULT NULL AFTER confirmacion_comercial_by", []);
+            }
 
         } catch (Throwable $e) {
             // Manejo silencioso para no interrumpir el flujo si las tablas ya están creadas
@@ -142,10 +154,32 @@ class Lgs_bandejaModel extends Mysql {
             $params[] = intval($filtros['id_estado_proceso']);
         }
 
-        // Filtro por activación comercial (Punto 9: 1 = Listo para Despacho, 0 = Solo Preplaneación)
+        // Filtro comercial por facturación: 1 = Facturado, 0 = No facturado
         if (isset($filtros['activado_comercial']) && $filtros['activado_comercial'] !== '') {
-            $where .= " AND lu.activado_comercial = ?";
-            $params[] = intval($filtros['activado_comercial']);
+            if (intval($filtros['activado_comercial']) === 1) {
+                $where .= " AND (f.idfacturacion IS NOT NULL OR ns.estado = '3')";
+            } else {
+                $where .= " AND (f.idfacturacion IS NULL AND COALESCE(ns.estado, '2') <> '3')";
+            }
+        }
+
+        // Filtro por estatus en planta: LIBERADO / PRELIBERADO
+        if (!empty($filtros['estatus_planta'])) {
+            $plantaEst = strtoupper(trim((string)$filtros['estatus_planta']));
+            if ($plantaEst === 'LIBERADO') {
+                $where .= " AND ((lu.estatus_planta IS NOT NULL AND UPPER(TRIM(lu.estatus_planta)) = 'LIBERADO') OR ((lu.estatus_planta IS NULL OR TRIM(lu.estatus_planta) = '') AND a.pt = 1))";
+            } elseif ($plantaEst === 'PRELIBERADO') {
+                $where .= " AND ((lu.estatus_planta IS NOT NULL AND UPPER(TRIM(lu.estatus_planta)) = 'PRELIBERADO') OR ((lu.estatus_planta IS NULL OR TRIM(lu.estatus_planta) = '') AND COALESCE(a.pt, 0) <> 1))";
+            }
+        }
+
+        // Filtro por confirmación comercial de destino (obligatorio para logística)
+        if (isset($filtros['confirmacion_comercial_destino']) && $filtros['confirmacion_comercial_destino'] !== '') {
+            if (intval($filtros['confirmacion_comercial_destino']) === 1) {
+                $where .= " AND COALESCE(lu.confirmacion_comercial_destino, 0) = 1";
+            } else {
+                $where .= " AND COALESCE(lu.confirmacion_comercial_destino, 0) = 0";
+            }
         }
 
         // Filtro por estatus de finanzas (Punto 8: PAGADO, CREDITO_AUTORIZADO, PENDIENTE)
@@ -210,6 +244,19 @@ class Lgs_bandejaModel extends Mysql {
                     lu.id_pedido,
                     -- Estatus Finanzas (Punto 8)
                     COALESCE(lu.estatus_finanzas, 'PENDIENTE') AS estatus_finanzas,
+                    -- Facturación Comercial (1 = Facturado, 0 = No facturado)
+                    CASE WHEN f.idfacturacion IS NOT NULL OR ns.estado = '3' THEN 1 ELSE 0 END AS facturado,
+                    COALESCE(f.factura, '') AS factura,
+                    -- Estatus Planta (LIBERADO / PRELIBERADO)
+                    CASE
+                        WHEN lu.estatus_planta IS NOT NULL AND TRIM(lu.estatus_planta) <> '' THEN UPPER(TRIM(lu.estatus_planta))
+                        WHEN a.pt = 1 THEN 'LIBERADO'
+                        ELSE 'PRELIBERADO'
+                    END AS estatus_planta,
+                    -- Confirmación de Destino Comercial (Alejandro)
+                    COALESCE(lu.confirmacion_comercial_destino, 0) AS confirmacion_comercial_destino,
+                    lu.confirmacion_comercial_at,
+                    TRIM(CONCAT(COALESCE(uc.nombres, ''), ' ', COALESCE(uc.apellidos, ''))) AS confirmacion_comercial_usuario,
                     -- Activación Comercial vs Preplaneación (Punto 9)
                     lu.activado_comercial,
                     lu.fecha_activacion_comercial,
@@ -240,6 +287,10 @@ class Lgs_bandejaModel extends Mysql {
                 FROM lgs_unidades lu
                 LEFT JOIN lgs_unidades_envios u ON u.id_unidad = lu.id_unidad
                 LEFT JOIN mrp_unidades_terminadas ut ON ut.idunidad = lu.id_unidad
+                LEFT JOIN wms_numeros_series ns ON ns.id_numeros_serie = COALESCE(lu.id_numeros_serie, u.id_numeros_serie)
+                LEFT JOIN wms_almacenes a ON a.idalmacen = ns.almacenid
+                LEFT JOIN wms_vin_facturacion f ON f.id_numeros_serie = ns.id_numeros_serie AND f.estatus IN (1, 2)
+                LEFT JOIN usuarios uc ON uc.idusuario = lu.confirmacion_comercial_by
                 LEFT JOIN lgs_cat_motivo_envio m ON m.id_motivo = lu.id_motivo
                 LEFT JOIN lgs_cat_tipo_destino d ON d.id_tipo_destino = lu.id_destino
                 {$where}
@@ -464,6 +515,40 @@ class Lgs_bandejaModel extends Mysql {
                     updated_at       = NOW()
                 WHERE id_lgs_unidad = ?";
         return (bool) $this->update($sql, [trim($estatusFinanzas), $userId, $idLgsUnidad]);
+    }
+
+    /**
+     * Actualiza el estatus en planta de la unidad (LIBERADO / PRELIBERADO).
+     */
+    public function actualizarEstatusPlanta(int $idLgsUnidad, string $estatusPlanta, int $userId): bool {
+        $sql = "UPDATE lgs_unidades
+                SET estatus_planta = ?,
+                    updated_by     = ?,
+                    updated_at     = NOW()
+                WHERE id_lgs_unidad = ?";
+        return (bool) $this->update($sql, [strtoupper(trim($estatusPlanta)), $userId, $idLgsUnidad]);
+    }
+
+    /**
+     * Registra la confirmación de destino por parte de Comercial (Alejandro).
+     */
+    public function confirmarDestinoComercial(int $idLgsUnidad, int $confirmado, int $userId): bool {
+        $sql = "UPDATE lgs_unidades
+                SET confirmacion_comercial_destino = ?,
+                    confirmacion_comercial_by      = IF(? = 1, ?, NULL),
+                    confirmacion_comercial_at      = IF(? = 1, NOW(), NULL),
+                    updated_by                     = ?,
+                    updated_at                     = NOW()
+                WHERE id_lgs_unidad = ?";
+        return (bool) $this->update($sql, [$confirmado, $confirmado, $userId, $confirmado, $userId, $idLgsUnidad]);
+    }
+
+    /**
+     * Devuelve 1 si la unidad ya cuenta con confirmación de destino por Comercial, 0 en caso contrario.
+     */
+    public function getConfirmacionComercialEstado(int $idLgsUnidad): int {
+        $row = $this->select("SELECT COALESCE(confirmacion_comercial_destino, 0) AS conf FROM lgs_unidades WHERE id_lgs_unidad = ? LIMIT 1", [$idLgsUnidad]);
+        return intval($row['conf'] ?? 0);
     }
 
     // =========================================================================
@@ -874,14 +959,21 @@ class Lgs_bandejaModel extends Mysql {
             $idPlantaExpr = ($hasAlmacen && $hasPlanta) ? "COALESCE(pl.idplanta, a.plantaid, 0)" : ($hasAlmacen ? "COALESCE(a.plantaid, 0)" : "0");
 
             // Filtrar estrictamente por unidades físicas actuales en PT (pt = 1 / ALM-TRANSITO con estado 1 o 2)
-            // o unidades con facturación vigente en wms_vin_facturacion (excluye históricos ya vendidos estado = 3 sin facturación)
+            // o unidades con facturación vigente en wms_vin_facturacion (excluye históricos ya vendidos estado = 3 sin facturación).
+            // Si $filtros['incluir_todos_almacenes'] está activo (Pre-envíos PE-), incluir todas las unidades activas
+            // de producto terminado sin restringir por almacén PT o tránsito.
+            $incluirTodosAlmacenes = !empty($filtros['incluir_todos_almacenes']);
             $hasPtCol = $hasAlmacen && $this->columnExists('wms_almacenes', 'pt');
             $physWhere = "ns.estado IN ('1', '2')";
             if ($hasAlmacen) {
-                $ptCond = $hasPtCol
-                    ? "(a.pt = 1 AND a.estado = 2)"
-                    : "(a.estado = 2 AND (UPPER(TRIM(COALESCE(a.cve_almacen, ''))) REGEXP '(^|-)ALM-PT(-|$)' OR UPPER(TRIM(COALESCE(a.descripcion, ''))) LIKE '%PRODUCTO TERMINADO%'))";
-                $physWhere .= " AND ({$ptCond} OR (a.estado = 2 AND {$transitoCond}))";
+                if ($incluirTodosAlmacenes) {
+                    $physWhere .= " AND (a.idalmacen IS NULL OR a.estado = 2)";
+                } else {
+                    $ptCond = $hasPtCol
+                        ? "(a.pt = 1 AND a.estado = 2)"
+                        : "(a.estado = 2 AND (UPPER(TRIM(COALESCE(a.cve_almacen, ''))) REGEXP '(^|-)ALM-PT(-|$)' OR UPPER(TRIM(COALESCE(a.descripcion, ''))) LIKE '%PRODUCTO TERMINADO%'))";
+                    $physWhere .= " AND ({$ptCond} OR (a.estado = 2 AND {$transitoCond}))";
+                }
             }
             $ptWhere = $hasFact
                 ? "(({$physWhere}) OR (f.idfacturacion IS NOT NULL AND ns.estado IN ('1', '2', '3')))"
@@ -1713,16 +1805,16 @@ class Lgs_bandejaModel extends Mysql {
                     $costoPorKm       = round((float)($tarifa['costo_por_km'] ?? 0), 5);
                     $rawFactor        = (float)($tarifa['factor'] ?? 1.0);
                     $factor           = ($rawFactor > 0) ? $rawFactor : 1.0;
-                    $precioUnitarioKm = round($costoPorKm * $factor, 5);
+                    $precioUnitarioKm = round($costoPorKm * $factor, 2);
 
                     if ($tipoServicio === 'SLC') {
-                        $costoTotalEst = round((float)($tarifa['precio_slc'] ?? 0) * $numVins, 5);
+                        $costoTotalEst = round((float)($tarifa['precio_slc'] ?? 0) * $numVins, 2);
                     } elseif ($tipoServicio === 'SLL') {
-                        $costoTotalEst = round((float)($tarifa['precio_sll'] ?? 0) * $numVins, 5);
+                        $costoTotalEst = round((float)($tarifa['precio_sll'] ?? 0) * $numVins, 2);
                     } else {
-                        $costoTotalEst = round($precioUnitarioKm * $kmUsar * $numVins, 5);
+                        $costoTotalEst = round($precioUnitarioKm * $kmUsar * $numVins, 2);
                     }
-                    $costoUnitarioEst = round($costoTotalEst / $numVins, 5);
+                    $costoUnitarioEst = round($costoTotalEst / $numVins, 2);
                 }
             } catch (Throwable $e) {
                 // Silencioso en simulación si falla tarifa en entorno parcial
@@ -1800,9 +1892,9 @@ class Lgs_bandejaModel extends Mysql {
     }
 
     /**
-     * Sincroniza internamente (dentro o fuera de transacción) unidades PT a lgs_unidades_envios y lgs_unidades.
+     * Sincroniza internamente (dentro o fuera de transacción) unidades PT a lgs_unidades_envios y opcionalmente a lgs_unidades.
      */
-    public function sincronizarUnidadesPTInternal(PDO $db, array $vins, int $userId): array {
+    public function sincronizarUnidadesPTInternal(PDO $db, array $vins, int $userId, bool $crearEnBandeja = true): array {
         $mapIds  = [];
         $creados = 0;
         $actualizados = 0;
@@ -1838,6 +1930,10 @@ class Lgs_bandejaModel extends Mysql {
             if ($idUnidad <= 0) continue;
 
             $mapIds[$vinClean] = $idUnidad;
+
+            if (!$crearEnBandeja) {
+                continue;
+            }
 
             $idNs      = intval($v['id_numeros_serie'] ?? 0);
             $idCli     = intval($v['id_cliente'] ?? 0);

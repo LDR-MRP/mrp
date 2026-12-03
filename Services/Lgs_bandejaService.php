@@ -106,6 +106,9 @@ class Lgs_bandejaService {
      * Adriana analiza la ubicación de pedidos y la confirma como destino logístico.
      */
     public function confirmarDestinoDesdePedido(int $idLgsUnidad, int $userId): bool {
+        if ($this->model->getConfirmacionComercialEstado($idLgsUnidad) !== 1) {
+            throw new Exception("Se requiere primero la Confirmación de Destino por Comercial (Alejandro) antes de que Logística confirme o ajuste el destino.");
+        }
         return $this->model->confirmarDestinoDesdePedido($idLgsUnidad, $userId);
     }
 
@@ -113,6 +116,9 @@ class Lgs_bandejaService {
      * Ajusta el destino confirmado si Adriana requiere especificar un nodo o patio logístico (Punto 5).
      */
     public function ajustarDestino(int $idLgsUnidad, string $destinoConfirmado, int $userId): bool {
+        if ($this->model->getConfirmacionComercialEstado($idLgsUnidad) !== 1) {
+            throw new Exception("Se requiere primero la Confirmación de Destino por Comercial (Alejandro) antes de que Logística confirme o ajuste el destino.");
+        }
         $destinoConfirmado = trim($destinoConfirmado);
         if (empty($destinoConfirmado)) {
             throw new Exception("El destino confirmado no puede estar vacío.");
@@ -141,6 +147,26 @@ class Lgs_bandejaService {
             throw new Exception("Estatus financiero no válido. Opciones permitidas: " . implode(', ', $validos));
         }
         return $this->model->actualizarEstatusFinanzas($idLgsUnidad, $estatusUpper, $userId);
+    }
+
+    /**
+     * Actualiza el estatus en planta de la unidad (LIBERADO / PRELIBERADO).
+     */
+    public function actualizarEstatusPlanta(int $idLgsUnidad, string $estatusPlanta, int $userId): bool {
+        $validos = ['LIBERADO', 'PRELIBERADO'];
+        $estatusUpper = strtoupper(trim($estatusPlanta));
+        if (!in_array($estatusUpper, $validos, true)) {
+            throw new Exception("Estatus de planta no válido. Opciones permitidas: Liberado, Preliberado.");
+        }
+        return $this->model->actualizarEstatusPlanta($idLgsUnidad, $estatusUpper, $userId);
+    }
+
+    /**
+     * Confirma o revoca la confirmación de destino por Comercial (Alejandro).
+     */
+    public function confirmarDestinoComercial(int $idLgsUnidad, int $confirmado, int $userId): bool {
+        $confVal = ($confirmado === 1) ? 1 : 0;
+        return $this->model->confirmarDestinoComercial($idLgsUnidad, $confVal, $userId);
     }
 
     // ─── Pestaña 2: Catálogo Global Unidades PT y Simulador de Posibles Envíos ─

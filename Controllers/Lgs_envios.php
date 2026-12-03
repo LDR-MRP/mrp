@@ -948,7 +948,7 @@ class Lgs_envios extends Controllers
             // 1b. Resolver/sincronizar unidades PT que venían del pool WMS sin id_unidad previo en lgs_unidades_envios
             $syncMapIds = [];
             if ($bandejaSync !== null && !empty($vinsPendSync)) {
-                $syncRes = $bandejaSync->sincronizarUnidadesPTInternal($db, $vinsPendSync, intval($_SESSION['idUser'] ?? 1));
+                $syncRes = $bandejaSync->sincronizarUnidadesPTInternal($db, $vinsPendSync, intval($_SESSION['idUser'] ?? 1), !$esPreEnvioActual);
                 $syncMapIds = $syncRes['map_ids'] ?? [];
                 foreach ($asignaciones as &$asigRef) {
                     if (intval($asigRef['id_unidad'] ?? 0) <= 0 && !empty($asigRef['vin'])) {

@@ -971,11 +971,11 @@ class Lgs_enviosModel extends Mysql
 
             $vinsExcepcionAprobada = $idEnvioActual > 0 ? $this->getVinsAprobadosExcepcion($idEnvioActual) : [];
 
-            // 2. Pool unificado desde Bandeja / WMS PT
+            // 2. Pool unificado desde Bandeja / WMS PT (en Pre-envíos PE- incluye todos los almacenes activos)
             if (file_exists("Models/Lgs_bandejaModel.php")) {
                 require_once "Models/Lgs_bandejaModel.php";
                 $bandejaModel = new Lgs_bandejaModel();
-                $ptRows = $bandejaModel->getUnidadesPTGlobales([]);
+                $ptRows = $bandejaModel->getUnidadesPTGlobales($esPreEnvio ? ['incluir_todos_almacenes' => true] : []);
 
                 $res = [];
                 foreach ($ptRows as $pt) {
@@ -1210,7 +1210,7 @@ class Lgs_enviosModel extends Mysql
             if (!empty($res) && file_exists("Models/Lgs_bandejaModel.php")) {
                 require_once "Models/Lgs_bandejaModel.php";
                 $bandejaModel = new Lgs_bandejaModel();
-                $ptRows = $bandejaModel->getUnidadesPTGlobales([]);
+                $ptRows = $bandejaModel->getUnidadesPTGlobales(['incluir_todos_almacenes' => true]);
                 $ptByVin = [];
                 foreach ($ptRows as $pt) {
                     $vk = strtoupper(trim((string)($pt['vin'] ?? '')));
@@ -1992,6 +1992,7 @@ class Lgs_enviosModel extends Mysql
                    ev.id_chofer,
                    COALESCE(lu.id_lgs_unidad, 0) AS id_lgs_unidad,
                    COALESCE(lu.activado_comercial, 0) AS activado_comercial,
+                   COALESCE(lu.confirmacion_comercial_destino, 0) AS confirmacion_comercial_destino,
                    COALESCE(lu.estatus_finanzas, '') AS estatus_finanzas_bandeja,
                    COALESCE(lu.folio_pedido, '') AS lu_folio_pedido,
                    COALESCE(lu.id_cliente, 0) AS lu_id_cliente
@@ -2103,6 +2104,7 @@ class Lgs_enviosModel extends Mysql
             $pagoTexto     = $mapaPago[$pCod] ?? 'Pendiente de pago';
             $cumplePago    = ($cumpleFactura && in_array($pCod, [1, 3], true));
             $cumpleAut     = (intval($v['activado_comercial'] ?? 0) === 1);
+            $cumpleConfDestinoComercial = (intval($v['confirmacion_comercial_destino'] ?? 0) === 1);
 
             $estadoEval = $bandejaHelper
                 ? $bandejaHelper->resolverEstadoEnvioUnidad($cumpleFactura, $cumplePago, $cumpleAut, $facturaFolio, $pagoTexto)
@@ -2122,6 +2124,13 @@ class Lgs_enviosModel extends Mysql
             }
             if (!$cumpleAut) {
                 $faltantes[] = 'Sin Autorización de Movimiento';
+            }
+            if (!$cumpleConfDestinoComercial) {
+                $faltantes[] = 'Sin Confirmación de Destino Comercial';
+                $estadoEval['se_envia'] = 0;
+                $estadoEval['estado_envio_motivo'] = !empty($estadoEval['estado_envio_motivo']) && $cumpleFactura && $cumplePago && $cumpleAut
+                    ? 'Sin Confirmación de Destino Comercial'
+                    : ($estadoEval['estado_envio_motivo'] . ' · Sin Conf. Destino Comercial');
             }
 
             $clienteNom = trim((string)($fact['distribuidor'] ?? ''));
@@ -2145,6 +2154,7 @@ class Lgs_enviosModel extends Mysql
                 'estatus_pago_texto'       => $pagoTexto,
                 'estatus_finanzas_bandeja' => (string)($v['estatus_finanzas_bandeja'] ?? ''),
                 'activado_comercial'       => $cumpleAut ? 1 : 0,
+                'confirmacion_comercial_destino' => $cumpleConfDestinoComercial ? 1 : 0,
                 'cumple_factura'           => $estadoEval['cumple_factura'],
                 'cumple_pago'              => $estadoEval['cumple_pago'],
                 'cumple_autorizacion'      => $estadoEval['cumple_autorizacion'],

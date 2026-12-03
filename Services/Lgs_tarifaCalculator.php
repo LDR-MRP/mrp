@@ -225,7 +225,7 @@ class Lgs_tarifaCalculator
 
         // Usamos el volumen original del envío para mantener el factor pactado
         $tarifa = $this->getTarifaAplicable($db, $tipoTraslado, $idProveedor, $idSegmento, $totalVinsEnvio);
-        $precioKmUnitario = floatval($tarifa['costo_por_km']) * floatval($tarifa['factor'] ?? 1.0);
+        $precioKmUnitario = round(floatval($tarifa['costo_por_km']) * floatval($tarifa['factor'] ?? 1.0), 2);
         $precioSlc = floatval($tarifa['precio_slc'] ?? 0.0);
         $precioSll = floatval($tarifa['precio_sll'] ?? 0.0);
 
