@@ -93,7 +93,8 @@ class Inv_recepcion extends Controllers
     /* =========================================================
        REGISTRAR RECEPCIÓN (parcial o total)
        - Acepta OCs en_transito / recibida_parcial (y 'cerrada' legado)
-       - Al terminar actualiza la OC: recibida_parcial o cerrada
+       - Al terminar actualiza la OC: recibida_parcial o recibida
+         (el cierre de la OC lo hace Compras, no Almacén)
     ========================================================= */
     public function setRecepcion()
     {
@@ -226,7 +227,7 @@ class Inv_recepcion extends Controllers
             $completa = $this->model->recepcionCompleta($idCompra);
 
             $this->model->updateRecepcionStatus($recepcionid, $completa ? 'cerrada' : 'parcial');
-            $this->model->updateOrdenCompraEstatus($idCompra, $completa ? 'cerrada' : 'recibida_parcial', $usuarioId);
+            $this->model->updateOrdenCompraEstatus($idCompra, $completa ? 'recibida' : 'recibida_parcial', $usuarioId);
 
             $pdo->commit();
         } catch (Throwable $e) {
@@ -242,7 +243,7 @@ class Inv_recepcion extends Controllers
         $this->guardarEvidencias($recepcionid);
 
         // ---------- Bitácora de la OC ----------
-        $estatusOC = $completa ? 'cerrada' : 'recibida_parcial';
+        $estatusOC = $completa ? 'recibida' : 'recibida_parcial';
         try {
             $ocModel = new Com_ordenCompraModel();
             $ocModel->logAudit(
@@ -259,7 +260,7 @@ class Inv_recepcion extends Controllers
         $this->json([
             "status"            => true,
             "msg"               => $completa
-                ? "Recepción completa. La {$folioOC} quedó CERRADA."
+                ? "Recepción completa. La {$folioOC} quedó como RECIBIDA."
                 : "Recepción parcial registrada. La {$folioOC} queda como RECIBIDA PARCIAL.",
             "idcompra"          => $idCompra,
             "recepcionid"       => $recepcionid,
