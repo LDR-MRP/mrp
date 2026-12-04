@@ -236,7 +236,17 @@ class SupplierService
             
             // --- INICIO DE CIRUGÍA: Prevención de IDOR ---
             $isVendor = ($userContext['role'] ?? '') === 'VENDOR' || !empty($userContext['vendor_id']);
-            
+
+            // Contexto completo del usuario para auditoría del flujo de subida.
+            $this->logMessage("[uploadDocument] auth_user context: " . json_encode([
+                'id'        => $userContext['id'] ?? null,
+                'rol'       => $userContext['rol'] ?? null,
+                'rolid'     => $userContext['rolid'] ?? null,
+                'role'      => $userContext['role'] ?? null,
+                'vendor_id' => $userContext['vendor_id'] ?? null,
+                'isVendor'  => $isVendor,
+            ]));
+
             if ($isVendor) {
                 // Si es proveedor, forzamos que sea su propio ID (Seguridad SRM)
                 $supplierId = (int)$userContext['vendor_id'];
