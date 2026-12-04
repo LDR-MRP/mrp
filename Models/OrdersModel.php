@@ -1019,6 +1019,7 @@ public function generarFolioPedido(): string
                 idusuario_acceso,
                 folio_pedido,
                 clave,
+                solicitud_idempotencia,
                 fecha_pedido,
                 fecha_requerida,
                 mes_facturacion_deseado,
@@ -1033,6 +1034,7 @@ public function generarFolioPedido(): string
                 fecha_creacion,
                 fecha_actualizacion
             ) VALUES (
+                ?,
                 ?,
                 ?,
                 ?,
@@ -1060,6 +1062,7 @@ public function generarFolioPedido(): string
             $data['idusuario_acceso'],
             $data['folio_pedido'],
             $data['clave'],
+            $data['solicitud_idempotencia'],
             $data['fecha_requerida'],
             $data['mes_facturacion_deseado'],
             $data['prioridad'],
@@ -1077,6 +1080,19 @@ public function generarFolioPedido(): string
         );
 
         return (int) $request;
+    }
+
+    /** Recupera una solicitud ya creada por una petición repetida del mismo distribuidor. */
+    public function obtenerPedidoPorIdempotencia(int $idcliente, int $idusuarioAcceso, string $token): array
+    {
+        $st = $this->getConexion()->prepare(
+            'SELECT idpedido, folio_pedido, subtotal, descuento, iva, total, estatus
+             FROM ped_pedidos
+             WHERE idcliente = ? AND idusuario_acceso = ? AND solicitud_idempotencia = ?
+             LIMIT 1'
+        );
+        $st->execute([$idcliente, $idusuarioAcceso, $token]);
+        return $st->fetch(PDO::FETCH_ASSOC) ?: [];
     }
 
     /* ============================================================

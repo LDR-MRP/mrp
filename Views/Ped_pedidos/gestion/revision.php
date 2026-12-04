@@ -3,7 +3,7 @@
                             $rev = $data['revision_comercial'] ?? null;
                             $lineasRev = $data['lineas_revision'] ?? [];
                             $escRev = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
-                            $editableRev = $gestionIniciada && (!$rev || $rev['estatus'] === 'BORRADOR');
+                            $editableRev = $gestionIniciada && $estatusPedido !== 'CANCELADO' && (!$rev || $rev['estatus'] === 'BORRADOR');
                             ?>
                             <?php $ultimaRespuesta = ($data['respuestas_comerciales'] ?? [])[0] ?? null; ?>
                             <?php if ($ultimaRespuesta): ?>
@@ -57,8 +57,20 @@
                                   </tbody></table></div>
                                   <div class="rc-totales rounded bg-body-secondary p-3 ms-auto"><div><span>Subtotal</span><strong id="rcSubtotal">$<?= number_format((float)$rev['subtotal'],2) ?></strong></div><div><span>Descuento</span><strong id="rcDescuento">-$<?= number_format((float)$rev['descuento'],2) ?></strong></div><div><span>Fondo publicidad (incluido)</span><strong id="rcFondo">$<?= number_format(array_sum(array_map(static fn($x)=>(float)($x['fondo_publicidad_total']??0),$lineasRev)),2) ?></strong></div><div><span>IVA</span><strong id="rcIva">$<?= number_format((float)$rev['iva'],2) ?></strong></div><div class="rc-total-general"><span>Total de la propuesta</span><strong id="rcTotal">$<?= number_format((float)$rev['total'],2) ?></strong></div><small class="text-muted d-block mt-2"><i class="ri-calculator-line me-1"></i>El precio del vehículo y el fondo de publicidad incluyen IVA (16 %). El fondo por unidad proviene de la sublínea del pedido; se desglosa el impuesto sin duplicarlo.</small></div>
                                   <div class="mt-3 d-flex gap-2 flex-wrap"><button type="button" class="btn btn-outline-secondary" data-propuesta-pdf><i class="ri-file-pdf-2-line me-1"></i>PDF de propuesta</button></div><div class="mt-3"><label class="form-label">Observaciones para el distribuidor</label><textarea id="rcObservaciones" rows="3" class="form-control" placeholder="Información que verá el distribuidor" <?= !$editableRev?'disabled':'' ?>><?= $escRev($rev['observaciones_comercial']??'') ?></textarea></div>
-                                  <?php if($editableRev): ?><div class="d-flex justify-content-end flex-wrap gap-2 mt-3"><button class="btn btn-soft-primary" id="btnGuardarRevisionComercial"><i class="ri-save-line me-1"></i>Guardar borrador</button><button class="btn btn-success" id="btnEnviarRevisionComercial"><i class="ri-send-plane-line me-1"></i>Enviar para aceptación</button><button type="button" class="btn btn-primary" id="btnBackorderDirectoComercial"><i class="ri-inbox-archive-line me-1"></i>Generar Backorder directo</button></div><?php endif; ?>
+                                  <?php if($editableRev): ?><div class="d-flex justify-content-end flex-wrap gap-2 mt-3"><button class="btn btn-soft-primary" id="btnGuardarRevisionComercial"><i class="ri-save-line me-1"></i>Guardar borrador</button><button class="btn btn-success" id="btnEnviarRevisionComercial"><i class="ri-send-plane-line me-1"></i>Enviar para aceptación</button><button type="button" class="btn btn-primary" id="btnBackorderDirectoComercial"><i class="ri-inbox-archive-line me-1"></i>Generar Backorder directo</button><?php if (in_array($estatusPedido, ['PENDIENTE','EN_REVISION'], true)): ?><button type="button" class="btn btn-outline-warning" id="btnCancelarPedidoAdmin"><i class="ri-forbid-line me-1"></i>Cancelar pedido</button><button type="button" class="btn btn-outline-danger" id="btnEliminarPedidoAdmin"><i class="ri-delete-bin-line me-1"></i>Eliminar pedido</button><?php endif; ?></div><?php endif; ?>
                                 <?php elseif($rev): ?><div class="alert alert-warning mt-3">No se encontraron renglones de la revisión.</div><?php endif; ?>
+                                <?php if ($editableRev && !$lineasRev && in_array($estatusPedido, ['PENDIENTE','EN_REVISION'], true)): ?>
+                                  <div class="d-flex justify-content-end gap-2 flex-wrap mt-3">
+                                    <button type="button" class="btn btn-outline-warning" id="btnCancelarPedidoAdmin"><i class="ri-forbid-line me-1"></i>Cancelar pedido</button>
+                                    <button type="button" class="btn btn-outline-danger" id="btnEliminarPedidoAdmin"><i class="ri-delete-bin-line me-1"></i>Eliminar pedido</button>
+                                  </div>
+                                <?php endif; ?>
+                                <?php if (!$editableRev && in_array($estatusPedido, ['PENDIENTE', 'EN_REVISION'], true)): ?>
+                                  <div class="d-flex justify-content-end gap-2 flex-wrap mt-3">
+                                    <button type="button" class="btn btn-outline-warning" id="btnCancelarPedidoAdmin"><i class="ri-forbid-line me-1"></i>Cancelar pedido</button>
+                                    <button type="button" class="btn btn-outline-danger" id="btnEliminarPedidoAdmin"><i class="ri-delete-bin-line me-1"></i>Eliminar pedido</button>
+                                  </div>
+                                <?php endif; ?>
                               </div>
                             </div>
                             <div class="card border shadow-none"><div class="card-body"><h6><i class="ri-git-branch-line me-1"></i>Versiones comerciales</h6><div class="table-responsive"><table class="table"><thead><tr><th>Versión</th><th>Estado</th><th>Creación</th><th>Envío</th><th>Total</th></tr></thead><tbody>

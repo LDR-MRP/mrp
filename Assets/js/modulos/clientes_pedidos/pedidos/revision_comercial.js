@@ -65,5 +65,39 @@ document.querySelectorAll('.revision-linea input.rc-moneda').forEach(el=>{const 
 document.querySelectorAll('.revision-linea input,.revision-linea select').forEach(el=>{el.addEventListener('input',recalcular);el.addEventListener('change',recalcular);if(el.classList.contains('rc-moneda')||el.classList.contains('rc-descuento')){el.addEventListener('focus',()=>{el.value=el.value.replace(/,/g,'')});el.addEventListener('blur',()=>{const n=num(el.value);if(Number.isFinite(n))el.value=n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});recalcular()})}});
 // Mantiene la pestaña activa al guardar/enviar. No afecta la navegación de otras pestañas.
 if(location.hash==='#tabRevision'||sessionStorage.getItem('ped_tab_gestion')==='tabRevision'){sessionStorage.removeItem('ped_tab_gestion');const trigger=document.querySelector('[data-bs-target="#tabRevision"],a[href="#tabRevision"]');if(trigger&&window.bootstrap?.Tab){bootstrap.Tab.getOrCreateInstance(trigger).show()}}
+// Acciones administrativas independientes de la revisión comercial.
+async function cambiarEstadoPedidoAdmin(accion) {
+ const esEliminar = accion === 'ELIMINAR';
+ const confirmacion = await Swal.fire({
+   title: esEliminar ? '¿Eliminar este pedido?' : '¿Cancelar este pedido?',
+   text: esEliminar
+     ? 'El pedido se eliminará de la lista (estado = 0) y la acción quedará registrada en bitácora.'
+     : 'El pedido permanecerá visible con estatus CANCELADO y la acción quedará registrada en bitácora.',
+   icon: 'warning', showCancelButton: true,
+   confirmButtonText: esEliminar ? 'Sí, eliminar pedido' : 'Sí, cancelar pedido',
+   cancelButtonText: 'Volver', confirmButtonColor: esEliminar ? '#dc3545' : '#d97706',
+   reverseButtons: true
+ });
+ if (!confirmacion.isConfirmed) return;
+ const botones = [document.getElementById('btnCancelarPedidoAdmin'), document.getElementById('btnEliminarPedidoAdmin')].filter(Boolean);
+ botones.forEach(b => b.disabled = true);
+ try {
+   Swal.fire({title: esEliminar ? 'Eliminando pedido...' : 'Cancelando pedido...', text: 'Registrando el cambio y su bitácora.', allowOutsideClick:false, allowEscapeKey:false, showConfirmButton:false, didOpen:()=>Swal.showLoading()});
+   const response = await fetch(`${base}/ped_pedidos/cambiarEstadoPedido`, {
+     method:'POST', credentials:'same-origin',
+     headers:{'Content-Type':'application/json','X-Ped-CSRF':window.PED_REVISION_CSRF||''},
+     body:JSON.stringify({clave:cfg.clave,accion})
+   });
+   const result = await response.json();
+   if (!response.ok || !result.status) throw Error(result.message || 'No fue posible actualizar el pedido.');
+   await Swal.fire({title: esEliminar ? 'Pedido eliminado' : 'Pedido cancelado', text:result.message, icon:'success', confirmButtonText:'Continuar'});
+   location.href = `${base}/ped_pedidos`;
+ } catch(e) {
+   await Swal.fire({title:'Operación no realizada',text:e.message,icon:'error'});
+   botones.forEach(b=>b.disabled=false);
+ }
+}
+document.getElementById('btnCancelarPedidoAdmin')?.addEventListener('click',()=>cambiarEstadoPedidoAdmin('CANCELAR'));
+document.getElementById('btnEliminarPedidoAdmin')?.addEventListener('click',()=>cambiarEstadoPedidoAdmin('ELIMINAR'));
 recalcular();
 })();
