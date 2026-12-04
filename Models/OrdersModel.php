@@ -2016,7 +2016,7 @@ public function selectPedidoDetalle(string $clave) {
 
 
         WHERE p.clave = '{$clave}'
-        --   AND p.idcliente = $idcliente
+        
           AND p.estado = 2
 
         LIMIT 1
