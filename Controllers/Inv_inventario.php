@@ -64,7 +64,25 @@ class Inv_inventario extends Controllers
 			$cve_articulo     = strClean($_POST['cve_articulo']);
 			$descripcion      = strClean($_POST['descripcion']);
 			$notas      	  = strClean($_POST['notas']);
-			$tipo_elemento    = strClean($_POST['tipo_elemento']); // P S K
+			$tipo_elemento    = strtoupper(strClean($_POST['tipo_elemento'])); // P C H R I (S y K tienen su propio formulario)
+
+			// Los productos (P = unidades) los da de alta Ingeniería: aquí no se crean ni se
+			// convierte otro artículo en producto. Solo se permite EDITAR un producto que ya existe.
+			$tiposAlta = ['C', 'H', 'R', 'I', 'S', 'K'];
+			$idPrevio  = intval($_POST['idinventario'] ?? 0);
+			if ($tipo_elemento === 'P') {
+				$previo = $idPrevio > 0 ? $this->model->selectInventario($idPrevio) : null;
+				if (empty($previo) || ($previo['tipo_elemento'] ?? '') !== 'P') {
+					echo json_encode([
+						'status' => false,
+						'msg' => 'Los productos los da de alta Ingeniería. Aquí solo puedes registrar componentes, herramientas, refacciones e insumos.'
+					], JSON_UNESCAPED_UNICODE);
+					die();
+				}
+			} elseif (!in_array($tipo_elemento, $tiposAlta, true)) {
+				echo json_encode(['status' => false, 'msg' => 'Tipo de elemento no válido'], JSON_UNESCAPED_UNICODE);
+				die();
+			}
 			$unidad_entrada   = strClean($_POST['unidad_entrada'] ?? '');
 			$unidad_salida    = strClean($_POST['unidad_salida'] ?? '');
 			$unidad_empaque   = (string) floatval($_POST['unidad_empaque'] ?? 0); // opcional: vacío = 0 (columna DECIMAL NOT NULL)
@@ -119,7 +137,7 @@ class Inv_inventario extends Controllers
 					if ($request === "exist") {
 						echo json_encode([
 							'status' => false,
-							'msg' => 'La clave del artículo ya existe'
+							'msg' => 'La clave del artículo ya existe con ese tipo de elemento'
 						], JSON_UNESCAPED_UNICODE);
 						die();
 					}
@@ -242,7 +260,7 @@ class Inv_inventario extends Controllers
 			if (
 				$request > 0 &&
 				$option == 1 && // SOLO ALTA NUEVA
-				in_array($tipo_elemento, ['P', 'C', 'H', 'R']) &&
+				in_array($tipo_elemento, ['C', 'H', 'R', 'I']) &&
 				$almacenid > 0 &&
 				$cantidadInicial > 0 &&
 				$costoUnitario > 0
@@ -270,7 +288,7 @@ class Inv_inventario extends Controllers
 
 				$arrResponse = [
 					'status' => false,
-					'msg' => 'La clave del artículo ya existe'
+					'msg' => 'La clave del artículo ya existe con ese tipo de elemento'
 				];
 			} elseif (
 				($option == 1 && is_numeric($request) && $request > 0) ||  // INSERT
@@ -319,6 +337,7 @@ class Inv_inventario extends Controllers
 			'C' => 'Componente',
 			'H' => 'Herramienta',
 			'R' => 'Refacción',
+			'I' => 'Insumo',
 		];
 
 		// --- Busqueda general ---
@@ -351,9 +370,15 @@ class Inv_inventario extends Controllers
 
 		// --- Orden (lista blanca por indice de columna) ---
 		$columnas = [0 => 'cve_articulo', 1 => 'descripcion', 2 => 'tipo_elemento', 3 => 'estado'];
-		$orderIdx = (int)($req['order'][0]['column'] ?? 0);
-		$orderCol = $columnas[$orderIdx] ?? 'cve_articulo';
-		$orderDir = (strtolower($req['order'][0]['dir'] ?? 'asc') === 'desc') ? 'DESC' : 'ASC';
+		if (isset($req['order'][0]['column'])) {
+			$orderIdx = (int)$req['order'][0]['column'];
+			$orderCol = $columnas[$orderIdx] ?? 'cve_articulo';
+			$orderDir = (strtolower($req['order'][0]['dir'] ?? 'asc') === 'desc') ? 'DESC' : 'ASC';
+		} else {
+			// Sin orden elegido por el usuario: lo último que se dio de alta primero
+			$orderCol = 'idinventario';
+			$orderDir = 'DESC';
+		}
 
 		$result = $this->model->selectInventariosPaginado([
 			'start'          => (int)($req['start'] ?? 0),
@@ -378,22 +403,22 @@ class Inv_inventario extends Controllers
 			$arrData[$i]['descripcion']  = htmlspecialchars((string)$row['descripcion'], ENT_QUOTES, 'UTF-8');
 
 			$arrData[$i]['estado'] = ($row['estado'] == 2)
-				? '<span class="badge bg-success">Activo</span>'
-				: '<span class="badge bg-danger">Inactivo</span>';
+				? '<span class="badge bg-success-subtle text-success"><i class="ri-checkbox-blank-circle-fill fs-8 align-middle me-1"></i>Activo</span>'
+				: '<span class="badge bg-danger-subtle text-danger"><i class="ri-checkbox-blank-circle-fill fs-8 align-middle me-1"></i>Inactivo</span>';
 
 			$arrData[$i]['tipo_elemento'] = $tiposMap[$tipoRaw] ?? $tipoRaw;
 
-			$btnView = '<button class="btn btn-sm btn-soft-info" onClick="fntViewInventario(' . $id . ')"><i class="ri-eye-fill"></i></button>';
+			$btnView = '<button class="btn btn-sm btn-icon btn-soft-info" title="Ver detalle" onClick="fntViewInventario(' . $id . ')"><i class="ri-eye-fill"></i></button>';
 
 			$btnEdit = $puedeEditar
-				? '<button class="btn btn-sm btn-soft-warning" onClick="fntEditInventario(' . $id . ')"><i class="ri-pencil-fill"></i></button>'
+				? '<button class="btn btn-sm btn-icon btn-soft-warning" title="Editar" onClick="fntEditInventario(' . $id . ')"><i class="ri-pencil-fill"></i></button>'
 				: '';
 
 			$btnConfig = in_array($tipoRaw, $tiposConfigurables, true)
-				? '<button class="btn btn-sm btn-soft-primary" title="Configurar" onClick="fntConfigInventario(' . $id . ')"><i class="ri-settings-3-fill"></i></button>'
+				? '<button class="btn btn-sm btn-icon btn-soft-primary" title="Configurar" onClick="fntConfigInventario(' . $id . ')"><i class="ri-settings-3-fill"></i></button>'
 				: '';
 
-			$arrData[$i]['options'] = '<div class="text-center">' . $btnView . ' ' . $btnEdit . ' ' . $btnConfig . '</div>';
+			$arrData[$i]['options'] = '<div class="d-flex justify-content-center gap-1">' . $btnView . $btnEdit . $btnConfig . '</div>';
 		}
 
 		echo json_encode([
@@ -406,6 +431,18 @@ class Inv_inventario extends Controllers
 	}
 
 
+
+	/**
+	 * Indicadores del listado (tarjetas de arriba): total por tipo e inactivos.
+	 */
+	public function getResumenInventario()
+	{
+		if (empty($_SESSION['permisosMod']['r'])) {
+			die();
+		}
+		echo json_encode($this->model->selectResumenInventario(), JSON_UNESCAPED_UNICODE);
+		die();
+	}
 
 	public function getInventario($idinventario)
 	{
@@ -830,7 +867,7 @@ class Inv_inventario extends Controllers
 	// engrane en Componentes/Herramientas/Kits, donde el modal le saldría vacío.
 	private function tiposConfigurablesCfg(): array
 	{
-		$todos = ['P', 'C', 'H', 'K', 'R'];
+		$todos = ['P', 'C', 'H', 'K', 'R', 'I'];
 		$generales = [MICFG_MONEDA, MICFG_PRECIO, MICFG_FISCAL, MICFG_IMPUESTO, MICFG_LINEA, MICFG_UBICACIONES, MICFG_PROVEEDORES, MICFG_CANTIDADES];
 		foreach ($generales as $modulo) {
 			if (hasPermissions($modulo, 'r')) {

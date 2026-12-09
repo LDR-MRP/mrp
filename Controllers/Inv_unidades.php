@@ -46,6 +46,7 @@ class Inv_unidades extends Controllers
             'generado'        => date('Y-m-d H:i'),
             'orden_sublineas' => self::ORDEN_SUBLINEAS,
             'unidades'        => $this->model->selectUnidades(),
+            'almacenes'       => $this->model->selectAlmacenes(),
             'transito'        => $transito,
             'transito_contratos' => $contratos,
         ], JSON_UNESCAPED_UNICODE);
@@ -243,12 +244,14 @@ class Inv_unidades extends Controllers
      *            color Blanco.
      * Renglones: Segmento (sublínea) > Modelo (nombre comercial) > Color.
      * Filtros que respeta (los mismos de la pantalla):
-     *   sub y anio (listas por comas), color, planta, almacen y q.
+     *   sub y anio (listas por comas), color, alms (ids de almacén por comas,
+     *   vacío = todos; alm_preset=pt|fact solo cambia el texto del encabezado),
+     *   q y transito (1/0, solo Finanzas).
      *   Inventario real: aplica todos.
      *   Tránsito (ODP): sub y q (también por contrato). Como todo el tránsito
      *   cuenta como Blanco, con filtro de color solo aparece si es Blanco /
-     *   Sin color. Año, planta y almacén no existen en el tránsito: si se
-     *   filtra por cualquiera de ellos, el tránsito se oculta.
+     *   Sin color. El año no existe en el tránsito: con filtro de año se oculta.
+     *   Los almacenes no lo ocultan; se incluye o no con transito=1/0.
      * ?formato=pdf (default) | xlsx
      * ?tipo=direccion: solo unidades con VIN asignado (sin las de existencia
      *   sin VIN de XIAN/VELCEN y sin el tránsito del ODP).
@@ -293,17 +296,50 @@ class Inv_unidades extends Controllers
             'anios'   => $lista('anio'),
             'color'   => trim((string) ($_GET['color'] ?? '')),
             'planta'  => strtoupper(trim((string) ($_GET['planta'] ?? ''))),
-            'almacen' => (int) ($_GET['almacen'] ?? 0),
+            // Almacenes elegidos en el filtro multi-almacén (ids por comas; vacío = todos).
+            // 'almacen' (un solo id) se conserva por compatibilidad con ligas anteriores.
+            'alms'    => $lista('alms'),
+            'alm_preset' => in_array($_GET['alm_preset'] ?? '', ['pt', 'fact'], true) ? $_GET['alm_preset'] : '',
             'q'       => mb_strtolower(trim((string) ($_GET['q'] ?? ''))),
             // Reporte para Dirección: solo lo que tiene VIN asignado
             'solo_vin' => ($_GET['tipo'] ?? '') === 'direccion',
+            // Incluir el tránsito del Order delivery plan (solo Finanzas). Default: sí.
+            'transito' => ($_GET['transito'] ?? '1') !== '0',
         ];
+        if ((int) ($_GET['almacen'] ?? 0) > 0) {
+            $f['alms'][] = (string) (int) $_GET['almacen'];
+        }
         $d = $this->datosEjecutivo($f);
         $formato = (string) ($_GET['formato'] ?? 'pdf');
         if ($formato === 'xlsx') {
             $this->ejecutivoXLSX($d);
         }
         $this->ejecutivoPDF($d);
+    }
+
+    /** Texto de los almacenes elegidos para el encabezado del reporte. */
+    private function textoAlmacenes(array $ids, string $preset): string
+    {
+        $cves = [];
+        foreach ($this->model->selectAlmacenes() as $a) {
+            if (in_array((string) $a['almacenid'], $ids, true)) {
+                $cves[] = $a['cve_almacen'];
+            }
+        }
+        if (in_array('null', $ids, true)) {
+            $cves[] = 'Sin almacén';
+        }
+        $n = count($cves);
+        if ($preset === 'pt') {
+            return "Almacenes: Producto terminado ({$n})";
+        }
+        if ($preset === 'fact') {
+            return "Almacenes: Facturables ({$n})";
+        }
+        if ($n <= 6) {
+            return ($n === 1 ? 'Almacén: ' : 'Almacenes: ') . implode(', ', $cves);
+        }
+        return "Almacenes: {$n} seleccionados (" . implode(', ', array_slice($cves, 0, 4)) . '…)';
     }
 
     private function mesCorto(string $ym): string
@@ -324,16 +360,18 @@ class Inv_unidades extends Controllers
             if ($f['anios'] && !in_array((string) ($r['anio'] ?? 'S/A'), $f['anios'], true)) return false;
             if ($f['color'] !== '' && ($r['color'] ?? 'Sin color') !== $f['color']) return false;
             if ($f['planta'] !== '' && $r['planta'] !== $f['planta']) return false;
-            if ($f['almacen'] > 0 && (int) $r['almacenid'] !== $f['almacen']) return false;
+            if ($f['alms'] && !in_array((string) ($r['almacenid'] ?? 'null'), $f['alms'], true)) return false;
             return true;
         };
         // El tránsito cuenta como Blanco: con filtro de color solo entra si es Blanco / Sin color
         $colorF = mb_strtoupper($f['color']);
         $conTransito = ($colorF === '' || $colorF === mb_strtoupper(self::COLOR_TRANSITO) || $colorF === 'SIN COLOR')
-            // Año, planta y almacén no existen en el tránsito: si se filtra por ellos, el tránsito se oculta
-            && !$f['anios'] && $f['planta'] === '' && $f['almacen'] <= 0
+            // El año no existe en el tránsito: si se filtra por año, el tránsito se oculta.
+            // La selección de almacenes ya no lo oculta: se decide con la opción "Incluir tránsito".
+            && !$f['anios'] && $f['planta'] === ''
             // El tránsito del ODP no tiene VIN: no va en el reporte para Dirección
-            && empty($f['solo_vin']);
+            && empty($f['solo_vin'])
+            && $f['transito'];
         // Texto de contratos por producto: la búsqueda también encuentra por contrato (como en pantalla)
         $txtContratos = [];
         if ($q !== '' && $conTransito) {
@@ -346,7 +384,6 @@ class Inv_unidades extends Controllers
             }
         }
         $nomPlanta = '';
-        $cveAlmF = '';
         $rows = [];
         $fila = function ($sub, $subDesc, $invId, $cve, $desc, $color) use (&$rows, $nombres) {
             $k = $sub . '|' . $invId . '|' . mb_strtoupper($color);
@@ -364,7 +401,6 @@ class Inv_unidades extends Controllers
         $alms = [];
         foreach ($this->model->selectUnidades($desglose) as $r) {
             if ($f['planta'] !== '' && $r['planta'] === $f['planta']) $nomPlanta = $r['planta_nombre'] ?? $r['planta'];
-            if ($f['almacen'] > 0 && (int) $r['almacenid'] === $f['almacen']) $cveAlmF = $r['cve_almacen'];
             if (!empty($f['solo_vin']) && !empty($r['sin_vin'])) {
                 continue;   // reporte para Dirección: fuera las unidades sin VIN asignado
             }
@@ -449,8 +485,15 @@ class Inv_unidades extends Controllers
         if ($f['planta'] !== '') {
             $filtros[] = 'Planta: ' . ($nomPlanta !== '' ? $nomPlanta : $f['planta']);
         }
-        if ($f['almacen'] > 0) {
-            $filtros[] = 'Almacén: ' . ($cveAlmF !== '' ? $cveAlmF : $f['almacen']);
+        if ($f['alms']) {
+            $filtros[] = $this->textoAlmacenes($f['alms'], $f['alm_preset']);
+        }
+        if (empty($f['solo_vin'])) {
+            if (!$f['transito']) {
+                $filtros[] = 'Sin tránsito';
+            } elseif (!$conTransito) {
+                $filtros[] = 'Tránsito omitido por el filtro de ' . ($f['anios'] ? 'año' : 'color');
+            }
         }
         if ($q !== '') {
             $filtros[] = 'Búsqueda: "' . $q . '"';

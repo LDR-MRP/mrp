@@ -96,22 +96,28 @@ class Inv_movimientosinventarioModel extends Mysql
 
     public function selectMovimientos($almacen = 0, $concepto = 0, $fechaInicio = '', $fechaFin = '')
 {
-    $where = "WHERE m.estado = 2";
+    // Filtros con parámetros (antes las fechas iban directo en el SQL)
+    $where  = "WHERE m.estado = 2";
+    $params = [];
 
-    if ($almacen > 0) {
-        $where .= " AND m.almacenid = $almacen";
+    if ((int)$almacen > 0) {
+        $where .= " AND m.almacenid = ?";
+        $params[] = (int)$almacen;
     }
 
-    if ($concepto > 0) {
-        $where .= " AND m.concepmovid = $concepto";
+    if ((int)$concepto > 0) {
+        $where .= " AND m.concepmovid = ?";
+        $params[] = (int)$concepto;
     }
 
-    if (!empty($fechaInicio)) {
-        $where .= " AND DATE(m.fecha_movimiento) >= '$fechaInicio'";
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fechaInicio)) {
+        $where .= " AND DATE(m.fecha_movimiento) >= ?";
+        $params[] = $fechaInicio;
     }
 
-    if (!empty($fechaFin)) {
-        $where .= " AND DATE(m.fecha_movimiento) <= '$fechaFin'";
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fechaFin)) {
+        $where .= " AND DATE(m.fecha_movimiento) <= ?";
+        $params[] = $fechaFin;
     }
 
     $sql = "SELECT 
@@ -120,6 +126,7 @@ class Inv_movimientosinventarioModel extends Mysql
         m.almacenid,
         i.cve_articulo AS clave,
         i.descripcion AS producto,
+        i.tipo_elemento,
         a.descripcion AS almacen,
         c.descripcion AS concepto,
         m.referencia,
@@ -134,7 +141,7 @@ class Inv_movimientosinventarioModel extends Mysql
     $where
     ORDER BY m.idmovinventario DESC";
 
-    return $this->select_all($sql);
+    return $this->select_all($sql, $params);
 }
 
 

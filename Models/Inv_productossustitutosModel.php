@@ -31,6 +31,7 @@ class Inv_productossustitutosModel extends Mysql
                     WHEN i.tipo_elemento = 'C' THEN 'Componente'
                     WHEN i.tipo_elemento = 'H' THEN 'Herramienta'
                     WHEN i.tipo_elemento = 'R' THEN 'Refacción'
+                    WHEN i.tipo_elemento = 'I' THEN 'Insumo'
                     ELSE 'Sin definir'
                 END AS tipo_text,
                 d.fecha_creacion
@@ -69,6 +70,7 @@ class Inv_productossustitutosModel extends Mysql
                 WHEN tipo_elemento = 'C' THEN 'Componente'
                 WHEN tipo_elemento = 'H' THEN 'Herramienta'
                 WHEN tipo_elemento = 'R' THEN 'Refacción'
+                WHEN tipo_elemento = 'I' THEN 'Insumo'
                 WHEN tipo_elemento = 'P' THEN 'Producto'
                 ELSE 'Sin definir'
             END AS tipo_text

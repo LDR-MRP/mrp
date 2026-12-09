@@ -40,7 +40,10 @@ document.addEventListener("DOMContentLoaded", function () {
   const colorSub = {};
   let dtListado = null;
 
-  const estado = { vista: "unidad", q: "", subs: new Set(), anios: new Set(), color: "", planta: "", almacen: "", porColor: false };
+  // alms: null = todos los almacenes; Set = solo esos ids (String(almacenid), "null" = sin almacén)
+  const estado = { vista: "unidad", q: "", subs: new Set(), anios: new Set(), color: "", alms: null, porColor: false };
+  let catalogoAlm = []; // wms_almacenes activos con planta y banderas pt / facturable
+  const almKey = (u) => String(u.almacenid ?? "null");
   try {
     const v = localStorage.getItem("iu_vista");
     if (["unidad", "almacen", "listado", "transito", "salidas"].includes(v)) estado.vista = v;
@@ -115,9 +118,8 @@ document.addEventListener("DOMContentLoaded", function () {
   function pasa(u, ignorar) {
     if (ignorar !== "subs" && estado.subs.size && !estado.subs.has(u.sublinea)) return false;
     if (ignorar !== "anios" && estado.anios.size && !estado.anios.has(anioDe(u))) return false;
-    if (estado.color && colorDe(u) !== estado.color) return false;
-    if (estado.planta && u.planta !== estado.planta) return false;
-    if (estado.almacen && String(u.almacenid) !== estado.almacen) return false;
+    if (ignorar !== "color" && estado.color && colorDe(u) !== estado.color) return false;
+    if (ignorar !== "alms" && estado.alms && !estado.alms.has(almKey(u))) return false;
     if (estado.q) {
       const t = (u.cve_articulo + " " + u.descripcion + " " + u.numero_serie + " " + u.sublinea).toLowerCase();
       if (!t.includes(estado.q)) return false;
@@ -135,84 +137,62 @@ document.addEventListener("DOMContentLoaded", function () {
     return m;
   }
 
-  // Chips de sublínea y año: el número es lo que habría con los demás filtros aplicados
+  // Opciones de los desplegables de Sublínea, Año y Color: el número es lo que habría con los demás filtros
+  const opcion = (attr, valor, on, texto, n, extra = "", radio = false) =>
+    `<button type="button" class="iu-opt ${radio ? "radio" : ""} ${on ? "on" : ""} ${n ? "" : "vacio"}" ${attr}="${esc(valor)}" aria-pressed="${on}"><span class="ck"></span>${extra}<span class="nm">${texto}</span><span class="n">${fmt(n)}</span></button>`;
   function pintarChips() {
     const cSub = contarPor(datos.filter((u) => pasa(u, "subs")), (u) => u.sublinea);
     byId("fSublineas").innerHTML = [...new Set(datos.map((u) => u.sublinea))]
       .sort(cmpSub)
-      .map((s) => {
-        const n = cSub.get(s) || 0;
-        return `<button type="button" class="iu-toggle ${estado.subs.has(s) ? "on" : ""} ${n ? "" : "vacio"}" data-sub="${esc(s)}" aria-pressed="${estado.subs.has(s)}"><span class="sw" style="background:${colorSub[s]}"></span>${esc(s)}<span class="n">${fmt(n)}</span></button>`;
-      })
+      .map((s) => opcion("data-sub", s, estado.subs.has(s), esc(s), cSub.get(s) || 0, `<span class="sw" style="background:${colorSub[s]}"></span>`))
       .join("");
     const cAn = contarPor(datos.filter((u) => pasa(u, "anios")), anioDe);
     byId("fAnios").innerHTML = [...new Set(datos.map(anioDe))]
       .sort()
-      .map((a) => {
-        const n = cAn.get(a) || 0;
-        return `<button type="button" class="iu-toggle ${estado.anios.has(a) ? "on" : ""} ${n ? "" : "vacio"}" data-anio="${esc(a)}" aria-pressed="${estado.anios.has(a)}">${esc(a)}<span class="n">${fmt(n)}</span></button>`;
-      })
+      .reverse()
+      .map((a) => opcion("data-anio", a, estado.anios.has(a), a === "S/A" ? "Sin año" : esc(a), cAn.get(a) || 0))
       .join("");
+    const cCol = contarPor(datos.filter((u) => pasa(u, "color")), colorDe);
+    const colores = [...new Set(datos.map(colorDe))].sort();
+    byId("fColorLista").innerHTML =
+      opcion("data-color", "", !estado.color, "Todos", datos.filter((u) => pasa(u, "color")).length, "", true) +
+      colores.map((c) => opcion("data-color", c, estado.color === c, esc(c), cCol.get(c) || 0, dot(c), true)).join("");
   }
 
-  // Barra de "filtros activos": cada filtro se puede quitar de forma individual
+  // Texto de cada botón de filtro y botón "Limpiar filtros"
   function pintarActivos() {
-    const p = [];
-    const pill = (tipo, valor, etiqueta, texto) =>
-      `<span class="iu-pill"><small>${etiqueta}:</small> ${texto}<button type="button" data-quitar="${tipo}" data-valor="${esc(valor)}" aria-label="Quitar filtro"><i class="ri-close-line"></i></button></span>`;
-    if (estado.q) p.push(pill("q", "", "Búsqueda", `“${esc(estado.q)}”`));
-    [...estado.subs].sort(cmpSub).forEach((s) => p.push(pill("sub", s, "Sublínea", esc(s))));
-    [...estado.anios].sort().forEach((a) => p.push(pill("anio", a, "Año", esc(a))));
-    if (estado.planta) p.push(pill("planta", "", "Planta", esc(nombrePlanta(estado.planta))));
-    if (estado.almacen) {
-      const a = datos.find((u) => String(u.almacenid) === estado.almacen);
-      p.push(pill("almacen", "", "Almacén", esc(a ? a.cve_almacen : estado.almacen)));
-    }
-    if (estado.color) p.push(pill("color", "", "Color", `${dot(estado.color)} ${esc(estado.color)}`));
-    const cont = byId("iuActivos");
-    cont.classList.toggle("d-none", !p.length);
-    cont.innerHTML = p.length
-      ? `<span class="tit"><i class="ri-filter-3-line align-bottom me-1"></i>Filtros activos</span>${p.join("")}<button type="button" class="btn btn-sm btn-link text-danger text-decoration-none ms-auto p-0" data-accion="limpiar"><i class="ri-close-circle-line align-bottom"></i> Limpiar todo</button>`
-      : "";
+    const resumen = (set, todos, orden) => {
+      if (!set.size) return todos;
+      const v = [...set].sort(orden);
+      return v.length <= 2 ? v.join(", ") : `${v[0]} +${v.length - 1}`;
+    };
+    const fija = (btn, txt, valor, activo) => {
+      byId(txt).textContent = valor;
+      byId(btn).classList.toggle("activo", activo);
+    };
+    fija("btnAlmSel", "almSelTxt", estado.alms ? textoSeleccionAlm() : "Todos", !!estado.alms);
+    fija("btnSub", "subTxt", resumen(estado.subs, "Todas", cmpSub), estado.subs.size > 0);
+    fija("btnAnio", "anioTxt", resumen(estado.anios, "Todos", (a, b) => String(b).localeCompare(String(a))), estado.anios.size > 0);
+    fija("btnColor", "colorTxt", estado.color || "Todos", !!estado.color);
+    const hay = estado.q || estado.subs.size || estado.anios.size || estado.alms || estado.color;
+    byId("btnLimpiar").classList.toggle("d-none", !hay);
   }
 
   /* ---------------- KPIs ---------------- */
   function pintarKpis(lista) {
     animarNumero(byId("kUnidades"), lista.length);
-    const nTransito = lista.filter(esTransito).length;
-    const porLlegar = transitoFiltrado().reduce((s, t) => s + Number(t.qty || 0), 0);
-    byId("kTransito").textContent = [
-      nTransito ? `${fmt(lista.length - nTransito)} físicas · ${fmt(nTransito)} en tránsito` : "",
-      porLlegar ? `+ ${fmt(porLlegar)} por llegar (Order delivery plan)` : "",
-    ].filter(Boolean).join(" · ");
-    const an = contarPor(lista, anioDe);
-    byId("kAnios").innerHTML = [...an.keys()]
-      .sort()
-      .map((a) => `<span class="iu-chip">${esc(a)} <b>${fmt(an.get(a))}</b></span>`)
-      .join("");
+    const sinVin = lista.filter(esSinVin).length;
+    byId("kUnidadesSub").textContent = sinVin ? `${fmt(lista.length - sinVin)} con VIN · ${fmt(sinVin)} sin VIN` : "Todas con VIN";
+    animarNumero(byId("kPorLlegar"), transitoFiltrado().reduce((s, t) => s + Number(t.qty || 0), 0));
     const modelos = new Set(lista.map((u) => u.inventarioid));
     const subs = new Set(lista.map((u) => u.sublinea));
     animarNumero(byId("kModelos"), modelos.size);
     byId("kModelosSub").textContent = subs.size ? `en ${plural(subs.size, "sublínea")}` : "Sin modelos con estos filtros";
-    const alms = new Set(lista.map((u) => u.almacenid));
+    const alms = new Set(lista.map(almKey));
     const plantas = new Set(lista.map((u) => u.planta));
     animarNumero(byId("kAlmacenes"), alms.size);
-    byId("kAlmacenesSub").textContent = [...plantas].sort(cmpPlanta).map(nombrePlanta).join(" · ");
-    const cs = contarPor(lista, (u) => u.sublinea);
-    const total = lista.length || 1;
-    const orden = [...cs.keys()].sort(cmpSub);
-    byId("kStack").innerHTML = orden
-      .map((s) => {
-        const pct = (cs.get(s) * 100) / total;
-        return `<span style="width:${pct}%;background:${colorSub[s]}" title="${esc(s)}: ${fmt(cs.get(s))} (${pct.toFixed(1)}%)"></span>`;
-      })
-      .join("");
-    byId("kLeyenda").innerHTML = orden
-      .map(
-        (s) =>
-          `<button type="button" class="${estado.subs.has(s) ? "on" : ""}" data-sub="${esc(s)}"><i style="background:${colorSub[s]}"></i>${esc(s)} <b>${fmt(cs.get(s))}</b></button>`,
-      )
-      .join("");
+    byId("kAlmacenesSub").textContent = plantas.size ? `en ${plural(plantas.size, "planta")}` : "";
+    byId("kAlmacenesSub").title = [...plantas].sort(cmpPlanta).map(nombrePlanta).join(" · ");
   }
 
   /* ---------------- Vista: por unidad (matriz) ---------------- */
@@ -554,27 +534,94 @@ document.addEventListener("DOMContentLoaded", function () {
     aviso("Generando Excel…");
   }
 
-  /* Reporte ejecutivo: inventario real (izq.) vs. tránsito del Order delivery plan (der.).
-     Respeta todos los filtros de la pantalla (sublínea, año, color, planta, almacén y búsqueda). */
-  // tipo: "direccion" = solo unidades con VIN asignado; "finanzas" = todo (sin VIN y tránsito)
-  const abrirEjecutivo = (formato, tipo) => (e) => {
-    e.preventDefault();
+  /* ---------------- Generar reporte (Dirección / Finanzas) ----------------
+     Reporte ejecutivo: inventario real (izq.) vs. tránsito del Order delivery plan (der.).
+     Respeta todos los filtros de la pantalla (sublínea, año, color, almacenes y búsqueda).
+     direccion = solo unidades con VIN asignado; finanzas = todo (sin VIN y, si se elige, tránsito). */
+  const modalRep = () => bootstrap.Modal.getOrCreateInstance(byId("iuModalReporte"));
+  const repOpc = { tipo: "direccion", formato: "xlsx", transito: true };
+  try {
+    Object.assign(repOpc, JSON.parse(localStorage.getItem("iu_reporte") || "{}"));
+  } catch (e) {}
+
+  function pintarModalReporte() {
+    const fin = repOpc.tipo === "finanzas";
+    byId("repWrapTransito").classList.toggle("d-none", !fin);
+
+    // Tránsito: no tiene año y todo cuenta como Blanco
+    const colorOk = !estado.color || ["blanco", "blanca", "sin color"].includes(estado.color.toLowerCase());
+    const bloqueo = estado.anios.size ? "año" : !colorOk ? "color" : "";
+    const conTransito = fin && repOpc.transito && !bloqueo;
+    const aviso = byId("repTransitoAviso");
+    aviso.classList.toggle("d-none", !(fin && repOpc.transito && bloqueo));
+    aviso.innerHTML = bloqueo ? `<i class="ri-error-warning-line align-bottom"></i> El tránsito no se incluirá porque tienes filtro de ${bloqueo} (las unidades por llegar no tienen ${bloqueo === "año" ? "año" : "color distinto de Blanco"}).` : "";
+
+    // Filtros que se aplicarán
+    const tags = [];
+    const tag = (l, v) => tags.push(`<span class="iu-rep-tag"><small>${l}:</small> ${v}</span>`);
+    tag(estado.alms && estado.alms.size === 1 ? "Almacén" : "Almacenes", esc(estado.alms ? textoSeleccionAlm() : "Todos"));
+    if (estado.subs.size) tag("Sublínea", esc([...estado.subs].sort(cmpSub).join(", ")));
+    if (estado.anios.size) tag("Año", esc([...estado.anios].sort().join(", ")));
+    if (estado.color) tag("Color", `${dot(estado.color)} ${esc(estado.color)}`);
+    if (estado.q) tag("Búsqueda", `“${esc(estado.q)}”`);
+    byId("repFiltros").innerHTML = tags.join("");
+
+    // Lo que saldrá (con los datos de la pantalla)
+    const lista = filtrados();
+    const sinVin = lista.filter(esSinVin).length;
+    const conVin = lista.length - sinVin;
+    const porLlegar = transitoFiltrado().reduce((a, t) => a + Number(t.qty || 0), 0);
+    const stat = (l, v, off, tip) =>
+      `<div class="col-6 col-md-3"><div class="iu-rep-stat ${off ? "off" : ""}" title="${esc(tip || "")}"><div class="l">${l}</div><div class="v">${fmt(v)}</div></div></div>`;
+    const almsN = new Set(lista.map(almKey)).size;
+    byId("repStats").innerHTML =
+      stat("Con VIN", conVin) +
+      stat("Sin VIN", sinVin, !fin, fin ? "" : "No van en el reporte para Dirección") +
+      stat("Por llegar (ODP)", porLlegar, !conTransito, conTransito ? "" : "No se incluye") +
+      stat("Almacenes", almsN);
+    const total = conVin + (fin ? sinVin : 0) + (conTransito ? porLlegar : 0);
+    byId("repNota").innerHTML =
+      `Total aproximado del reporte: <b>${fmt(total)}</b> unidades.` +
+      (fin ? " El reporte de Finanzas además suma los VIN disponibles que ya tienen almacén asignado." : "");
+    byId("btnRepDescargar").disabled = !lista.length && !conTransito;
+  }
+
+  function abrirModalReporte() {
+    byId(repOpc.tipo === "finanzas" ? "repFinanzas" : "repDireccion").checked = true;
+    byId(repOpc.formato === "pdf" ? "repPDF" : "repXLSX").checked = true;
+    byId("repTransito").checked = !!repOpc.transito;
+    pintarModalReporte();
+    modalRep().show();
+  }
+
+  function descargarReporte() {
     const p = new URLSearchParams({
-      formato,
-      tipo,
+      formato: repOpc.formato,
+      tipo: repOpc.tipo,
       sub: [...estado.subs].join(","),
       anio: [...estado.anios].join(","),
       color: estado.color,
-      planta: estado.planta,
-      almacen: estado.almacen,
+      alms: estado.alms ? [...estado.alms].join(",") : "",
+      alm_preset: presetActivo(),
       q: estado.q,
+      transito: repOpc.transito ? "1" : "0",
     });
+    try {
+      localStorage.setItem("iu_reporte", JSON.stringify(repOpc));
+    } catch (e) {}
     window.open(base_url + "/Inv_unidades/reporteEjecutivo?" + p.toString(), "_blank");
-  };
-  byId("btnDireccionXLSX").addEventListener("click", abrirEjecutivo("xlsx", "direccion"));
-  byId("btnDireccionPDF").addEventListener("click", abrirEjecutivo("pdf", "direccion"));
-  byId("btnEjecutivoXLSX").addEventListener("click", abrirEjecutivo("xlsx", "finanzas"));
-  byId("btnEjecutivoPDF").addEventListener("click", abrirEjecutivo("pdf", "finanzas"));
+    modalRep().hide();
+    aviso(`Generando reporte de ${repOpc.tipo === "finanzas" ? "Finanzas" : "Dirección"} (${repOpc.formato === "pdf" ? "PDF" : "Excel"})…`);
+  }
+
+  byId("btnGenerarReporte").addEventListener("click", abrirModalReporte);
+  byId("iuModalReporte").addEventListener("change", (e) => {
+    if (e.target.name === "repTipo") repOpc.tipo = e.target.value;
+    else if (e.target.name === "repFormato") repOpc.formato = e.target.value;
+    else if (e.target.id === "repTransito") repOpc.transito = e.target.checked;
+    pintarModalReporte();
+  });
+  byId("btnRepDescargar").addEventListener("click", descargarReporte);
 
   /* ---------------- Vista: en tránsito (Order delivery plan) ---------------- */
   const MESES_C = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -829,6 +876,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function render() {
     const lista = filtrados();
     pintarChips();
+    pintarPickerAlm();
     pintarActivos();
     pintarKpis(lista);
 
@@ -870,36 +918,135 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function llenarSelects() {
-    const colores = [...new Set(datos.map(colorDe))].sort();
-    if (estado.color && !colores.includes(estado.color)) estado.color = "";
-    byId("fColor").innerHTML =
-      '<option value="">Todos</option>' + colores.map((c) => `<option ${c === estado.color ? "selected" : ""}>${esc(c)}</option>`).join("");
-    const plantas = [...new Set(datos.map((u) => u.planta))].sort(cmpPlanta);
-    if (estado.planta && !plantas.includes(estado.planta)) estado.planta = "";
-    byId("fPlanta").innerHTML =
-      '<option value="">Todas</option>' +
-      plantas
-        .map((p) => `<option value="${esc(p)}" ${p === estado.planta ? "selected" : ""}>${esc(sinPlanta(p) ? nombrePlanta(p) : p + " · " + nombrePlanta(p))}</option>`)
-        .join("");
-    pintarSelectAlmacen();
+    if (estado.color && !datos.some((u) => colorDe(u) === estado.color)) estado.color = "";
   }
-  function pintarSelectAlmacen() {
-    const alms = columnasAlmacen(datos).filter((a) => !estado.planta || a.planta === estado.planta);
-    if (estado.almacen && !alms.some((a) => a.id === estado.almacen)) estado.almacen = "";
-    byId("fAlmacen").innerHTML =
-      '<option value="">Todos</option>' +
-      alms.map((a) => `<option value="${a.id}" ${a.id === estado.almacen ? "selected" : ""}>${esc(a.cve)}</option>`).join("");
+
+  /* ---------------- Selector de almacenes (multi) ---------------- */
+  // Almacenes que se ofrecen: los del catálogo marcados como PT o facturables, más todos los que tienen unidades
+  function almacenesDisponibles() {
+    const m = new Map();
+    catalogoAlm.forEach((a) => {
+      if (String(a.pt) === "1" || String(a.facturable) === "1")
+        m.set(String(a.almacenid), { id: String(a.almacenid), cve: a.cve_almacen, desc: a.almacen, planta: a.planta, pt: String(a.pt) === "1", fact: String(a.facturable) === "1" });
+    });
+    const cat = new Map(catalogoAlm.map((a) => [String(a.almacenid), a]));
+    datos.forEach((u) => {
+      const k = almKey(u);
+      if (m.has(k)) return;
+      const c = cat.get(k);
+      m.set(k, {
+        id: k, cve: u.cve_almacen, desc: u.almacen, planta: u.planta,
+        pt: !!c && String(c.pt) === "1", fact: !!c && String(c.facturable) === "1",
+      });
+    });
+    return [...m.values()].sort((a, b) => cmpPlanta(a.planta, b.planta) || String(a.cve).localeCompare(String(b.cve)));
+  }
+  const idsPreset = (tipo) => {
+    const alms = almacenesDisponibles();
+    if (tipo === "pt") return alms.filter((a) => a.pt).map((a) => a.id);
+    if (tipo === "fact") return alms.filter((a) => a.fact).map((a) => a.id);
+    if (tipo === "conunidades") return [...new Set(datos.map(almKey))];
+    return [];
+  };
+  const mismoConjunto = (set, ids) => set && ids.length && set.size === ids.length && ids.every((i) => set.has(i));
+  function presetActivo() {
+    if (!estado.alms) return "";
+    if (mismoConjunto(estado.alms, idsPreset("pt"))) return "pt";
+    if (mismoConjunto(estado.alms, idsPreset("fact"))) return "fact";
+    return "";
+  }
+  function textoSeleccionAlm() {
+    if (!estado.alms) return "Todos los almacenes";
+    const n = estado.alms.size;
+    const pre = presetActivo();
+    if (pre === "pt") return `Producto terminado (${n})`;
+    if (pre === "fact") return `Facturables (${n})`;
+    if (!n) return "Ninguno";
+    const porId = new Map(almacenesDisponibles().map((a) => [a.id, a.cve]));
+    const cves = [...estado.alms].map((i) => porId.get(i) || i);
+    return n <= 2 ? cves.join(", ") : `${fmt(n)} almacenes`;
+  }
+  // Normaliza: si quedaron todos marcados, equivale a "todos"
+  function fijarAlms(ids) {
+    const todos = almacenesDisponibles().map((a) => a.id);
+    const set = new Set(ids);
+    estado.alms = todos.length && todos.every((i) => set.has(i)) && set.size === todos.length ? null : set;
+  }
+  function aplicarPreset(tipo) {
+    if (tipo === "todos") estado.alms = null;
+    else if (tipo === "ninguno") estado.alms = new Set();
+    else fijarAlms(idsPreset(tipo));
+    render();
+  }
+
+  function pintarPickerAlm() {
+    const alms = almacenesDisponibles();
+    const cuenta = contarPor(datos.filter((u) => pasa(u, "alms")), almKey);
+    const marcado = (id) => !estado.alms || estado.alms.has(id);
+    const q = (byId("almBuscar").value || "").trim().toLowerCase();
+
+    // Atajos visibles en el panel de filtros
+    const pre = presetActivo();
+    const nPT = idsPreset("pt").length;
+    const nFa = idsPreset("fact").length;
+    byId("nPresetPT").textContent = nPT || "";
+    byId("nPresetFact").textContent = nFa || "";
+    document.querySelectorAll("#fAlmPresets [data-alm-preset]").forEach((b) => {
+      const t = b.dataset.almPreset;
+      const on = t === "todos" ? !estado.alms : t === pre;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on);
+    });
+    const bPT = document.querySelector('#fAlmPresets [data-alm-preset="pt"]');
+    bPT.disabled = !nPT;
+    bPT.title = nPT ? "" : "Ningún almacén está marcado como Producto terminado (Catálogo de almacenes → PT)";
+    document.querySelector('#fAlmPresets [data-alm-preset="fact"]').disabled = !nFa;
+
+    // Lista agrupada por planta
+    const porPlanta = new Map();
+    alms.forEach((a) => {
+      if (q && !(a.cve + " " + a.desc + " " + nombrePlanta(a.planta) + " " + a.planta).toLowerCase().includes(q)) return;
+      if (!porPlanta.has(a.planta)) porPlanta.set(a.planta, []);
+      porPlanta.get(a.planta).push(a);
+    });
+    const caja = byId("almLista");
+    const scroll = caja.scrollTop;
+    caja.innerHTML = porPlanta.size
+      ? [...porPlanta.entries()]
+          .map(([pl, lista]) => {
+            const nOn = lista.filter((a) => marcado(a.id)).length;
+            const nPl = lista.reduce((s, a) => s + (cuenta.get(a.id) || 0), 0);
+            const etiqueta = sinPlanta(pl) ? nombrePlanta(pl) : `${pl} · ${nombrePlanta(pl)}`;
+            return (
+              `<div class="iu-almg"><label class="iu-almrow pl"><input type="checkbox" class="form-check-input" data-alm-planta="${esc(pl)}" ${nOn === lista.length ? "checked" : ""} data-ind="${nOn > 0 && nOn < lista.length ? 1 : 0}">` +
+              `<span class="nm">${esc(etiqueta)}</span><span class="n ${nPl ? "" : "cero"}">${fmt(nPl)}</span></label>` +
+              lista
+                .map((a) => {
+                  const n = cuenta.get(a.id) || 0;
+                  return (
+                    `<label class="iu-almrow al"><input type="checkbox" class="form-check-input" data-alm-id="${esc(a.id)}" ${marcado(a.id) ? "checked" : ""}>` +
+                    `<span class="nm">${esc(a.cve)} ${a.pt ? '<span class="iu-badge pt" title="Producto terminado">PT</span>' : ""} ${a.fact ? '<span class="iu-badge fa" title="Facturable">FACT</span>' : ""}<small>${esc(a.desc || "")}</small></span>` +
+                    `<span class="n ${n ? "" : "cero"}">${fmt(n)}</span></label>`
+                  );
+                })
+                .join("") +
+              `</div>`
+            );
+          })
+          .join("")
+      : `<div class="text-center text-muted fs-13 py-4">Sin almacenes que coincidan</div>`;
+    caja.querySelectorAll('[data-ind="1"]').forEach((c) => (c.indeterminate = true));
+    caja.scrollTop = scroll;
+    const nSel = estado.alms ? estado.alms.size : alms.length;
+    byId("almPie").textContent = `${fmt(nSel)} de ${fmt(alms.length)} almacenes seleccionados`;
   }
 
   function limpiarFiltros() {
-    Object.assign(estado, { q: "", color: "", planta: "", almacen: "" });
+    Object.assign(estado, { q: "", color: "", alms: null });
     estado.subs.clear();
     estado.anios.clear();
     byId("fBuscar").value = "";
     byId("wrapBuscar").classList.remove("lleno");
-    byId("fColor").value = "";
-    byId("fPlanta").value = "";
-    pintarSelectAlmacen();
     render();
   }
 
@@ -954,31 +1101,44 @@ document.addEventListener("DOMContentLoaded", function () {
     toggleSet(estado.subs, b.dataset.sub);
     render();
   });
-  byId("kLeyenda").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-sub]");
-    if (!b) return;
-    toggleSet(estado.subs, b.dataset.sub);
-    render();
-  });
   byId("fAnios").addEventListener("click", (e) => {
     const b = e.target.closest("[data-anio]");
     if (!b) return;
     toggleSet(estado.anios, b.dataset.anio);
     render();
   });
-  byId("fColor").addEventListener("change", function () {
-    estado.color = this.value;
+  byId("fColorLista").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-color]");
+    if (!b) return;
+    estado.color = b.dataset.color;
     render();
   });
-  byId("fPlanta").addEventListener("change", function () {
-    estado.planta = this.value;
-    pintarSelectAlmacen();
+  document.querySelectorAll("[data-limpiar]").forEach((b) =>
+    b.addEventListener("click", () => {
+      estado[b.dataset.limpiar].clear();
+      render();
+    }),
+  );
+  // Atajos (Todos / Producto terminado / Facturables…) en el panel y dentro del selector
+  document.querySelectorAll("[data-alm-preset]").forEach((b) => b.addEventListener("click", () => aplicarPreset(b.dataset.almPreset)));
+  byId("almLista").addEventListener("change", (e) => {
+    const c = e.target;
+    const actual = estado.alms ? new Set(estado.alms) : new Set(almacenesDisponibles().map((a) => a.id));
+    if (c.dataset.almId) {
+      c.checked ? actual.add(c.dataset.almId) : actual.delete(c.dataset.almId);
+    } else if (c.dataset.almPlanta !== undefined) {
+      almacenesDisponibles()
+        .filter((a) => a.planta === c.dataset.almPlanta)
+        .forEach((a) => (c.checked ? actual.add(a.id) : actual.delete(a.id)));
+    } else return;
+    fijarAlms([...actual]);
     render();
   });
-  byId("fAlmacen").addEventListener("change", function () {
-    estado.almacen = this.value;
-    render();
-  });
+  byId("almBuscar").addEventListener("input", pintarPickerAlm);
+  byId("btnAlmSel").addEventListener("shown.bs.dropdown", () => byId("almBuscar").focus());
+  document.querySelectorAll("[data-cerrar-menu]").forEach((b) =>
+    b.addEventListener("click", () => bootstrap.Dropdown.getOrCreateInstance(b.closest(".dropdown").querySelector("[data-bs-toggle]")).hide()),
+  );
   // Quitar un filtro desde la barra de activos / botones "Limpiar"
   document.querySelector(".iu-wrap").addEventListener("click", (e) => {
     if (e.target.closest('[data-accion="limpiar"]')) {
@@ -1000,18 +1160,11 @@ document.addEventListener("DOMContentLoaded", function () {
       case "anio":
         estado.anios.delete(v);
         break;
-      case "planta":
-        estado.planta = "";
-        byId("fPlanta").value = "";
-        pintarSelectAlmacen();
-        break;
-      case "almacen":
-        estado.almacen = "";
-        byId("fAlmacen").value = "";
+      case "alms":
+        estado.alms = null;
         break;
       case "color":
         estado.color = "";
-        byId("fColor").value = "";
         break;
     }
     render();
@@ -1029,6 +1182,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .then((r) => r.json())
       .then((d) => {
         datos = d.unidades || [];
+        catalogoAlm = d.almacenes || [];
         transito = d.transito || [];
         contratosODP = d.transito_contratos || [];
         textoContratos = {};

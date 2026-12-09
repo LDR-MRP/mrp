@@ -29,28 +29,102 @@
             <!-- end page title -->
 
 
+            <style>
+                /* ===== Inventario: listado ===== */
+                .inv-kpi { cursor: pointer; transition: transform .15s, box-shadow .15s, border-color .15s; border: 1px solid transparent; }
+                .inv-kpi:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(30, 32, 37, .08); }
+                .inv-kpi.inv-kpi-activo { border-color: var(--vz-primary, #405189); box-shadow: 0 0 0 .15rem rgba(64, 81, 137, .12); }
+                .inv-kpi .inv-kpi-label { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--vz-secondary-color, #878a99); }
+                .inv-kpi .inv-kpi-valor { font-size: 1.3rem; font-weight: 600; margin: 0; line-height: 1.2; }
+                .inv-tabs .nav-link { display: flex; align-items: center; gap: .35rem; font-weight: 500; }
+                .inv-tabs .nav-link i { font-size: 1.05rem; }
+                #tableInventarios thead th { font-size: .78rem; text-transform: uppercase; letter-spacing: .03em; color: var(--vz-secondary-color, #878a99); font-weight: 600; }
+                #tableInventarios td { vertical-align: middle; }
+                #tableInventarios .inv-clave { font-weight: 600; color: var(--vz-heading-color, inherit); }
+            </style>
+
+            <!-- ===== Indicadores (clic = filtrar por ese tipo) ===== -->
+            <div class="row g-3 mb-1" id="invKpis">
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="" data-filtro-estado="">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-primary-subtle text-primary rounded-circle fs-3"><i class="ri-archive-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Total artículos</div><p class="inv-kpi-valor" data-kpi="total">—</p></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="Producto" data-filtro-estado="">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-success-subtle text-success rounded-circle fs-3"><i class="ri-roadster-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Productos</div><p class="inv-kpi-valor" data-kpi="P">—</p></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="Componente" data-filtro-estado="">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-primary-subtle text-primary rounded-circle fs-3"><i class="ri-settings-5-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Componentes</div><p class="inv-kpi-valor" data-kpi="C">—</p></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="Refacción" data-filtro-estado="">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-warning-subtle text-warning rounded-circle fs-3"><i class="ri-tools-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Refacciones</div><p class="inv-kpi-valor" data-kpi="R">—</p></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="Herramienta" data-filtro-estado="">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-info-subtle text-info rounded-circle fs-3"><i class="ri-hammer-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Herramientas</div><p class="inv-kpi-valor" data-kpi="H">—</p></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="Insumo" data-filtro-estado="">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-dark-subtle text-body rounded-circle fs-3"><i class="ri-drop-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Insumos</div><p class="inv-kpi-valor" data-kpi="I">—</p></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3 col-xl">
+                    <div class="card inv-kpi mb-3 h-100" data-filtro-tipo="" data-filtro-estado="Inactivo">
+                        <div class="card-body d-flex align-items-center gap-3 py-3">
+                            <div class="avatar-sm flex-shrink-0"><span class="avatar-title bg-danger-subtle text-danger rounded-circle fs-3"><i class="ri-forbid-2-line"></i></span></div>
+                            <div><div class="inv-kpi-label">Inactivos</div><p class="inv-kpi-valor" data-kpi="inactivos">—</p></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div class="card">
                 <div class="card-header">
-                    <ul class="nav nav-tabs-custom card-header-tabs border-bottom-0" id="nav-tab" role="tablist">
+                    <ul class="nav nav-tabs-custom card-header-tabs border-bottom-0 inv-tabs" id="nav-tab" role="tablist">
                         <li class="nav-item">
                             <a class="nav-link active" data-bs-toggle="tab" href="#listInventarios" role="tab">
-                                INVENTARIO
+                                <i class="ri-list-check-2"></i> Inventario
                             </a>
                         </li>
                         <?php if ($_SESSION['permisosMod']['w']) { ?>
                             <li class="nav-item">
                                 <a class="nav-link" data-bs-toggle="tab" href="#agregarProducto" role="tab">
-                                    +ALTAS
+                                    <i class="ri-add-circle-line"></i> Nueva alta
                                 </a>
                             </li>
                             <li class="nav-item">
                                 <a class="nav-link" data-bs-toggle="tab" href="#agregarServicio" role="tab">
-                                    +SERVICIO
+                                    <i class="ri-customer-service-2-line"></i> Servicio
                                 </a>
                             </li>
                             <li class="nav-item">
                                 <a class="nav-link" data-bs-toggle="tab" href="#agregarKit" role="tab">
-                                    +KIT
+                                    <i class="ri-stack-line"></i> Kit
                                 </a>
                             </li>
                         <?php } ?>
@@ -62,53 +136,45 @@
                         <div class="tab-pane active" id="listInventarios" role="tabpanel">
 
                             <!-- FILTROS -->
-                            <div class="bg-light-subtle border rounded-3 p-3 mb-3">
-                                <div class="d-flex align-items-center mb-2">
-                                    <i class="ri-filter-3-line text-primary me-1"></i>
-                                    <span class="text-uppercase fw-semibold text-muted fs-12">Filtros</span>
+                            <div class="row g-2 align-items-end mb-3">
+                                <div class="col-sm-6 col-md-3 col-xl-2">
+                                    <label class="form-label mb-1 fs-12 text-muted">Tipo</label>
+                                    <select id="filtroTipoInventario" class="form-select form-select-sm">
+                                        <option value="">Todos los tipos</option>
+                                        <option value="Producto">Producto</option>
+                                        <option value="Servicio">Servicio</option>
+                                        <option value="Kit">Kit</option>
+                                        <option value="Componente">Componente</option>
+                                        <option value="Herramienta">Herramienta</option>
+                                        <option value="Refacción">Refacción</option>
+                                        <option value="Insumo">Insumo</option>
+                                    </select>
                                 </div>
-
-                                <div class="row g-2 align-items-end">
-                                    <div class="col-md-3">
-                                        <label class="form-label mb-1 small text-muted">Tipo</label>
-                                        <select id="filtroTipoInventario" class="form-select form-select-sm rounded-pill">
-                                            <option value="">Todos los tipos</option>
-                                            <option value="Producto">Producto</option>
-                                            <option value="Servicio">Servicio</option>
-                                            <option value="Kit">Kit</option>
-                                            <option value="Componente">Componente</option>
-                                            <option value="Herramienta">Herramienta</option>
-                                            <option value="Refacción">Refacción</option>
-                                        </select>
-                                    </div>
-
-                                    <div class="col-md-3">
-                                        <label class="form-label mb-1 small text-muted">Estado</label>
-                                        <select id="filtroEstadoInventario" class="form-select form-select-sm rounded-pill">
-                                            <option value="">Todos los estados</option>
-                                            <option value="Activo">Activo</option>
-                                            <option value="Inactivo">Inactivo</option>
-                                        </select>
-                                    </div>
-
-                                    <div class="col-md-auto">
-                                        <button type="button" id="btnLimpiarFiltrosInventario" class="btn btn-sm btn-outline-secondary rounded-pill">
-                                            <i class="ri-close-line align-middle"></i> Limpiar filtros
-                                        </button>
-                                    </div>
+                                <div class="col-sm-6 col-md-3 col-xl-2">
+                                    <label class="form-label mb-1 fs-12 text-muted">Estado</label>
+                                    <select id="filtroEstadoInventario" class="form-select form-select-sm">
+                                        <option value="">Todos los estados</option>
+                                        <option value="Activo">Activo</option>
+                                        <option value="Inactivo">Inactivo</option>
+                                    </select>
+                                </div>
+                                <div class="col-auto">
+                                    <button type="button" id="btnLimpiarFiltrosInventario" class="btn btn-sm btn-light">
+                                        <i class="ri-close-line align-middle"></i> Limpiar filtros
+                                    </button>
                                 </div>
                             </div>
 
                             <table id="tableInventarios"
-                                class="table table-bordered dt-responsive nowrap table-striped align-middle"
+                                class="table table-hover dt-responsive nowrap align-middle mb-0"
                                 style="width:100%">
-                                <thead>
+                                <thead class="table-light">
                                     <tr>
-                                        <th>CLAVE</th>
-                                        <th>DESCRIPCIÓN</th>
-                                        <th>TIPO</th>
-                                        <th>ESTADO</th>
-                                        <th>ACCIÓN</th>
+                                        <th>Clave</th>
+                                        <th>Descripción</th>
+                                        <th>Tipo</th>
+                                        <th>Estado</th>
+                                        <th class="text-center">Acciones</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -181,94 +247,92 @@
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content border-0">
             <div class="modal-header bg-primary-subtle p-3">
-                <h5 class="modal-title" id="titleModal">Datos del registro</h5>
+                <h5 class="modal-title" id="titleModal"><i class="ri-file-list-3-line align-middle me-1"></i> Detalle del artículo</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" id="close-modal"></button>
             </div>
-            <div class="modal-body">
-                <table class="table table-bordered">
-                    <tbody>
-                        <tr>
-                            <td>Clave artículo:</td>
-                            <td id="celClave"></td>
-                        </tr>
-                        <tr>
-                            <td>Clave alterna:</td>
-                            <td id="celClaveAlterna"></td>
-                        </tr>
-                        <tr>
-                            <td>Descripción:</td>
-                            <td id="celDescripcion"></td>
-                        </tr>
-                        <tr>
-                            <td>Notas:</td>
-                            <td id="celNotas"></td>
-                        </tr>
-                        <tr>
-                            <td>Tipo:</td>
-                            <td id="celTipo"></td>
-                        </tr>
-                        <tr>
-                            <td>Unidad entrada:</td>
-                            <td id="celUnidadEntrada"></td>
-                        </tr>
-                        <tr>
-                            <td>Unidad salida:</td>
-                            <td id="celUnidadSalida"></td>
-                        </tr>
-                        <tr>
-                            <td>Factor:</td>
-                            <td id="celFactor"></td>
-                        </tr>
-                        <tr>
-                            <td>Peso:</td>
-                            <td id="celPeso"></td>
-                        </tr>
-                        <tr>
-                            <td>Volumen:</td>
-                            <td id="celVolumen"></td>
-                        </tr>
-                        <tr>
-                            <td>Serie:</td>
-                            <td id="celSerie"></td>
-                        </tr>
-                        <tr>
-                            <td>Lote:</td>
-                            <td id="celLote"></td>
-                        </tr>
-                        <tr>
-                            <td>Pedimiento:</td>
-                            <td id="celPedimiento"></td>
-                        </tr>
-                        <tr>
-                        <tr>
-                            <td>Estado:</td>
-                            <td id="celEstado"></td>
-                        </tr>
-                        <tr>
-                            <td>Fecha Registro:</td>
-                            <td id="celFecha"></td>
-                        </tr>
+            <div class="modal-body p-4">
+                <style>
+                    #modalViewInventario .inv-dl-label { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--vz-secondary-color, #878a99); margin-bottom: 2px; }
+                    #modalViewInventario .inv-dl-valor { font-weight: 500; word-break: break-word; }
+                    #modalViewInventario .inv-seccion { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; color: var(--vz-secondary-color, #878a99); border-bottom: 1px solid var(--vz-border-color, #e9ebec); padding-bottom: .35rem; margin: 1.25rem 0 .85rem; }
+                </style>
 
-                    </tbody>
-
-                </table>
-
-                <div class="row mt-3">
-                    <div class="col-12">
-                        <label><strong>Imágenes:</strong></label>
-                        <div id="contenedorImagenesView" class="d-flex gap-2 flex-wrap"></div>
+                <!-- Encabezado -->
+                <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+                    <div>
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <h4 class="mb-0" id="celClave"></h4>
+                            <span id="celTipo"></span>
+                            <span id="celEstado"></span>
+                        </div>
+                        <p class="text-muted mb-0 mt-1" id="celDescripcion"></p>
+                    </div>
+                    <div class="text-end">
+                        <div class="inv-dl-label">Fecha de registro</div>
+                        <div class="inv-dl-valor" id="celFecha"></div>
                     </div>
                 </div>
+
+                <div class="inv-seccion">Identificación</div>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <div class="inv-dl-label">Clave alterna</div>
+                        <div class="inv-dl-valor" id="celClaveAlterna"></div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="inv-dl-label">Notas</div>
+                        <div class="inv-dl-valor" id="celNotas"></div>
+                    </div>
+                </div>
+
+                <div class="inv-seccion">Unidades y medidas</div>
+                <div class="row g-3">
+                    <div class="col-6 col-md-3">
+                        <div class="inv-dl-label">Unidad entrada</div>
+                        <div class="inv-dl-valor" id="celUnidadEntrada"></div>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <div class="inv-dl-label">Unidad salida</div>
+                        <div class="inv-dl-valor" id="celUnidadSalida"></div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="inv-dl-label">Factor</div>
+                        <div class="inv-dl-valor" id="celFactor"></div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="inv-dl-label">Peso</div>
+                        <div class="inv-dl-valor" id="celPeso"></div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="inv-dl-label">Volumen</div>
+                        <div class="inv-dl-valor" id="celVolumen"></div>
+                    </div>
+                </div>
+
+                <div class="inv-seccion">Control</div>
+                <div class="row g-3">
+                    <div class="col-4">
+                        <div class="inv-dl-label">Serie</div>
+                        <div class="inv-dl-valor" id="celSerie"></div>
+                    </div>
+                    <div class="col-4">
+                        <div class="inv-dl-label">Lote</div>
+                        <div class="inv-dl-valor" id="celLote"></div>
+                    </div>
+                    <div class="col-4">
+                        <div class="inv-dl-label">Pedimento</div>
+                        <div class="inv-dl-valor" id="celPedimiento"></div>
+                    </div>
+                </div>
+
+                <div class="inv-seccion">Imágenes</div>
+                <div id="contenedorImagenesView" class="d-flex gap-2 flex-wrap"></div>
             </div>
 
             <div class="modal-footer">
                 <div class="hstack gap-2 justify-content-end">
                     <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cerrar</button>
-                    <!-- <button type="submit" id="btnActionForm" class="btn btn-success">
-        <span id="btnText">Guardar</span>
-      </button> -->
                 </div>
-
             </div>
         </div>
     </div>

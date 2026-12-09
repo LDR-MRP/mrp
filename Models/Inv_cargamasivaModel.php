@@ -9,7 +9,8 @@ class Inv_cargamasivaModel extends Mysql
 
     /**
      * Recibe un arreglo de claves (cve_articulo) y regresa un mapa
-     * [cve_articulo => idinventario] solo con las que YA existen en BD.
+     * [cve_articulo => [tipo_elemento => idinventario]] solo con las que YA existen en BD.
+     * La clave es única por tipo: una misma pieza puede existir como R y como C.
      */
     public function mapExistentesPorClaves(array $claves): array
     {
@@ -18,12 +19,13 @@ class Inv_cargamasivaModel extends Mysql
         }
 
         $placeholders = implode(',', array_fill(0, count($claves), '?'));
-        $sql = "SELECT idinventario, cve_articulo FROM wms_inventario WHERE cve_articulo IN ($placeholders)";
+        $sql = "SELECT idinventario, cve_articulo, tipo_elemento FROM wms_inventario WHERE cve_articulo IN ($placeholders)";
         $rows = $this->select_all($sql, $claves);
 
         $map = [];
         foreach ($rows as $row) {
-            $map[$row['cve_articulo']] = (int) $row['idinventario'];
+            $tipo = strtoupper(trim((string) $row['tipo_elemento']));
+            $map[$row['cve_articulo']][$tipo] = (int) $row['idinventario'];
         }
         return $map;
     }
