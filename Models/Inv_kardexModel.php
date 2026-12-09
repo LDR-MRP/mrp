@@ -10,9 +10,9 @@ class Inv_kardexModel extends Mysql
 
     public function selectProductos()
     {
-        $sql = "SELECT idinventario, cve_articulo, descripcion
+        $sql = "SELECT idinventario, cve_articulo, descripcion, tipo_elemento
             FROM wms_inventario
-            WHERE estado = 2 AND tipo_elemento IN ('P', 'H', 'C', 'R')";
+            WHERE estado = 2 AND tipo_elemento IN ('P', 'H', 'C', 'R', 'I')";
         return $this->select_all($sql);
     }
 
@@ -26,13 +26,14 @@ class Inv_kardexModel extends Mysql
             i.unidad_entrada,
             i.ubicacion,
             i.ultimo_costo,
+            i.tipo_elemento,
             f.foto
         FROM wms_inventario i
         LEFT JOIN wms_fotos_inventario f 
             ON f.inventarioid = i.idinventario
         WHERE i.idinventario = $inventarioid
         AND i.estado = 2
-        AND i.tipo_elemento IN ('P', 'H', 'C', 'R')
+        AND i.tipo_elemento IN ('P', 'H', 'C', 'R', 'I')
         LIMIT 1";
 
         return $this->select($sql);
@@ -53,6 +54,13 @@ class Inv_kardexModel extends Mysql
 
 
 
+    /**
+     * Movimientos del kardex.
+     * El saldo (existencia) se calcula sobre TODOS los movimientos del producto
+     * (o del almacén, si se filtra por almacén) y DESPUÉS se aplican los filtros
+     * de concepto y fechas. Así el saldo de cada renglón es el real aunque se
+     * filtre un periodo (antes arrancaba en 0 al filtrar por fecha).
+     */
     public function selectKardex(
         int $inventarioid,
         int $almacen = 0,
@@ -60,44 +68,50 @@ class Inv_kardexModel extends Mysql
         string $fechaInicio = '',
         string $fechaFin = ''
     ) {
-
-        $where = "WHERE m.inventarioid = $inventarioid AND m.estado = 2";
-
+        $params = [$inventarioid];
+        $whereBase = "m.inventarioid = ? AND m.estado = 2";
         if ($almacen > 0) {
-            $where .= " AND m.almacenid = $almacen";
+            $whereBase .= " AND m.almacenid = ?";
+            $params[] = $almacen;
         }
 
+        $whereExt = [];
         if ($concepto > 0) {
-            $where .= " AND m.concepmovid = $concepto";
+            $whereExt[] = "k.concepmovid = ?";
+            $params[] = $concepto;
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaInicio)) {
+            $whereExt[] = "DATE(k.fecha_movimiento) >= ?";
+            $params[] = $fechaInicio;
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaFin)) {
+            $whereExt[] = "DATE(k.fecha_movimiento) <= ?";
+            $params[] = $fechaFin;
         }
 
-        if (!empty($fechaInicio)) {
-            $where .= " AND DATE(m.fecha_movimiento) >= '$fechaInicio'";
-        }
+        $sql = "SELECT k.*
+            FROM (
+                SELECT
+                    m.idmovinventario,
+                    m.numero_movimiento,
+                    m.cantidad,
+                    m.costo_cantidad,
+                    m.signo,
+                    m.fecha_movimiento,
+                    m.concepmovid,
+                    c.descripcion AS concepto,
+                    a.descripcion AS almacen,
+                    SUM(m.cantidad * m.signo)
+                        OVER (ORDER BY m.fecha_movimiento, m.idmovinventario) AS existencia
+                FROM wms_movimientos_inventario m
+                INNER JOIN wms_conceptos_mov c ON c.idconcepmov = m.concepmovid
+                INNER JOIN wms_almacenes a     ON a.idalmacen = m.almacenid
+                WHERE $whereBase
+            ) k"
+            . (empty($whereExt) ? "" : " WHERE " . implode(" AND ", $whereExt))
+            . " ORDER BY k.fecha_movimiento, k.idmovinventario";
 
-        if (!empty($fechaFin)) {
-            $where .= " AND DATE(m.fecha_movimiento) <= '$fechaFin'";
-        }
-
-        $sql = "SELECT 
-        m.numero_movimiento,
-        m.cantidad,
-        m.costo_cantidad,
-        SUM(m.cantidad * m.signo)
-            OVER (ORDER BY m.fecha_movimiento, m.idmovinventario) AS existencia,
-        c.descripcion AS concepto,
-        a.descripcion AS almacen,
-        m.signo,
-        m.fecha_movimiento
-    FROM wms_movimientos_inventario m
-    INNER JOIN wms_conceptos_mov c 
-        ON c.idconcepmov = m.concepmovid
-    INNER JOIN wms_almacenes a
-        ON a.idalmacen = m.almacenid
-    $where
-    ORDER BY m.fecha_movimiento, m.idmovinventario";
-
-        return $this->select_all($sql);
+        return $this->select_all($sql, $params);
     }
 
     public function selectAlmacenes()

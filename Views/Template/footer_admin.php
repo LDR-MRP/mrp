@@ -863,6 +863,8 @@ Se utiliza con fines de configuración y ajustes visuales del layout.
     <!-- <script src="<?= media(); ?>/minimal/js/pages/sweetalerts.init.js"></script> -->
 
     <script src="<?= media(); ?>/js/sys_core.js?v=<?= time(); ?>"></script>
+    <!-- Buscador dentro de los <select> con muchas opciones (todo el panel admin) -->
+    <script src="<?= media(); ?>/js/select_buscador.js?v=<?= time(); ?>"></script>
     <!-- [FIX] Se retiró el <script> de page_functions_js que estaba aquí (duplicado):
          ya se carga una sola vez más abajo, en el bloque "if (!empty($data['page_functions_js']))",
          que además maneja correctamente el caso de arreglo (múltiples archivos JS). Cargarlo

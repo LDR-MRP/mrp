@@ -84,6 +84,7 @@ class Inv_movalmcargamasiva extends Controllers
 			['ALMACEN_ORIGEN', 'Sí', 'Nombre exacto del almacén de origen (elige de la lista desplegable, ver hoja "Almacenes").'],
 			['ALMACEN_DESTINO', 'Sí', 'Nombre exacto del almacén de destino (elige de la lista desplegable, ver hoja "Almacenes"). Debe ser distinto al de origen.'],
 			['CLAVE_ARTICULO', 'Sí', 'Clave del producto (cve_articulo) tal como está en el catálogo de inventario. Debe existir y estar activo.'],
+			['TIPO_ELEMENTO', 'Condicional', 'Solo si la clave existe con varios tipos (ej. R=Refacción y C=Componente): indica a cuál aplica. Si la clave tiene un solo tipo, déjalo vacío.'],
 			['CANTIDAD', 'Sí', 'Numérico mayor a 0.'],
 			['COSTO_UNITARIO', 'No', 'Numérico. Si se deja vacío se usa 0.'],
 			['REFERENCIA', 'No', 'Texto libre. Si se deja vacío queda en blanco.'],
@@ -136,6 +137,7 @@ class Inv_movalmcargamasiva extends Controllers
 			'ALMACEN_ORIGEN',
 			'ALMACEN_DESTINO',
 			'CLAVE_ARTICULO',
+			'TIPO_ELEMENTO',
 			'CANTIDAD',
 			'COSTO_UNITARIO',
 			'REFERENCIA',
@@ -143,12 +145,12 @@ class Inv_movalmcargamasiva extends Controllers
 		];
 
 		$hojaMov->fromArray($encabezados, null, 'A1');
-		$hojaMov->getStyle('A1:G1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
-		$hojaMov->getStyle('A1:G1')->getFill()
+		$hojaMov->getStyle('A1:H1')->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+		$hojaMov->getStyle('A1:H1')->getFill()
 			->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
 			->getStartColor()->setARGB('FF2E7D32');
 		$hojaMov->freezePane('A2');
-		$hojaMov->setAutoFilter('A1:G1');
+		$hojaMov->setAutoFilter('A1:H1');
 
 		$origenEjemplo = $totalAlmacenes > 0 ? $almacenes[0]['descripcion'] : '';
 		$destinoEjemplo = $totalAlmacenes > 1 ? $almacenes[1]['descripcion'] : '';
@@ -157,13 +159,14 @@ class Inv_movalmcargamasiva extends Controllers
 			$origenEjemplo,
 			$destinoEjemplo,
 			'EJ-0001',
+			'',
 			10,
 			100,
 			'Ejemplo referencia',
 			'Ejemplo lote',
 		];
 		$hojaMov->fromArray($ejemplo, null, 'A2');
-		$hojaMov->getStyle('A2:G2')->getFont()->setItalic(true)->getColor()->setARGB('FF999999');
+		$hojaMov->getStyle('A2:H2')->getFont()->setItalic(true)->getColor()->setARGB('FF999999');
 
 		// CLAVE_ARTICULO como TEXTO: evita que Excel convierta claves numéricas
 		// largas a notación científica (ej. 7502225310467 -> 7.50223E+12).
@@ -175,8 +178,9 @@ class Inv_movalmcargamasiva extends Controllers
 			$this->agregarValidacionLista($hojaMov, 'A', 3, 500, $rangoAlmacenes);
 			$this->agregarValidacionLista($hojaMov, 'B', 3, 500, $rangoAlmacenes);
 		}
+		$this->agregarValidacionLista($hojaMov, 'D', 2, 500, '"C,R,H,P,K,S"');
 
-		foreach (range('A', 'G') as $col) {
+		foreach (range('A', 'H') as $col) {
 			$hojaMov->getColumnDimension($col)->setWidth(22);
 		}
 
@@ -195,6 +199,32 @@ class Inv_movalmcargamasiva extends Controllers
 		$writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($ss);
 		$writer->save('php://output');
 		exit;
+	}
+
+	/**
+	 * Resuelve el idinventario de una fila. La clave es única POR TIPO, así que una
+	 * misma CLAVE_ARTICULO puede existir como R y como C. Regresa [idinventario|null, motivo].
+	 * - TIPO_ELEMENTO lleno: busca exactamente esa clave + tipo.
+	 * - TIPO_ELEMENTO vacío: solo procede si la clave existe con un único tipo.
+	 */
+	private function resolverInventario(array $inventarioMap, string $clave, string $tipo): array
+	{
+		if (!isset($inventarioMap[$clave])) {
+			return [null, 'La clave de artículo no existe en el catálogo o está inactiva'];
+		}
+		$tipos = $inventarioMap[$clave];
+
+		if ($tipo !== '') {
+			if (!isset($tipos[$tipo])) {
+				return [null, "La clave no existe (o está inactiva) con tipo {$tipo}; existe como " . implode(', ', array_keys($tipos))];
+			}
+			return [$tipos[$tipo], ''];
+		}
+
+		if (count($tipos) > 1) {
+			return [null, 'La clave existe con varios tipos (' . implode(', ', array_keys($tipos)) . '); indica TIPO_ELEMENTO para saber a cuál aplicar el movimiento'];
+		}
+		return [reset($tipos), ''];
 	}
 
 	private function agregarValidacionLista($hoja, string $columna, int $desde, int $hasta, string $formula): void
@@ -287,11 +317,12 @@ class Inv_movalmcargamasiva extends Controllers
 				continue;
 			}
 
-			if (!isset($inventarioMap[$clave])) {
-				$log[] = ['fila' => $fila, 'clave' => $clave, 'almacenes' => "{$origenTexto} -> {$destinoTexto}", 'motivo' => 'La clave de artículo no existe en el catálogo o está inactiva'];
+			$tipoFila = strtoupper(trim((string) ($r['tipo_elemento'] ?? '')));
+			[$inventarioid, $motivoInv] = $this->resolverInventario($inventarioMap, $clave, $tipoFila);
+			if ($inventarioid === null) {
+				$log[] = ['fila' => $fila, 'clave' => $clave, 'almacenes' => "{$origenTexto} -> {$destinoTexto}", 'motivo' => $motivoInv];
 				continue;
 			}
-			$inventarioid = $inventarioMap[$clave];
 
 			if ($cantidadTexto === '' || !is_numeric($cantidadTexto) || (float) $cantidadTexto <= 0) {
 				$log[] = ['fila' => $fila, 'clave' => $clave, 'almacenes' => "{$origenTexto} -> {$destinoTexto}", 'motivo' => 'CANTIDAD inválida o vacía (debe ser numérica y mayor a 0)'];
@@ -329,6 +360,7 @@ class Inv_movalmcargamasiva extends Controllers
 
 		$filasInsertadas = 0;
 		$traspasosCreados = 0;
+		$documentos = []; // traspasos creados, para mostrarlos en pantalla
 
 		foreach ($grupos as $grupo) {
 			$inventarios = array_column($grupo['filas'], 'inventarioid');
@@ -349,6 +381,14 @@ class Inv_movalmcargamasiva extends Controllers
 				if (is_string($resultado) && str_starts_with($resultado, 'TRF-')) {
 					$filasInsertadas += count($grupo['filas']);
 					$traspasosCreados++;
+					$documentos[] = [
+						'folio'      => $resultado,
+						'origen'     => $grupo['origenTexto'],
+						'destino'    => $grupo['destinoTexto'],
+						'referencia' => $grupo['referencia'],
+						'partidas'   => count($grupo['filas']),
+						'piezas'     => array_sum(array_column($grupo['filas'], 'cantidad')),
+					];
 				} else {
 					foreach ($grupo['filas'] as $f) {
 						$log[] = ['fila' => $f['fila'], 'clave' => $f['clave'], 'almacenes' => "{$grupo['origenTexto']} -> {$grupo['destinoTexto']}", 'motivo' => (string) $resultado];
@@ -375,6 +415,9 @@ class Inv_movalmcargamasiva extends Controllers
 			'traspasos' => $traspasosCreados,
 			'omitidos' => count($log),
 			'totalFilas' => count($rows),
+			// Vista previa para la pantalla (el log completo se descarga en Excel)
+			'log' => array_slice($log, 0, 100),
+			'documentos' => $documentos,
 			'msg' => "Proceso finalizado: {$filasInsertadas} fila(s) registrada(s) en {$traspasosCreados} traspaso(s), " . count($log) . " omitido(s) de " . count($rows) . " fila(s).",
 		], JSON_UNESCAPED_UNICODE);
 		die();
@@ -508,6 +551,8 @@ class Inv_movalmcargamasiva extends Controllers
 			'COSTO_UNITARIO' => 'costo_unitario',
 			'REFERENCIA' => 'referencia',
 			'LOTE' => 'lote',
+			'TIPO_ELEMENTO' => 'tipo_elemento',
+			'TIPO' => 'tipo_elemento',
 		];
 
 		$columnas = [];

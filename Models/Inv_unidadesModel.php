@@ -28,6 +28,29 @@ class Inv_unidadesModel extends Mysql
     private const TRANSITO_SQL = "(UPPER(TRIM(a.cve_almacen)) = 'ALM-TRANSITO' OR UPPER(TRIM(a.descripcion)) IN ('ALMACEN DE TRANSITO', 'ALMACÉN DE TRANSITO', 'ALMACÉN DE TRÁNSITO'))";
     private const PLANTA_NOMBRE_SQL = "COALESCE(pl.nombre_planta, CASE WHEN UPPER(TRIM(a.cve_almacen)) LIKE 'ALM-XIAN%' THEN 'XIAN' WHEN UPPER(TRIM(a.cve_almacen)) LIKE 'ALM-VELCEN%' THEN 'VELCEN' WHEN a.cve_almacen REGEXP '^PL[0-9]{2}-' THEN CONCAT('Planta ', CAST(SUBSTRING(a.cve_almacen, 3, 2) AS UNSIGNED)) ELSE 'Sin planta asignada' END)";
 
+    /**
+     * Catálogo de almacenes activos para el filtro multi-almacén de la pantalla y los reportes:
+     * planta (misma regla que las unidades), y banderas pt (producto terminado) y facturable.
+     * Si alguna columna aún no existe en la BD, se regresa sin ella (vale 0).
+     */
+    public function selectAlmacenes(): array
+    {
+        $base = "SELECT a.idalmacen AS almacenid, a.cve_almacen, a.descripcion AS almacen,
+                        CASE WHEN " . self::TRANSITO_SQL . " THEN 'TRANSITO' ELSE " . self::PLANTA_SQL . " END AS planta,
+                        CASE WHEN " . self::TRANSITO_SQL . " THEN 'En tránsito' ELSE " . self::PLANTA_NOMBRE_SQL . " END AS planta_nombre,
+                        {BANDERAS}
+                 FROM wms_almacenes a
+                 LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
+                 WHERE a.estado = 2
+                 ORDER BY a.cve_almacen";
+        try {
+            return $this->select_all(str_replace('{BANDERAS}', "COALESCE(a.pt, 0) AS pt, COALESCE(a.facturable, 0) AS facturable", $base));
+        } catch (\Throwable $e) {
+            error_log('Inv_unidadesModel::selectAlmacenes: ' . $e->getMessage());
+            return $this->select_all(str_replace('{BANDERAS}', "0 AS pt, 0 AS facturable", $base));
+        }
+    }
+
     /** Un renglon por VIN (unidad fisica). */
     /**
      * @param bool $conDisponibles true (Reporte Finanzas): agrega también los VIN Disponibles (1)

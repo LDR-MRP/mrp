@@ -3,7 +3,12 @@ class Inv_recepcion extends Controllers
 {
     /** Extensiones permitidas para fotos por producto y documentos generales */
     private const EXT_FOTOS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'];
-    private const EXT_DOCS  = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'xml', 'xls', 'xlsx', 'doc', 'docx', 'csv', 'txt'];
+    /** Documentos: se acepta cualquier tipo excepto ejecutables / scripts del servidor */
+    private const EXT_DOCS_BLOQUEADAS = [
+        'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'phar', 'phps', 'pht',
+        'cgi', 'pl', 'py', 'asp', 'aspx', 'jsp', 'sh', 'bash', 'exe', 'bat', 'cmd',
+        'msi', 'dll', 'vbs', 'ps1', 'js', 'html', 'htm', 'shtml', 'svg', 'htaccess', 'htpasswd', 'ini'
+    ];
 
     public function __construct()
     {
@@ -280,13 +285,16 @@ class Inv_recepcion extends Controllers
         if (!file_exists($rutaBase)) {
             mkdir($rutaBase, 0777, true);
         }
-
         foreach ($_FILES['documentos']['tmp_name'] as $key => $tmp) {
             if (empty($tmp)) continue;
 
             $nombreOriginal = basename($_FILES['documentos']['name'][$key]);
             $extension = strtolower(pathinfo($nombreOriginal, PATHINFO_EXTENSION));
-            if (!in_array($extension, self::EXT_DOCS, true)) continue;
+            $extension = preg_replace('/[^a-z0-9]/', '', $extension);
+            if ($extension === '') $extension = 'bin';
+            // Bloquea también dobles extensiones tipo "archivo.php.pdf"
+            $partes = array_map('strtolower', explode('.', $nombreOriginal));
+            if (array_intersect($partes, self::EXT_DOCS_BLOQUEADAS)) continue;
 
             $nombreFinal = uniqid('doc_') . "_" . time() . "." . $extension;
 
