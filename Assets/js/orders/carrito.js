@@ -44,6 +44,26 @@ const CART_STORAGE_KEY =
 const IVA_RATE = 0.16;
 
 let sucursalesEntrega = [];
+let solicitudEnProceso = false;
+const SOLICITUD_GUARDADA_KEY = `pedido_pendiente_${portalIdCliente}`;
+
+function tokenPedidoUnico() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function obtenerTokenSolicitud(payload) {
+  const firma = JSON.stringify(payload);
+  try {
+    const anterior = JSON.parse(sessionStorage.getItem(SOLICITUD_GUARDADA_KEY) || 'null');
+    if (anterior?.firma === firma && anterior?.token) return anterior.token;
+  } catch (_) {}
+  const token = tokenPedidoUnico();
+  sessionStorage.setItem(SOLICITUD_GUARDADA_KEY, JSON.stringify({firma, token}));
+  return token;
+}
 
 /* ============================================================
  * UTILIDADES
@@ -1123,6 +1143,16 @@ function unlockRequestButton(button) {
  * Genera la solicitud real.
  */
 async function generateRequest() {
+  if (solicitudEnProceso) return;
+  solicitudEnProceso = true;
+  try {
+    await ejecutarGeneracionPedido();
+  } finally {
+    solicitudEnProceso = false;
+  }
+}
+
+async function ejecutarGeneracionPedido() {
   const cart = getCart();
 
   if (!cart.length) {
@@ -1231,6 +1261,7 @@ async function generateRequest() {
     ),
   };
 
+  payload.solicitud_idempotencia = obtenerTokenSolicitud(payload);
   const button =
     document.getElementById(
       "btnGenerateRequest"
@@ -1238,6 +1269,16 @@ async function generateRequest() {
 
   try {
     lockRequestButton(button);
+    if (typeof Swal !== 'undefined') {
+      Swal.fire({
+        title: 'Estamos generando tu pedido',
+        html: 'Estamos registrando tu solicitud. Por favor, no cierres ni actualices esta página.',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false,
+        didOpen: () => Swal.showLoading()
+      });
+    }
 
     const response = await fetch(
       `${portalBaseUrl}/orders/generarSolicitudPedido`,
@@ -1271,6 +1312,7 @@ async function generateRequest() {
       response.status === 401
       || response.status === 403
     ) {
+      if (typeof Swal !== 'undefined') Swal.close();
       await showCartMessage(
         "warning",
         "Sesión finalizada",
@@ -1296,6 +1338,8 @@ async function generateRequest() {
     }
 
     clearCurrentCart();
+    sessionStorage.removeItem(SOLICITUD_GUARDADA_KEY);
+    if (typeof Swal !== 'undefined') Swal.close();
 
     updateCartCount();
     renderCart();
@@ -1311,6 +1355,7 @@ async function generateRequest() {
         result.data.redirect;
     }
   } catch (error) {
+    if (typeof Swal !== 'undefined') Swal.close();
     console.error(
       "Error al generar pedido:",
       error

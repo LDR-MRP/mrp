@@ -198,7 +198,7 @@ class Lgs_costosModel extends Mysql
                         if ($costoPorKm > 0) {
                             $rawUnit = $costoPorKm * $f;
                             $snap2 = round($rawUnit, 2);
-                            if (round($f, 4) == $f && abs($rawUnit - $snap2) > 0 && abs($rawUnit - $snap2) <= 0.002) {
+                            if (round($f, 4) == $f && abs($rawUnit - $snap2) > 0 && abs($rawUnit - $snap2) <= 0.005) {
                                 $f = $snap2 / $costoPorKm;
                             }
                         }

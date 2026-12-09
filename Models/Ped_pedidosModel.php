@@ -842,6 +842,68 @@ class Ped_pedidosModel extends Mysql
     }
 
 
+    /**
+     * Cambio administrativo auditable. No afecta detalles, propuestas ni Backorders.
+     * Sólo permite pedidos pendientes o en revisión sin negociaciones enviadas.
+     */
+    public function cambiarEstadoAdministrativo(string $clave, string $accion, int $usuario): array
+    {
+        if (!in_array($accion, ['CANCELAR', 'ELIMINAR'], true) || $usuario <= 0) {
+            throw new RuntimeException('Operación administrativa no válida.');
+        }
+        $pdo = $this->getConexion();
+        $pdo->beginTransaction();
+        try {
+            $st = $pdo->prepare('SELECT idpedido, folio_pedido, estatus, estado FROM ped_pedidos WHERE clave = ? LIMIT 1 FOR UPDATE');
+            $st->execute([$clave]);
+            $pedido = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$pedido || (int)$pedido['estado'] !== 2) {
+                throw new RuntimeException('El pedido no está activo o ya fue eliminado.');
+            }
+            $anterior = strtoupper(trim((string)$pedido['estatus']));
+            if (!in_array($anterior, ['PENDIENTE','EN_REVISION'], true)) {
+                throw new RuntimeException('Este pedido ya avanzó en su proceso y no puede cancelarse o eliminarse directamente.');
+            }
+            $id = (int)$pedido['idpedido'];
+            $check = $pdo->prepare('SELECT COUNT(*) FROM ped_backorder WHERE idpedido = ?');
+            $check->execute([$id]);
+            if ((int)$check->fetchColumn() > 0) {
+                throw new RuntimeException('El pedido tiene Backorders vinculados. Deben gestionarse antes de cancelarlo o eliminarlo.');
+            }
+            $check = $pdo->prepare("SELECT COUNT(*) FROM ped_pedidos_revisiones WHERE idpedido = ? AND estatus <> 'BORRADOR'");
+            $check->execute([$id]);
+            if ((int)$check->fetchColumn() > 0) {
+                throw new RuntimeException('El pedido tiene una propuesta comercial enviada o procesada. No se permite esta operación directa.');
+            }
+            if ($accion === 'CANCELAR') {
+                $sql = "UPDATE ped_pedidos SET estatus = 'CANCELADO', fecha_actualizacion = NOW() WHERE idpedido = ? AND estado = 2 AND estatus = ?";
+                $nuevo = 'CANCELADO';
+                $descripcion = 'Comercial canceló el pedido ' . $pedido['folio_pedido'] . '. Permanece visible con estado lógico activo (2).';
+                $evento = 'PEDIDO_CANCELADO';
+            } else {
+                $sql = 'UPDATE ped_pedidos SET estado = 0, fecha_actualizacion = NOW() WHERE idpedido = ? AND estado = 2 AND estatus = ?';
+                $nuevo = $anterior;
+                $descripcion = 'Comercial eliminó lógicamente el pedido ' . $pedido['folio_pedido'] . ' (estado: 2 → 0). El estatus no cambió.';
+                $evento = 'PEDIDO_ELIMINADO';
+            }
+            $update = $pdo->prepare($sql);
+            $update->execute([$id, $anterior]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('No fue posible actualizar el pedido.');
+            }
+            $log = $pdo->prepare('INSERT INTO ped_bitacora_eventos (idpedido, tipo_evento, descripcion, estatus_anterior, estatus_nuevo, usuario_registro, origen, fecha_creacion, fecha_actualizacion) VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW())');
+            $log->execute([$id, $evento, $descripcion, $anterior, $nuevo, $usuario, 'ADMIN']);
+            if ($log->rowCount() !== 1) {
+                throw new RuntimeException('No se pudo registrar el cambio en bitácora.');
+            }
+            $pdo->commit();
+            return ['folio' => $pedido['folio_pedido'], 'estatus' => $nuevo, 'estado' => $accion === 'ELIMINAR' ? 0 : 2];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+    }
+
     /* ============================================================
      * CONSTRUIR FILTROS
      * ============================================================

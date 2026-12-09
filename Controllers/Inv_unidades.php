@@ -264,8 +264,23 @@ class Inv_unidades extends Controllers
     private const C_OSCURO = '1F2430';
     private const C_SEG = 'EEF0F4';
     private const C_LINEA = 'D5D9E0';
-    /** Almacenes que en el reporte ejecutivo van en su propia columna (clave => encabezado); el resto suma en "Planta". */
+    /**
+     * Almacenes que en el reporte ejecutivo van en su propia columna (prefijo de clave => encabezado);
+     * el resto suma en "Planta". Es por prefijo: XIAN agrupa ALM-XIAN-PT y ALM-XIAN-CUAREN, y VELCEN
+     * agrupa ALM-VELCEN-PT y ALM-VELCEN-CUAREN.
+     */
     private const ALMACENES_APARTE = ['ALM-XIAN' => 'XIAN', 'ALM-VELCEN' => 'VELCEN'];
+
+    /** Clave de ALMACENES_APARTE a la que pertenece el almacén (por prefijo), o null. */
+    private static function grupoAparte(string $cveAlm): ?string
+    {
+        foreach (self::ALMACENES_APARTE as $prefijo => $nombre) {
+            if (strpos($cveAlm, $prefijo) === 0) {
+                return $prefijo;
+            }
+        }
+        return null;
+    }
 
     public function reporteEjecutivo()
     {
@@ -367,9 +382,9 @@ class Inv_unidades extends Controllers
                 $alms[$aid] = ['cve' => $r['cve_almacen'], 'desc' => $r['almacen'], 'planta' => $pl,
                                'planta_nombre' => $r['planta_nombre'] ?? $pl,
                                'orden' => $pl === 'TRANSITO' ? 1 : (in_array($pl, ['SIN', 'OTROS'], true) ? 2 : 0)];
-            } elseif (isset(self::ALMACENES_APARTE[$cveAlm])) {
-                $aid = 'ALM:' . $cveAlm;
-                $alms[$aid] = ['cve' => self::ALMACENES_APARTE[$cveAlm], 'orden' => 1];
+            } elseif (($grupo = self::grupoAparte($cveAlm)) !== null) {
+                $aid = 'ALM:' . $grupo;
+                $alms[$aid] = ['cve' => self::ALMACENES_APARTE[$grupo], 'orden' => 1];
             } else {
                 $aid = 'PLANTA';
                 $alms[$aid] = ['cve' => 'Planta/Montenegro', 'orden' => 0];

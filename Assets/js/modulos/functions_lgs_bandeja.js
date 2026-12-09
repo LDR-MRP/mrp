@@ -29,30 +29,38 @@ document.addEventListener('DOMContentLoaded', function () {
 
 // ─── DataTable ────────────────────────────────────────────────────────────────
 
-function initTableBandeja() {
-    if (tableBandeja) {
-        tableBandeja.destroy();
-    }
+function buildBandejaFiltrosQuery() {
     const estado     = document.getElementById('filtroEstado')?.value     ?? '';
     const activado   = document.getElementById('filtroActivacionComercial')?.value ?? '';
+    const planta     = document.getElementById('filtroEstatusPlanta')?.value ?? '';
     const finanzas   = document.getElementById('filtroFinanzas')?.value   ?? '';
+    const confCom    = document.getElementById('filtroConfirmacionComercial')?.value ?? '';
     const destConf   = document.getElementById('filtroDestinoConfirmado')?.value ?? '';
     const destino    = document.getElementById('filtroDestino')?.value    ?? '';
     const motivo     = document.getElementById('filtroMotivo')?.value     ?? '';
     const busqueda   = document.getElementById('filtroBusqueda')?.value   ?? '';
 
+    return 'estado=' + encodeURIComponent(estado)
+        + '&activado_comercial=' + encodeURIComponent(activado)
+        + '&estatus_planta=' + encodeURIComponent(planta)
+        + '&estatus_finanzas=' + encodeURIComponent(finanzas)
+        + '&confirmacion_comercial_destino=' + encodeURIComponent(confCom)
+        + '&destino_confirmado=' + encodeURIComponent(destConf)
+        + '&destino=' + encodeURIComponent(destino)
+        + '&motivo=' + encodeURIComponent(motivo)
+        + '&busqueda=' + encodeURIComponent(busqueda);
+}
+
+function initTableBandeja() {
+    if (tableBandeja) {
+        tableBandeja.destroy();
+    }
+
     tableBandeja = $('#tableBandeja').DataTable({
         aProcessing: true,
         aServerSide: false,
         ajax: {
-            url: base_url + '/Lgs_bandeja/getBandeja'
-                + '?estado=' + encodeURIComponent(estado)
-                + '&activado_comercial=' + encodeURIComponent(activado)
-                + '&estatus_finanzas=' + encodeURIComponent(finanzas)
-                + '&destino_confirmado=' + encodeURIComponent(destConf)
-                + '&destino=' + encodeURIComponent(destino)
-                + '&motivo=' + encodeURIComponent(motivo)
-                + '&busqueda=' + encodeURIComponent(busqueda),
+            url: base_url + '/Lgs_bandeja/getBandeja?' + buildBandejaFiltrosQuery(),
             dataSrc: function (json) {
                 const list = Array.isArray(json) ? json : (json.data || []);
                 actualizarKpisBandeja(list);
@@ -90,12 +98,33 @@ function initTableBandeja() {
                 }
             },
             {
+                data: 'confirmacion_comercial_destino',
+                render: function (data, _, row) {
+                    if (parseInt(data) === 1) {
+                        const usr = (row.confirmacion_comercial_usuario || '').trim();
+                        const sub = usr ? '<br><small class="text-muted fs-10">' + _esc(usr) + '</small>' : '';
+                        return '<div class="fs-12"><span class="badge bg-soft-success text-success border border-success-subtle px-2 py-1"><i class="ri-user-follow-line me-1"></i>Confirmado</span>' + sub + '</div>';
+                    }
+                    return '<div class="fs-12"><span class="badge bg-soft-danger text-danger border border-danger-subtle px-2 py-1"><i class="ri-time-line me-1"></i>Pendiente Comercial</span></div>';
+                }
+            },
+            {
                 data: 'destino_descripcion',
                 render: function (data, _, row) {
                     if (parseInt(row.destino_confirmado) === 1) {
                         return '<div class="fs-12"><span class="badge bg-soft-success text-success border border-success-subtle px-2 py-1"><i class="ri-checkbox-circle-fill me-1"></i>' + _esc(data) + '</span></div>';
                     }
                     return '<div class="fs-12"><span class="badge bg-soft-warning text-dark border border-warning-subtle px-2 py-1"><i class="ri-time-line me-1"></i>Por Confirmar</span></div>';
+                }
+            },
+            {
+                data: 'estatus_planta',
+                render: function (data) {
+                    const est = String(data || 'PRELIBERADO').toUpperCase();
+                    if (est === 'LIBERADO') {
+                        return '<span class="badge bg-soft-success text-success border border-success-subtle px-2 py-1"><i class="ri-check-double-line me-1"></i>Liberado</span>';
+                    }
+                    return '<span class="badge bg-soft-warning text-dark border border-warning-subtle px-2 py-1"><i class="ri-loader-2-line me-1"></i>Preliberado</span>';
                 }
             },
             {
@@ -115,12 +144,14 @@ function initTableBandeja() {
                 }
             },
             {
-                data: 'activado_comercial',
-                render: function (data) {
+                data: 'facturado',
+                render: function (data, _, row) {
                     if (parseInt(data) === 1) {
-                        return '<span class="badge bg-primary px-2 py-1"><i class="ri-flashlight-fill me-1"></i>Listo Despacho</span>';
+                        const fac = (row.factura || '').trim();
+                        const facHtml = fac ? '<br><small class="text-muted fs-10">Fac: ' + _esc(fac) + '</small>' : '';
+                        return '<span class="badge bg-success px-2 py-1"><i class="ri-file-text-line me-1"></i>Facturado</span>' + facHtml;
                     }
-                    return '<span class="badge bg-soft-secondary text-muted px-2 py-1"><i class="ri-time-line me-1"></i>Preplaneación</span>';
+                    return '<span class="badge bg-soft-secondary text-muted px-2 py-1"><i class="ri-close-circle-line me-1"></i>No facturado</span>';
                 }
             },
             {
@@ -353,6 +384,92 @@ function fntConfirmarDestinoPedido(idLgsUnidad, destinoPedido) {
     });
 }
 
+function fntConfirmarDestinoComercial(idLgsUnidad, nextVal) {
+    const titulo = (nextVal === 1)
+        ? '¿Confirmar Destino por Comercial?'
+        : '¿Retirar Confirmación Comercial de Destino?';
+    const texto = (nextVal === 1)
+        ? 'Esta confirmación de Comercial (Alejandro) es obligatoria para que Logística pueda confirmar o enviar el destino.'
+        : 'Logística no podrá confirmar el destino hasta volver a contar con la confirmación comercial.';
+
+    Swal.fire({
+        title: titulo,
+        text: texto,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: (nextVal === 1) ? 'Sí, confirmar destino' : 'Sí, retirar confirmación',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: (nextVal === 1) ? '#0ab39c' : '#dc3545'
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        const fd = new FormData();
+        fd.append('id_lgs_unidad', idLgsUnidad);
+        fd.append('confirmado', nextVal);
+
+        fetch(base_url + '/Lgs_bandeja/setConfirmacionDestinoComercial', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(res => {
+                let isOk = (res.status === 'success' || res.status === true || res.success === true || res.code === 200);
+                if (!isOk) throw new Error(res.message || 'Error al actualizar confirmación comercial');
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(res.message || 'Confirmación comercial actualizada', 'success');
+                } else {
+                    Swal.fire('Éxito', res.message || 'Confirmación comercial actualizada', 'success');
+                }
+                recargarBandeja();
+            })
+            .catch(err => {
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(err.message, 'error');
+                } else {
+                    Swal.fire('Error', err.message, 'error');
+                }
+            });
+    });
+}
+
+function fntToggleEstatusPlanta(idLgsUnidad, nextEstado) {
+    const label = (nextEstado === 'LIBERADO') ? 'Liberado' : 'Preliberado';
+    Swal.fire({
+        title: '¿Cambiar Estatus Planta?',
+        text: `La unidad se marcará como "${label}".`,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: `Sí, marcar ${label}`,
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#0284c7'
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        const fd = new FormData();
+        fd.append('id_lgs_unidad', idLgsUnidad);
+        fd.append('estatus_planta', nextEstado);
+
+        fetch(base_url + '/Lgs_bandeja/setEstatusPlanta', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(res => {
+                let isOk = (res.status === 'success' || res.status === true || res.success === true || res.code === 200);
+                if (!isOk) throw new Error(res.message || 'Error al actualizar estatus de planta');
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(res.message || 'Estatus en planta actualizado', 'success');
+                } else {
+                    Swal.fire('Éxito', res.message || 'Estatus en planta actualizado', 'success');
+                }
+                recargarBandeja();
+            })
+            .catch(err => {
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(err.message, 'error');
+                } else {
+                    Swal.fire('Error', err.message, 'error');
+                }
+            });
+    });
+}
+
+function exportarExcelBandeja() {
+    window.location.href = base_url + '/Lgs_bandeja/exportarExcel?' + buildBandejaFiltrosQuery();
+}
+
 /**
  * Conmutar activación comercial (Punto 9)
  */
@@ -396,6 +513,92 @@ function fntToggleActivacion(idLgsUnidad, nextVal) {
                 }
             });
     });
+}
+
+function fntConfirmarDestinoComercial(idLgsUnidad, nextVal) {
+    const titulo = (nextVal === 1)
+        ? '¿Confirmar Destino por Comercial?'
+        : '¿Retirar Confirmación Comercial de Destino?';
+    const texto = (nextVal === 1)
+        ? 'Esta confirmación de Comercial (Alejandro) es obligatoria para que Logística pueda confirmar o enviar el destino.'
+        : 'Logística no podrá confirmar el destino hasta volver a contar con la confirmación comercial.';
+
+    Swal.fire({
+        title: titulo,
+        text: texto,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: (nextVal === 1) ? 'Sí, confirmar destino' : 'Sí, retirar confirmación',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: (nextVal === 1) ? '#0ab39c' : '#dc3545'
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        const fd = new FormData();
+        fd.append('id_lgs_unidad', idLgsUnidad);
+        fd.append('confirmado', nextVal);
+
+        fetch(base_url + '/Lgs_bandeja/setConfirmacionDestinoComercial', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(res => {
+                let isOk = (res.status === 'success' || res.status === true || res.success === true || res.code === 200);
+                if (!isOk) throw new Error(res.message || 'Error al actualizar confirmación comercial');
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(res.message || 'Confirmación comercial actualizada', 'success');
+                } else {
+                    Swal.fire('Éxito', res.message || 'Confirmación comercial actualizada', 'success');
+                }
+                recargarBandeja();
+            })
+            .catch(err => {
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(err.message, 'error');
+                } else {
+                    Swal.fire('Error', err.message, 'error');
+                }
+            });
+    });
+}
+
+function fntToggleEstatusPlanta(idLgsUnidad, nextEstado) {
+    const label = (nextEstado === 'LIBERADO') ? 'Liberado' : 'Preliberado';
+    Swal.fire({
+        title: '¿Cambiar Estatus Planta?',
+        text: `La unidad se marcará como "${label}".`,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: `Sí, marcar ${label}`,
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#0284c7'
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        const fd = new FormData();
+        fd.append('id_lgs_unidad', idLgsUnidad);
+        fd.append('estatus_planta', nextEstado);
+
+        fetch(base_url + '/Lgs_bandeja/setEstatusPlanta', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(res => {
+                let isOk = (res.status === 'success' || res.status === true || res.success === true || res.code === 200);
+                if (!isOk) throw new Error(res.message || 'Error al actualizar estatus de planta');
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(res.message || 'Estatus en planta actualizado', 'success');
+                } else {
+                    Swal.fire('Éxito', res.message || 'Estatus en planta actualizado', 'success');
+                }
+                recargarBandeja();
+            })
+            .catch(err => {
+                if (typeof Sys_Core !== 'undefined' && Sys_Core.UI) {
+                    Sys_Core.UI.notify(err.message, 'error');
+                } else {
+                    Swal.fire('Error', err.message, 'error');
+                }
+            });
+    });
+}
+
+function exportarExcelBandeja() {
+    window.location.href = base_url + '/Lgs_bandeja/exportarExcel?' + buildBandejaFiltrosQuery();
 }
 
 // ─── Utilidad: escapar HTML ───────────────────────────────────────────────────

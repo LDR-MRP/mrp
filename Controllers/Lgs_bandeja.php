@@ -46,19 +46,27 @@ class Lgs_bandeja extends Controllers {
         $this->views->getView($this, "../Lgs_bandeja/index", $data);
     }
 
+    // ─── Helper de filtros compartidos (DataTable y Exportación Excel) ────────
+
+    private function _extractBandejaFiltros(): array {
+        return [
+            'id_estado_proceso'              => $_GET['estado'] ?? '',
+            'id_destino'                     => $_GET['destino'] ?? '',
+            'id_motivo'                      => $_GET['motivo'] ?? '',
+            'activado_comercial'             => $_GET['activado_comercial'] ?? '',
+            'estatus_planta'                 => $_GET['estatus_planta'] ?? '',
+            'estatus_finanzas'               => $_GET['estatus_finanzas'] ?? '',
+            'destino_confirmado'             => $_GET['destino_confirmado'] ?? '',
+            'confirmacion_comercial_destino' => $_GET['confirmacion_comercial_destino'] ?? '',
+            'busqueda'                       => $_GET['busqueda'] ?? '',
+        ];
+    }
+
     // ─── DataTable: listado de unidades en bandeja ────────────────────────────
 
     public function getBandeja(): void {
         try {
-            $filtros = [
-                'id_estado_proceso'  => $_GET['estado']              ?? '',
-                'id_destino'         => $_GET['destino']             ?? '',
-                'id_motivo'          => $_GET['motivo']              ?? '',
-                'activado_comercial' => $_GET['activado_comercial']  ?? '',
-                'estatus_finanzas'   => $_GET['estatus_finanzas']    ?? '',
-                'destino_confirmado' => $_GET['destino_confirmado']  ?? '',
-                'busqueda'           => $_GET['busqueda']            ?? '',
-            ];
+            $filtros = $this->_extractBandejaFiltros();
             $arrData = $this->service->getBandeja($filtros);
 
             foreach ($arrData as &$row) {
@@ -295,6 +303,117 @@ class Lgs_bandeja extends Controllers {
         }
     }
 
+    /**
+     * Actualiza el estatus en planta de la unidad (LIBERADO / PRELIBERADO)
+     */
+    public function setEstatusPlanta(): void {
+        try {
+            $userId      = intval($_SESSION['idUser'] ?? 1);
+            $idLgsUnidad = intval($_POST['id_lgs_unidad'] ?? 0);
+            $estatus     = trim((string)($_POST['estatus_planta'] ?? ''));
+
+            if ($idLgsUnidad <= 0 || $estatus === '') {
+                $this->errorResponse("Datos incompletos para actualizar el estatus de planta.", 422);
+                return;
+            }
+
+            $this->service->actualizarEstatusPlanta($idLgsUnidad, $estatus, $userId);
+            $label = (strtoupper($estatus) === 'LIBERADO') ? 'Liberado' : 'Preliberado';
+            $this->successResponse(null, "Estatus en planta actualizado a '{$label}'.");
+        } catch (Throwable $t) {
+            $this->errorResponse($t->getMessage(), 422);
+        }
+    }
+
+    /**
+     * Confirma o revoca la confirmación de destino por Comercial (Alejandro).
+     * Requisito obligatorio previo para Logística.
+     */
+    public function setConfirmacionDestinoComercial(): void {
+        try {
+            $userId      = intval($_SESSION['idUser'] ?? ($_SESSION['userData']['idusuario'] ?? 1));
+            $userRole    = intval($_SESSION['userData']['idrol'] ?? ($_SESSION['userData']['rolid'] ?? ($_SESSION['rolid'] ?? 0)));
+            $nombreUsr   = trim((string)(($_SESSION['userData']['nombres'] ?? '') . ' ' . ($_SESSION['userData']['apellidos'] ?? '')));
+            $esAlejandro = (stripos($nombreUsr, 'alejandro') !== false);
+
+            if ($userRole !== 1 && !$esAlejandro) {
+                $this->errorResponse("Solo Comercial (Alejandro) o un Administrador puede confirmar el destino comercial.", 403);
+                return;
+            }
+
+            $idLgsUnidad = intval($_POST['id_lgs_unidad'] ?? 0);
+            $confirmado  = intval($_POST['confirmado'] ?? 0);
+
+            if ($idLgsUnidad <= 0) {
+                $this->errorResponse("ID de unidad logística requerido.", 422);
+                return;
+            }
+
+            $this->service->confirmarDestinoComercial($idLgsUnidad, $confirmado, $userId);
+            $msg = ($confirmado === 1)
+                ? "Destino confirmado por Comercial. Logística ya puede confirmar o ajustar el destino."
+                : "Confirmación comercial de destino retirada.";
+            $this->successResponse(null, $msg);
+        } catch (Throwable $t) {
+            $this->errorResponse($t->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Exporta a Excel (.xlsx) el listado filtrado de la Bandeja Operativa,
+     * mostrando en la cabecera todos los filtros aplicados.
+     */
+    public function exportarExcel(): void {
+        try {
+            require_once __DIR__ . '/../Services/LgsBandejaReporteXlsx.php';
+
+            $filtros = $this->_extractBandejaFiltros();
+            $arrData = $this->service->getBandeja($filtros);
+
+            $mapEstado = ['1' => 'Pendiente', '2' => 'En Tránsito', '3' => 'Entregado'];
+            $mapComercial = ['1' => 'Facturado', '0' => 'No facturado'];
+            $mapPlanta = ['LIBERADO' => 'Liberado', 'PRELIBERADO' => 'Preliberado'];
+            $mapFinanzas = [
+                'PAGADO'             => 'Pagado',
+                'CREDITO_AUTORIZADO' => 'Crédito Autorizado',
+                'PARCIAL_AUTORIZADO' => 'Parcialmente Pagado',
+                'PENDIENTE'          => 'Pendiente Finanzas',
+            ];
+            $mapConfCom = ['1' => 'Confirmado Comercial', '0' => 'Pendiente Comercial'];
+            $mapConfDest = ['1' => 'Destino Confirmado', '0' => 'Pendiente de Confirmar'];
+
+            $mapDestinos = [];
+            foreach ($this->service->getDestinos() as $d) {
+                $mapDestinos[strval($d['id_destino'] ?? $d['id_tipo_destino'] ?? '')] = (string)($d['descripcion'] ?? '');
+            }
+            $mapMotivos = [];
+            foreach ($this->service->getMotivos() as $m) {
+                $mapMotivos[strval($m['id_motivo'] ?? '')] = (string)($m['descripcion'] ?? '');
+            }
+
+            $filtrosLegibles = [
+                'Estado Logístico'               => $mapEstado[strval($filtros['id_estado_proceso'])] ?? 'Todos',
+                'Comercial (Facturación)'        => $mapComercial[strval($filtros['activado_comercial'])] ?? 'Todos',
+                'Estatus Planta'                 => $mapPlanta[strtoupper(trim((string)$filtros['estatus_planta']))] ?? 'Todos',
+                'Finanzas'                       => $mapFinanzas[strtoupper(trim((string)$filtros['estatus_finanzas']))] ?? 'Todos',
+                'Confirmación Destino Comercial' => $mapConfCom[strval($filtros['confirmacion_comercial_destino'])] ?? 'Todos',
+                'Confirmación Destino Logística' => $mapConfDest[strval($filtros['destino_confirmado'])] ?? 'Todos',
+                'Destino Logístico'              => $mapDestinos[strval($filtros['id_destino'])] ?? 'Todos',
+                'Motivo'                         => $mapMotivos[strval($filtros['id_motivo'])] ?? 'Todos',
+                'Búsqueda'                       => trim((string)$filtros['busqueda']) !== '' ? trim((string)$filtros['busqueda']) : 'Todos',
+            ];
+
+            LgsBandejaReporteXlsx::descargar($arrData, $filtrosLegibles);
+            exit;
+        } catch (Throwable $t) {
+            if (!headers_sent()) {
+                http_response_code(500);
+                header('Content-Type: text/plain; charset=utf-8');
+            }
+            echo 'No se pudo generar el Excel: ' . $t->getMessage();
+        }
+    }
+
     // ─── Pestaña 2: Catálogo Global Unidades PT y Simulador de Envíos ─────────
 
     public function getUnidadesPT(): void {
@@ -440,11 +559,27 @@ class Lgs_bandeja extends Controllers {
         $id          = intval($row['id_lgs_unidad']);
         $estado      = intval($row['id_estado_proceso']);
         $activadoCom = intval($row['activado_comercial'] ?? 0);
+        $confCom     = intval($row['confirmacion_comercial_destino'] ?? 0);
+        $estPlanta   = strtoupper(trim((string)($row['estatus_planta'] ?? 'PRELIBERADO')));
         $destConf    = intval($row['destino_confirmado'] ?? 0);
         $destPed     = htmlspecialchars($row['destino_pedido'] ?? '', ENT_QUOTES, 'UTF-8');
 
         $clsIcon = 'btn btn-sm btn-icon-lgs';
         $btns = [];
+
+        $nextConfCom  = ($confCom === 1) ? 0 : 1;
+        $clsConfCom   = ($confCom === 1) ? 'btn-success' : 'btn-outline-danger';
+        $titleConfCom = ($confCom === 1)
+            ? 'Destino Confirmado por Comercial (Clic para retirar)'
+            : 'Confirmar Destino Comercial (Alejandro - Requerido para Logística)';
+        $btns[] = '<button type="button" class="' . $clsIcon . ' ' . $clsConfCom . '" onclick="fntConfirmarDestinoComercial(' . $id . ', ' . $nextConfCom . ')" title="' . $titleConfCom . '"><i class="ri-user-follow-line"></i></button>';
+
+        $nextPlanta  = ($estPlanta === 'LIBERADO') ? 'PRELIBERADO' : 'LIBERADO';
+        $clsPlanta   = ($estPlanta === 'LIBERADO') ? 'btn-soft-success' : 'btn-soft-warning';
+        $titlePlanta = ($estPlanta === 'LIBERADO')
+            ? 'Planta: Liberado (Clic para cambiar a Preliberado)'
+            : 'Planta: Preliberado (Clic para cambiar a Liberado)';
+        $btns[] = '<button type="button" class="' . $clsIcon . ' ' . $clsPlanta . '" onclick="fntToggleEstatusPlanta(' . $id . ', \'' . $nextPlanta . '\')" title="' . $titlePlanta . '"><i class="ri-building-2-line"></i></button>';
 
         if ($destConf === 0 && !empty($row['destino_pedido']) && $row['destino_pedido'] !== 'Por Definir') {
             $btns[] = '<button type="button" class="' . $clsIcon . ' btn-soft-success" onclick="fntConfirmarDestinoPedido(' . $id . ', \'' . addslashes($destPed) . '\')" title="Confirmar Destino de Pedido"><i class="ri-check-double-line"></i></button>';

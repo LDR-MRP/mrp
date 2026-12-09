@@ -667,7 +667,7 @@ async function generarPdfPedido(pedido,detalles) {
                                 style:"sectionTitle"
                             },
 
-                            crearFilaInfoPdf("Nombre",distribuidor),
+                            // crearFilaInfoPdf("Nombre",distribuidor),
 
                             crearFilaInfoPdf(
                                 "Clave",
@@ -677,8 +677,8 @@ async function generarPdfPedido(pedido,detalles) {
                             ),
 
                             crearFilaInfoPdf(
-                                "Solicitante",
-                                solicitante
+                                "Razón Social",
+                                pedido.razon_social
                             ),
 
                             pedido.correo_usuario

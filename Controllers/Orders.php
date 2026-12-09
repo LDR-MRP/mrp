@@ -1826,6 +1826,21 @@ class Orders extends Controllers
             $idcliente = (int) ($_SESSION['portal_idcliente'] ?? 0);
             $idusuarioAcceso = (int) ($_SESSION['portal_idusuario_acceso'] ?? 0);
             $entrada = $this->obtenerJsonEntrada();
+            // El token representa exactamente un intento lógico de pedido.
+            $tokenSolicitud = strtolower(trim((string)($entrada['solicitud_idempotencia'] ?? '')));
+            if (!preg_match('/^[a-f0-9-]{32,64}$/D', $tokenSolicitud)) {
+                $this->respuestaJson(false, 'Actualiza la página del carrito para generar tu pedido de forma segura.', [], 400);
+            }
+            $pedidoAnterior = $this->model->obtenerPedidoPorIdempotencia($idcliente, $idusuarioAcceso, $tokenSolicitud);
+            if ($pedidoAnterior) {
+                $this->respuestaJson(true, 'Esta solicitud ya fue registrada; no se generó un duplicado.', [
+                    'idpedido' => (int)$pedidoAnterior['idpedido'],
+                    'folio_pedido' => $pedidoAnterior['folio_pedido'],
+                    'total' => (float)$pedidoAnterior['total'],
+                    'estatus' => $pedidoAnterior['estatus'],
+                    'redirect' => base_url() . '/orders/micuenta'
+                ]);
+            }
             $productos = $entrada['productos'] ?? [];
 
             if (!is_array($productos) || count($productos) === 0) {
@@ -2018,12 +2033,13 @@ class Orders extends Controllers
             );
 
             $idsedePedido = ($todosConSucursal && count($sucursalesUnicas) === 1) ? (int) $sucursalesUnicas[0] : null;
+            /* La transacción también incluye el consecutivo diario para bloquearlo correctamente. */
+            $conexionPedido = $this->model->getConexion();
+            $conexionPedido->beginTransaction();
             $folioPedido = $this->model->generarFolioPedido();
             $clavePublica = $this->generarClavePublicaPedidoUnica();
 
-            /*
-             * Insertams cabecera.
-             */
+            /* Cabecera, detalles y bitácora se confirman juntos. */
             $idpedido = $this->model->insertPedido(
                 [
                     'idcliente' => $idcliente,
@@ -2031,6 +2047,7 @@ class Orders extends Controllers
                     'idusuario_acceso' => $idusuarioAcceso,
                     'folio_pedido' => $folioPedido,
                     'clave' => $clavePublica,
+                    'solicitud_idempotencia' => $tokenSolicitud,
                     'fecha_requerida' => $fechaRequerida,
                     'mes_facturacion_deseado' => $mesFacturacion,
                     'prioridad' => $prioridad,
@@ -2138,6 +2155,9 @@ class Orders extends Controllers
             }
 
 
+            // Las notificaciones se envían sólo después de completar la transacción.
+            $conexionPedido->commit();
+
             /*
              * ============================================================
              * NOTIFICACIÓN POR CORREO
@@ -2241,7 +2261,26 @@ class Orders extends Controllers
 
 
         } catch (Throwable $e) {
-
+            if (isset($conexionPedido) && $conexionPedido->inTransaction()) {
+                $conexionPedido->rollBack();
+            }
+            // Una petición paralela con el mismo token pudo confirmar el pedido primero.
+            if (isset($tokenSolicitud, $idcliente, $idusuarioAcceso) && $tokenSolicitud !== '') {
+                try {
+                    $existente = $this->model->obtenerPedidoPorIdempotencia($idcliente, $idusuarioAcceso, $tokenSolicitud);
+                    if ($existente) {
+                        $this->respuestaJson(true, 'Este pedido ya estaba registrado. No se creó otro.', [
+                            'idpedido' => (int)$existente['idpedido'],
+                            'folio_pedido' => $existente['folio_pedido'],
+                            'total' => (float)$existente['total'],
+                            'estatus' => $existente['estatus'],
+                            'redirect' => base_url() . '/orders/micuenta'
+                        ]);
+                    }
+                } catch (Throwable $lookupError) {
+                    error_log('Error consultando token de pedido: ' . $lookupError->getMessage());
+                }
+            }
 
             error_log(
                 'Orders::generarSolicitudPedido: '

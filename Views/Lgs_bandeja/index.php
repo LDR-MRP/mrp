@@ -149,6 +149,14 @@
                 <div class="card border-0 shadow-xl">
                     <div class="bg-primary" style="height: 4px;"></div>
                     <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
+                            <span class="fs-12 fw-bold text-muted text-uppercase ls-1">
+                                <i class="ri-filter-3-line text-primary me-1"></i> Filtros de Bandeja Operativa
+                            </span>
+                            <button type="button" class="btn btn-success btn-sm shadow-sm" onclick="exportarExcelBandeja()">
+                                <i class="ri-file-excel-2-line me-1"></i> Exportar Excel
+                            </button>
+                        </div>
                         <!-- Filtros Rápidos -->
                         <div class="row g-3 mb-3">
                             <div class="col-md-3">
@@ -161,11 +169,19 @@
                                 </select>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Activación Comercial (Punto 9)</label>
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Comercial (Facturación)</label>
                                 <select id="filtroActivacionComercial" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Comercial: Todos</option>
-                                    <option value="1">🚀 Listo para Despacho (Activado)</option>
-                                    <option value="0">📝 Solo Preplaneación</option>
+                                    <option value="1">Facturado</option>
+                                    <option value="0">No facturado</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Estatus Planta</label>
+                                <select id="filtroEstatusPlanta" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Planta: Todos</option>
+                                    <option value="LIBERADO">Liberado</option>
+                                    <option value="PRELIBERADO">Preliberado</option>
                                 </select>
                             </div>
                             <div class="col-md-3">
@@ -178,17 +194,25 @@
                                     <option value="PENDIENTE">Pendiente Finanzas</option>
                                 </select>
                             </div>
+                        </div>
+                        <div class="row g-3 mb-4">
                             <div class="col-md-3">
-                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Confirmación Destino (Punto 5)</label>
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Confirmación Destino Comercial</label>
+                                <select id="filtroConfirmacionComercial" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Conf. Comercial: Todos</option>
+                                    <option value="1">✅ Confirmado Comercial</option>
+                                    <option value="0">⏳ Pendiente Comercial</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Confirmación Destino (Logística)</label>
                                 <select id="filtroDestinoConfirmado" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Destino: Todos</option>
                                     <option value="1">✅ Destino Confirmado</option>
                                     <option value="0">⚠️ Pendiente de Confirmar</option>
                                 </select>
                             </div>
-                        </div>
-                        <div class="row g-3 mb-4">
-                            <div class="col-md-4">
+                            <div class="col-md-2">
                                 <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Destino Logístico</label>
                                 <select id="filtroDestino" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Destino: Todos los Catálogos</option>
@@ -197,7 +221,7 @@
                                     <?php endforeach; ?>
                                 </select>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-2">
                                 <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Motivo</label>
                                 <select id="filtroMotivo" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Motivo: Todos</option>
@@ -206,7 +230,7 @@
                                     <?php endforeach; ?>
                                 </select>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-md-2">
                                 <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Búsqueda Rápida</label>
                                 <input type="text" id="filtroBusqueda" class="form-control bg-light border-0" placeholder="Buscar VIN, pedido o destino..." oninput="recargarBandeja()">
                             </div>
@@ -221,9 +245,11 @@
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Modelo</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Pedido</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Destino de Pedidos (Punto 5)</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Conf. Comercial</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Destino Confirmado</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Estatus Planta</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Finanzas (Punto 8)</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Comercial (Punto 9)</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Comercial</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Estado</th>
                                         <th scope="col" class="text-end text-uppercase text-muted fs-11 fw-bold ls-1 py-3 pe-4">Acciones</th>
                                     </tr>

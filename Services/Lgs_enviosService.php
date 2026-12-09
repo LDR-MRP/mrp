@@ -358,8 +358,8 @@ class Lgs_enviosService {
                         }
                     }
 
-                    $precioUnitarioKm = round($costoPorKm * $factor, 5);
-                    $costoSubEnvio = ($distanciaUsar * $precioUnitarioKm * $numVinsDest) + $costoPlano;
+                    $precioUnitarioKm = round($costoPorKm * $factor, 2);
+                    $costoSubEnvio = round(($distanciaUsar * $precioUnitarioKm * $numVinsDest) + $costoPlano, 2);
                     if ($kmTramo == 0 && $costoPlano == 0) {
                         $costoSubEnvio = 0;
                     }
@@ -540,8 +540,8 @@ class Lgs_enviosService {
                         }
                     }
 
-                    $precioUnitarioKm = round($costoPorKm * $factor, 5);
-                    $costoTramo = ($distanciaUsar * $precioUnitarioKm * $volumenTotal) + $costoPlano;
+                    $precioUnitarioKm = round($costoPorKm * $factor, 2);
+                    $costoTramo = round(($distanciaUsar * $precioUnitarioKm * $volumenTotal) + $costoPlano, 2);
                     if ($kmTramo == 0 && $costoPlano == 0) {
                         $costoTramo = 0;
                     }

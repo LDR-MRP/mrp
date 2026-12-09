@@ -906,6 +906,19 @@ class Lgs_envios extends Controllers
             $model = new Lgs_enviosModel();
             $model->ensureSolicitudesPreEnvioTable();
 
+            $esPreEnvioActual = (intval($existingEnvio['es_preenvio'] ?? 0) === 1 || strpos((string)($existingEnvio['folio'] ?? ''), 'PE-') === 0);
+            if (!$esPreEnvioActual && !empty($asignaciones)) {
+                $vinsNoElegibles = $model->validarVinsElegiblesEnvioOficial($idEnvio, $asignaciones);
+                if (!empty($vinsNoElegibles)) {
+                    $listaTxt = implode(', ', array_slice($vinsNoElegibles, 0, 5));
+                    echo $this->errorResponse(
+                        "No se pueden asignar al Envío Oficial las siguientes unidades porque no cumplen ninguna condición de elegibilidad (Bandeja disponible, Factura vigente, Autorización de Movimiento o Solicitud Excepcional): {$listaTxt}",
+                        400
+                    );
+                    return;
+                }
+            }
+
             // Resolver unidades pendientes e instanciar Lgs_bandejaModel ANTES de beginTransaction() (su __construct ejecuta DDL)
             $vinsPendSync = [];
             foreach ($asignaciones as $asig) {
@@ -935,7 +948,7 @@ class Lgs_envios extends Controllers
             // 1b. Resolver/sincronizar unidades PT que venían del pool WMS sin id_unidad previo en lgs_unidades_envios
             $syncMapIds = [];
             if ($bandejaSync !== null && !empty($vinsPendSync)) {
-                $syncRes = $bandejaSync->sincronizarUnidadesPTInternal($db, $vinsPendSync, intval($_SESSION['idUser'] ?? 1));
+                $syncRes = $bandejaSync->sincronizarUnidadesPTInternal($db, $vinsPendSync, intval($_SESSION['idUser'] ?? 1), !$esPreEnvioActual);
                 $syncMapIds = $syncRes['map_ids'] ?? [];
                 foreach ($asignaciones as &$asigRef) {
                     if (intval($asigRef['id_unidad'] ?? 0) <= 0 && !empty($asigRef['vin'])) {

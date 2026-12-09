@@ -866,6 +866,48 @@ class Ped_pedidos extends Controllers
 
 
 
+    /** Cancelación o eliminación lógica, con bitácora y control transaccional. */
+    public function cambiarEstadoPedido()
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['status' => false, 'message' => 'Método no permitido.']);
+            return;
+        }
+        if (empty($_SESSION['login']) || empty($_SESSION['userData'])) {
+            http_response_code(401);
+            echo json_encode(['status' => false, 'message' => 'La sesión no es válida.']);
+            return;
+        }
+        $csrf = (string)($_SERVER['HTTP_X_PED_CSRF'] ?? '');
+        if (!$csrf || !hash_equals((string)($_SESSION['ped_revision_csrf'] ?? ''), $csrf)) {
+            http_response_code(403);
+            echo json_encode(['status' => false, 'message' => 'Token de seguridad inválido.']);
+            return;
+        }
+        $usuario = (int)($_SESSION['idUser'] ?? $_SESSION['userData']['idusuario'] ?? 0);
+        $input = json_decode(file_get_contents('php://input'), true);
+        $clave = trim((string)($input['clave'] ?? ''));
+        $accion = strtoupper(trim((string)($input['accion'] ?? '')));
+        if (!$usuario || !$clave || !in_array($accion, ['CANCELAR','ELIMINAR'], true)) {
+            http_response_code(400);
+            echo json_encode(['status' => false, 'message' => 'Datos de operación inválidos.']);
+            return;
+        }
+        try {
+            $resultado = $this->model->cambiarEstadoAdministrativo($clave, $accion, $usuario);
+            echo json_encode(['status' => true, 'message' => $accion === 'CANCELAR' ? 'Pedido cancelado correctamente.' : 'Pedido eliminado de la lista correctamente.', 'data' => $resultado]);
+        } catch (RuntimeException $e) {
+            http_response_code(409);
+            echo json_encode(['status' => false, 'message' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            error_log('Ped_pedidos::cambiarEstadoPedido: ' . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['status' => false, 'message' => 'No fue posible completar la operación.']);
+        }
+    }
+
     public function enviarCorreoInicioGestionPedido(array $pedido)
     {
         // dep($pedido);
