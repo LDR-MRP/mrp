@@ -80,9 +80,10 @@ class Inv_multialmacenesModel extends Mysql
 
     public function selectInventariosPC_H()
     {
-        $sql = "SELECT idinventario, cve_articulo, descripcion
+        // Incluye refacciones (R): la clave es unica por tipo y tambien se asignan a almacenes
+        $sql = "SELECT idinventario, cve_articulo, descripcion, tipo_elemento
             FROM wms_inventario
-            WHERE tipo_elemento IN ('P','C','H') AND estado=2";
+            WHERE tipo_elemento IN ('P','C','H','R','I') AND estado=2";
         return $this->select_all($sql);
     }
 
@@ -120,32 +121,40 @@ class Inv_multialmacenesModel extends Mysql
         $sql = "SELECT idinventario, cve_articulo, descripcion, tipo_elemento
             FROM wms_inventario
             WHERE estado = 2
-              AND tipo_elemento IN ('K','C','P','S','H','R')
+              AND tipo_elemento IN ('K','C','P','S','H','R','I')
               AND (cve_articulo LIKE ? OR descripcion LIKE ?)
             ORDER BY (cve_articulo LIKE ?) DESC, cve_articulo
             LIMIT 50";
         return $this->select_all($sql, [$like, $like, trim($term) . '%']);
     }
 
-    public function buscarExistencias($q)
+    /**
+     * Existencias por almacén de un artículo.
+     * Con $idinventario se busca exactamente ese registro (la clave puede existir
+     * como Componente y como Refacción); sin él, por clave/descripción como antes.
+     */
+    public function buscarExistencias($q, int $idinventario = 0)
 {
     $sql = "SELECT 
               m.idmultialmacen,
+              i.idinventario,
               i.cve_articulo,
               i.descripcion,
+              i.tipo_elemento,
               a.descripcion AS almacen,
               m.existencia,
               m.stock_minimo,
               m.stock_maximo
             FROM wms_multialmacen m
             INNER JOIN wms_inventario i ON m.inventarioid = i.idinventario
-            INNER JOIN wms_almacenes a ON m.almacenid = a.idalmacen
-            WHERE i.cve_articulo LIKE ?
-               OR i.descripcion LIKE ?
-            LIMIT 50";
+            INNER JOIN wms_almacenes a ON m.almacenid = a.idalmacen";
+
+    if ($idinventario > 0) {
+        return $this->select_all($sql . " WHERE i.idinventario = ? ORDER BY m.existencia DESC, a.descripcion LIMIT 200", [$idinventario]);
+    }
 
     $like = '%' . trim((string)$q) . '%';
-    return $this->select_all($sql, [$like, $like]);
+    return $this->select_all($sql . " WHERE i.cve_articulo LIKE ? OR i.descripcion LIKE ? LIMIT 50", [$like, $like]);
 }
 
 public function updateStockMinMax($id, $min, $max)

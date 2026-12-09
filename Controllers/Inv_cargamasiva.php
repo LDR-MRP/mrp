@@ -61,8 +61,8 @@ class Inv_cargamasiva extends Controllers
 		$hoja1->setCellValue('A3', '1. Llena la hoja "Productos" sin modificar los encabezados de la fila 1.');
 		$hoja1->setCellValue('A4', '2. Borra la fila de ejemplo (fila 2) antes de subir el archivo.');
 		$hoja1->setCellValue('A5', '3. En la columna MARCA escribe el nombre tal como aparece en la hoja "Marcas" (tiene una lista desplegable para elegirlo sin errores). Déjala vacía si el producto no tiene marca.');
-		$hoja1->setCellValue('A6', '4. En "Alta masiva" se insertan solo los productos NUEVOS. Si la CLAVE_ARTICULO ya existe, la fila se omite y se reporta en el log.');
-		$hoja1->setCellValue('A7', '5. En "Actualización masiva" se busca cada CLAVE_ARTICULO en el sistema y se actualiza con lo que subas. Si dejas una celda vacía, se conserva el valor actual del producto. Si la clave no existe, se reporta en el log.');
+		$hoja1->setCellValue('A6', '4. En "Alta masiva" se insertan solo los productos NUEVOS. La clave es única por tipo: una misma CLAVE_ARTICULO puede existir como Refacción (R) y como Componente (C). Si la clave ya existe con el MISMO TIPO_ELEMENTO, la fila se omite y se reporta en el log.');
+		$hoja1->setCellValue('A7', '5. En "Actualización masiva" se busca cada CLAVE_ARTICULO en el sistema y se actualiza con lo que subas. Si dejas una celda vacía, se conserva el valor actual del producto. Si la clave existe con varios tipos (ej. R y C), llena TIPO_ELEMENTO para indicar cuál actualizar. Si la clave no existe, se reporta en el log.');
 		$hoja1->setCellValue('A8', '6. Puedes agregar o quitar columnas si no las necesitas: la lectura del archivo se hace por el NOMBRE del encabezado, no por su posición. Solo CLAVE_ARTICULO es indispensable en todas las filas.');
 		$hoja1->setCellValue('A9', '7. Después de cada proceso puedes descargar un log en Excel con las filas que no se procesaron y el motivo.');
 
@@ -79,16 +79,16 @@ class Inv_cargamasiva extends Controllers
 			->getStartColor()->setARGB('FFEFEFEF');
 
 		$campos = [
-			['CLAVE_ARTICULO', 'Sí', 'Clave única del producto (cve_articulo). No puede repetirse.'],
+			['CLAVE_ARTICULO', 'Sí', 'Clave del producto (cve_articulo). No puede repetirse con el mismo TIPO_ELEMENTO (sí puede existir como R y como C).'],
 			['DESCRIPCION', 'Sí', 'Descripción del producto.'],
-			['TIPO_ELEMENTO', 'Sí (en alta)', 'Una letra: P=Producto, S=Servicio, K=Kit, C=Componente, H=Herramienta, R=Refacción.'],
-			['UNIDAD_ENTRADA', 'Sí (en alta)', 'Unidad de compra/entrada, ej. PIEZA, KILOGRAMO, LITRO, CAJA.'],
+			['TIPO_ELEMENTO', 'Sí (en alta)', 'Una letra: C=Componente, H=Herramienta, R=Refacción, I=Insumo, S=Servicio, K=Kit. P=Producto no se permite en alta (los da de alta Ingeniería).'],
+			['UNIDAD_ENTRADA', 'No', 'Unidad de compra/entrada, ej. PIEZA, KILOGRAMO, LITRO, CAJA. Si se deja vacío queda sin unidad.'],
 			['UNIDAD_SALIDA', 'No', 'Unidad de venta/salida.'],
 			['UNIDAD_EMPAQUE', 'No', 'Numérico. Si se deja vacío se usa 1.'],
 			['FACTOR_UNIDADES', 'No', 'Numérico. Si se deja vacío se usa 1.'],
 			['ULTIMO_COSTO', 'No', 'Numérico. Si se deja vacío se usa 0.'],
 			['UBICACION', 'No', 'Ubicación física del producto.'],
-			['MARCA', 'No', 'Nombre exacto de la marca (elige de la lista desplegable, ver hoja "Marcas"). Vacío = sin marca.'],
+			['MARCA', 'Sí (en alta)', 'Nombre exacto de la marca (elige de la lista desplegable, ver hoja "Marcas"). En actualización, vacío = conserva la actual.'],
 			['TIEMPO_SURTIDO', 'No', 'Días de tiempo de surtido (entero). Vacío = 0.'],
 			['MANEJA_SERIE', 'No', 'S o N. Vacío = N.'],
 			['MANEJA_LOTE', 'No', 'S o N. Vacío = N.'],
@@ -278,7 +278,7 @@ class Inv_cargamasiva extends Controllers
 			$faltantes = [];
 			if ($desc === '') $faltantes[] = 'DESCRIPCION';
 			if (trim((string) ($r['tipo_elemento'] ?? '')) === '') $faltantes[] = 'TIPO_ELEMENTO';
-			if (trim((string) ($r['unidad_entrada'] ?? '')) === '') $faltantes[] = 'UNIDAD_ENTRADA';
+			if (trim((string) ($r['marca'] ?? '')) === '') $faltantes[] = 'MARCA';
 
 			if (!empty($faltantes)) {
 				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => 'Datos obligatorios incompletos: ' . implode(', ', $faltantes)];
@@ -287,18 +287,31 @@ class Inv_cargamasiva extends Controllers
 
 			[$idMarca, $marcaInvalida, $marcaTexto] = $this->resolverMarca($r['marca'] ?? null, $marcasMap);
 			if ($marcaInvalida) {
-				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "La marca \"{$marcaTexto}\" no existe en el catálogo (hoja Marcas). Corrígela o deja la celda vacía."];
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "La marca \"{$marcaTexto}\" no existe en el catálogo. Elígela de la lista de la hoja Marcas."];
 				continue;
 			}
 			$r['idmarca'] = $idMarca;
 
-			if (isset($existentes[$cve])) {
-				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => 'Ya existe en el sistema'];
+			// La clave es única POR TIPO: si ya existe como Refacción (R) se puede dar de alta como Componente (C), y viceversa.
+			$tipoFila = strtoupper(trim((string) ($r['tipo_elemento'] ?? '')));
+			// Los productos (P) los da de alta Ingeniería
+			if ($tipoFila === 'P') {
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => 'Los productos (P) los da de alta Ingeniería; aquí no se pueden dar de alta'];
+				continue;
+			}
+			if (!in_array($tipoFila, ['C', 'H', 'R', 'I', 'S', 'K'], true)) {
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "TIPO_ELEMENTO \"{$tipoFila}\" no válido (usa C, H, R, I, S o K)"];
+				continue;
+			}
+			$llaveArchivo = $cve . '|' . $tipoFila;
+
+			if (isset($existentes[$cve][$tipoFila])) {
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "Ya existe en el sistema con tipo {$tipoFila}"];
 				continue;
 			}
 
-			if (isset($clavesArchivo[$cve])) {
-				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => 'Clave duplicada dentro del archivo (ya procesada en la fila ' . $clavesArchivo[$cve] . ')'];
+			if (isset($clavesArchivo[$llaveArchivo])) {
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "Clave con tipo {$tipoFila} duplicada dentro del archivo (ya procesada en la fila " . $clavesArchivo[$llaveArchivo] . ')'];
 				continue;
 			}
 
@@ -307,7 +320,7 @@ class Inv_cargamasiva extends Controllers
 			try {
 				$idNuevo = $this->model->insertProducto($data);
 				if ($idNuevo > 0) {
-					$clavesArchivo[$cve] = $fila;
+					$clavesArchivo[$llaveArchivo] = $fila;
 					$insertados++;
 				} else {
 					$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => 'No fue posible guardar el registro'];
@@ -324,6 +337,8 @@ class Inv_cargamasiva extends Controllers
 			'status' => true,
 			'insertados' => $insertados,
 			'omitidos' => count($log),
+			// Vista previa de las filas omitidas para mostrarlas en pantalla (el log completo se descarga en Excel)
+			'log' => array_slice($log, 0, 100),
 			'totalFilas' => count($rows),
 			'msg' => "Proceso finalizado: {$insertados} producto(s) insertado(s), " . count($log) . " omitido(s) de " . count($rows) . " fila(s).",
 		], JSON_UNESCAPED_UNICODE);
@@ -377,6 +392,24 @@ class Inv_cargamasiva extends Controllers
 				continue;
 			}
 
+			// La clave es única POR TIPO. Si la clave existe con un solo tipo, se actualiza ese
+			// registro (TIPO_ELEMENTO puede venir vacío o cambiar el tipo). Si existe con varios
+			// tipos (ej. R y C), TIPO_ELEMENTO es obligatorio para saber cuál actualizar.
+			$tipoFila = strtoupper(trim((string) ($r['tipo_elemento'] ?? '')));
+			$tiposExistentes = $existentes[$cve];
+
+			if (count($tiposExistentes) === 1) {
+				$idinventario = reset($tiposExistentes);
+			} elseif ($tipoFila === '') {
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => 'La clave existe con varios tipos (' . implode(', ', array_keys($tiposExistentes)) . '); indica TIPO_ELEMENTO para saber cuál actualizar'];
+				continue;
+			} elseif (!isset($tiposExistentes[$tipoFila])) {
+				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "La clave no existe con tipo {$tipoFila} (existe como " . implode(', ', array_keys($tiposExistentes)) . ')'];
+				continue;
+			} else {
+				$idinventario = $tiposExistentes[$tipoFila];
+			}
+
 			[$idMarca, $marcaInvalida, $marcaTexto] = $this->resolverMarca($r['marca'] ?? null, $marcasMap);
 			if ($marcaInvalida) {
 				$log[] = ['fila' => $fila, 'clave' => $cve, 'descripcion' => $desc, 'motivo' => "La marca \"{$marcaTexto}\" no existe en el catálogo (hoja Marcas). Corrígela o deja la celda vacía."];
@@ -388,7 +421,6 @@ class Inv_cargamasiva extends Controllers
 				unset($r['idmarca']); // celda vacía: que conserve la marca actual del producto
 			}
 
-			$idinventario = $existentes[$cve];
 			$actual = $this->model->selectProducto($idinventario);
 
 			if (empty($actual)) {
@@ -417,6 +449,8 @@ class Inv_cargamasiva extends Controllers
 			'status' => true,
 			'actualizados' => $actualizados,
 			'omitidos' => count($log),
+			// Vista previa de las filas omitidas para mostrarlas en pantalla (el log completo se descarga en Excel)
+			'log' => array_slice($log, 0, 100),
 			'totalFilas' => count($rows),
 			'msg' => "Proceso finalizado: {$actualizados} producto(s) actualizado(s), " . count($log) . " omitido(s) de " . count($rows) . " fila(s).",
 		], JSON_UNESCAPED_UNICODE);

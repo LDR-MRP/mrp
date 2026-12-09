@@ -83,7 +83,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.target.classList.contains("rc-input-cant")) recalcular();
   });
   tbody.addEventListener("change", (e) => {
-    if (e.target.classList.contains("rc-foto")) validarFotos(e.target);
+    if (e.target.classList.contains("rc-foto")) onFotoSeleccionada(e.target);
   });
   tbody.addEventListener("click", (e) => {
     const btnTodo = e.target.closest("[data-todo]");
@@ -98,9 +98,19 @@ document.addEventListener("DOMContentLoaded", () => {
       agregarFoto(btnFoto);
       return;
     }
+    const thumb = e.target.closest(".rc-thumb");
+    if (thumb) {
+      previsualizarFotos(thumb);
+      return;
+    }
     const btnQuitar = e.target.closest("[data-quitar]");
     if (btnQuitar) {
-      btnQuitar.closest(".rc-foto-item").remove();
+      const td = btnQuitar.closest("td");
+      const item = btnQuitar.closest(".rc-foto-item");
+      const img = item.querySelector("img");
+      if (img && img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+      item.remove();
+      actualizarContadorFotos(td);
       return;
     }
     const btnVer = e.target.closest("[data-ver-evidencias]");
@@ -303,15 +313,16 @@ function renderDetalle() {
           ${
             completo
               ? ""
-              : `<div class="rc-fotos">
-                   <div class="rc-foto-item mb-1">
-                     <input type="file" class="form-control form-control-sm rc-foto" accept="image/*">
-                   </div>
+              : `<div class="rc-fotos"></div>
+                 <div class="d-flex gap-1 justify-content-center mb-1">
+                   <button type="button" class="btn btn-sm btn-outline-primary" data-agregar-foto="camara" title="Tomar foto con la cámara">
+                     <i class="ri-camera-line"></i> Cámara
+                   </button>
+                   <button type="button" class="btn btn-sm btn-outline-secondary" data-agregar-foto="galeria" title="Elegir de la galería">
+                     <i class="ri-image-add-line"></i> Galería
+                   </button>
                  </div>
-                 <button type="button" class="btn btn-sm btn-outline-primary mb-1" data-agregar-foto>
-                   <i class="ri-add-line"></i> Agregar foto
-                 </button>
-                 <small class="text-muted d-block">Máximo 5 fotos</small>`
+                 <small class="text-muted d-block rc-fotos-contador">Máximo 5 fotos</small>`
           }
           ${
             fotos > 0
@@ -474,32 +485,170 @@ async function procesarEscaneo(code) {
 function limpiarCaptura() {
   document.querySelectorAll("#detalleRecepcion .rc-input-cant, #detalleRecepcion .rc-lote, #detalleRecepcion .rc-obs, #detalleRecepcion .rc-foto")
     .forEach((el) => (el.value = ""));
-  document.querySelectorAll("#detalleRecepcion .rc-foto-item.rc-extra").forEach((el) => el.remove());
+  document.querySelectorAll("#detalleRecepcion .rc-foto-item").forEach((el) => el.remove());
+  document.querySelectorAll("#detalleRecepcion .rc-fotos-contador").forEach((el) => (el.textContent = "Máximo 5 fotos"));
   recalcular();
   document.getElementById("scannerInput").focus();
 }
 
-function validarFotos(input) {
-  const cont = input.closest(".rc-fotos");
-  const total = Array.from(cont.querySelectorAll(".rc-foto")).reduce((a, i) => a + i.files.length, 0);
-  if (total > 5) {
-    alertaModal("warning", "Límite alcanzado", "Solo puedes adjuntar hasta 5 fotografías por producto.");
-    input.value = "";
-  }
+const MAX_FOTOS = 5;
+
+function contarFotos(td) {
+  return Array.from(td.querySelectorAll(".rc-fotos .rc-foto")).reduce((a, i) => a + i.files.length, 0);
 }
 
+function actualizarContadorFotos(td) {
+  const lbl = td.querySelector(".rc-fotos-contador");
+  if (!lbl) return;
+  const n = contarFotos(td);
+  lbl.textContent = n ? `${n} de ${MAX_FOTOS} fotos` : `Máximo ${MAX_FOTOS} fotos`;
+}
+
+/**
+ * Abre la cámara (capture) o la galería según el botón.
+ * Se crea un input oculto por cada foto; queda dentro de .rc-fotos
+ * para que guardarRecepcion() lo recoja con ".rc-foto".
+ */
 function agregarFoto(btn) {
-  const cont = btn.closest("td").querySelector(".rc-fotos");
-  if (cont.querySelectorAll(".rc-foto-item").length >= 5) {
-    alertaModal("warning", "Límite alcanzado", "Solo puedes adjuntar hasta 5 fotografías por producto.");
+  const td = btn.closest("td");
+  if (contarFotos(td) >= MAX_FOTOS) {
+    alertaModal("warning", "Límite alcanzado", `Solo puedes adjuntar hasta ${MAX_FOTOS} fotografías por producto.`);
     return;
   }
-  const div = document.createElement("div");
-  div.className = "rc-foto-item rc-extra mb-1 d-flex gap-1";
-  div.innerHTML = `
-    <input type="file" class="form-control form-control-sm rc-foto" accept="image/*">
-    <button type="button" class="btn btn-sm btn-soft-danger" data-quitar title="Quitar"><i class="ri-delete-bin-line"></i></button>`;
-  cont.appendChild(div);
+  // Limpia inputs que se abrieron y se cancelaron
+  td.querySelectorAll(".rc-fotos .rc-foto-item.rc-pendiente").forEach((el) => el.remove());
+
+  const item = document.createElement("div");
+  item.className = "rc-foto-item rc-pendiente";
+  const input = document.createElement("input");
+  input.type = "file";
+  input.className = "rc-foto d-none";
+  input.accept = "image/*";
+  if (btn.dataset.agregarFoto === "camara") {
+    input.setAttribute("capture", "environment");
+  } else {
+    input.multiple = true;
+  }
+  item.appendChild(input);
+  td.querySelector(".rc-fotos").appendChild(item);
+  input.click();
+}
+
+/** Quita una sola foto (aunque venga de una selección múltiple de galería) */
+function eliminarFoto(thumb) {
+  const td = thumb.closest("td");
+  const item = thumb.closest(".rc-foto-item");
+  const input = item.querySelector(".rc-foto");
+  const k = Array.from(item.querySelectorAll(".rc-thumb")).indexOf(thumb);
+
+  const dt = new DataTransfer();
+  Array.from(input.files).forEach((f, n) => { if (n !== k) dt.items.add(f); });
+  input.files = dt.files;
+
+  const img = thumb.querySelector("img");
+  if (img && img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  thumb.remove();
+  if (!input.files.length) item.remove();
+  actualizarContadorFotos(td);
+}
+
+/** Muestra en grande las fotos capturadas del producto, con navegación y opción de eliminar */
+function previsualizarFotos(thumb) {
+  const td = thumb.closest("td");
+  const lista = () => Array.from(td.querySelectorAll(".rc-fotos .rc-thumb"));
+  let idx = lista().indexOf(thumb);
+
+  Swal.fire({
+    html: `
+      <div class="position-relative">
+        <img id="rcPrevImg" style="max-width:100%;max-height:65vh;border-radius:8px;object-fit:contain">
+        <button type="button" id="rcPrevAnt" class="btn btn-light rounded-circle position-absolute top-50 start-0 translate-middle-y ms-1 shadow-sm"><i class="ri-arrow-left-s-line"></i></button>
+        <button type="button" id="rcPrevSig" class="btn btn-light rounded-circle position-absolute top-50 end-0 translate-middle-y me-1 shadow-sm"><i class="ri-arrow-right-s-line"></i></button>
+      </div>
+      <div class="mt-2 text-muted small" id="rcPrevNum"></div>
+      <button type="button" id="rcPrevDel" class="btn btn-danger btn-sm mt-2">
+        <i class="ri-delete-bin-line me-1"></i> Eliminar foto
+      </button>`,
+    width: 800,
+    showCloseButton: true,
+    showConfirmButton: false,
+    didOpen: (popup) => {
+      const img = popup.querySelector("#rcPrevImg");
+      const pintar = () => {
+        const thumbs = lista();
+        if (!thumbs.length) return Swal.close();
+        idx = Math.min(Math.max(idx, 0), thumbs.length - 1);
+        img.src = thumbs[idx].querySelector("img").src;
+        const varias = thumbs.length > 1;
+        popup.querySelector("#rcPrevAnt").classList.toggle("d-none", !varias);
+        popup.querySelector("#rcPrevSig").classList.toggle("d-none", !varias);
+        popup.querySelector("#rcPrevNum").textContent = varias ? `${idx + 1} de ${thumbs.length}` : "";
+      };
+      const mover = (d) => {
+        const n = lista().length;
+        idx = (idx + d + n) % n;
+        pintar();
+      };
+      popup.querySelector("#rcPrevAnt").addEventListener("click", () => mover(-1));
+      popup.querySelector("#rcPrevSig").addEventListener("click", () => mover(1));
+      popup.querySelector("#rcPrevDel").addEventListener("click", () => {
+        const thumbs = lista();
+        if (!thumbs[idx]) return;
+        eliminarFoto(thumbs[idx]);
+        pintar(); // muestra la siguiente; si ya no hay, cierra
+      });
+      // Deslizar con el dedo en tablet
+      let x0 = null;
+      img.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+      img.addEventListener("touchend", (e) => {
+        if (x0 === null) return;
+        const dx = e.changedTouches[0].clientX - x0;
+        if (Math.abs(dx) > 40 && lista().length > 1) mover(dx < 0 ? 1 : -1);
+        x0 = null;
+      });
+      pintar();
+    },
+  });
+}
+
+function onFotoSeleccionada(input) {
+  const item = input.closest(".rc-foto-item");
+  const td = input.closest("td");
+  if (!input.files.length) {
+    item.remove();
+    actualizarContadorFotos(td);
+    return;
+  }
+  const noImagen = Array.from(input.files).some((f) => f.type && !f.type.startsWith("image/"));
+  if (noImagen) {
+    item.remove();
+    alertaModal("warning", "Archivo no válido", "Solo se permiten imágenes como evidencia.");
+    actualizarContadorFotos(td);
+    return;
+  }
+  if (contarFotos(td) > MAX_FOTOS) {
+    item.remove();
+    alertaModal("warning", "Límite alcanzado", `Solo puedes adjuntar hasta ${MAX_FOTOS} fotografías por producto.`);
+    actualizarContadorFotos(td);
+    return;
+  }
+  item.classList.remove("rc-pendiente");
+  item.classList.add("rc-foto-thumbs");
+  Array.from(input.files).forEach((f) => {
+    const t = document.createElement("span");
+    t.className = "rc-thumb";
+    t.title = "Ver foto";
+    t.innerHTML = `<img src="${URL.createObjectURL(f)}" alt="">`;
+    item.appendChild(t);
+  });
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "rc-thumb-del";
+  del.title = "Quitar";
+  del.setAttribute("data-quitar", "");
+  del.innerHTML = `<i class="ri-close-line"></i>`;
+  item.appendChild(del);
+  actualizarContadorFotos(td);
 }
 
 function agregarDocumento() {
@@ -507,7 +656,7 @@ function agregarDocumento() {
   const div = document.createElement("div");
   div.className = "rc-doc-item rc-extra mb-2 d-flex gap-1";
   div.innerHTML = `
-    <input type="file" class="form-control rc-doc" accept=".pdf,.jpg,.jpeg,.png,.webp,.xml,.xls,.xlsx,.doc,.docx,.csv,.txt">
+    <input type="file" class="form-control rc-doc" multiple>
     <button type="button" class="btn btn-soft-danger" title="Quitar"><i class="ri-delete-bin-line"></i></button>`;
   div.querySelector("button").addEventListener("click", () => div.remove());
   cont.appendChild(div);

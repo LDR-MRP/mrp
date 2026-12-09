@@ -32,7 +32,9 @@ document.addEventListener("DOMContentLoaded", () => {
     serverSide: true,
     searchDelay: 400,
     pageLength: 10,
-    order: [[0, "asc"]],
+    // Sin orden inicial: el servidor muestra primero lo último que se dio de alta.
+    // Al dar clic en un encabezado se ordena por esa columna como siempre.
+    order: [],
     ajax: {
       url: base_url + "/Inv_inventario/getInventarios",
       type: "POST",
@@ -44,9 +46,9 @@ document.addEventListener("DOMContentLoaded", () => {
       },
     },
     columns: [
-      { data: "cve_articulo" },
+      { data: "cve_articulo", render: (d, t) => (t === "display" ? `<span class="inv-clave">${d}</span>` : d) },
       { data: "descripcion" },
-      { data: "tipo_elemento" },
+      { data: "tipo_elemento", render: (d, t) => (t === "display" ? invTipoBadge(d) : d) },
       { data: "estado" },
       { data: "options", orderable: false, searchable: false },
     ],
@@ -54,6 +56,21 @@ document.addEventListener("DOMContentLoaded", () => {
       url: "https://cdn.datatables.net/plug-ins/1.13.7/i18n/es-ES.json",
     },
   });
+
+  // Indicadores de arriba (clic = filtrar)
+  cargarResumenInventario();
+  document.querySelectorAll("#invKpis .inv-kpi").forEach((card) =>
+    card.addEventListener("click", () => {
+      const fTipo = document.getElementById("filtroTipoInventario");
+      const fEstado = document.getElementById("filtroEstadoInventario");
+      const yaActivo = card.classList.contains("inv-kpi-activo");
+      // Clic en la tarjeta ya activa = quitar el filtro
+      fTipo.value = yaActivo ? "" : card.dataset.filtroTipo;
+      fEstado.value = yaActivo ? "" : card.dataset.filtroEstado;
+      marcarKpiActivo();
+      tableInventarios.ajax.reload();
+    }),
+  );
 
   // ================================
   // FILTROS DE LA TABLA (Tipo / Estado)
@@ -63,12 +80,14 @@ document.addEventListener("DOMContentLoaded", () => {
   document
     .getElementById("filtroTipoInventario")
     ?.addEventListener("change", function () {
+      marcarKpiActivo();
       tableInventarios.ajax.reload();
     });
 
   document
     .getElementById("filtroEstadoInventario")
     ?.addEventListener("change", function () {
+      marcarKpiActivo();
       tableInventarios.ajax.reload();
     });
 
@@ -81,6 +100,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (filtroTipo) filtroTipo.value = "";
       if (filtroEstado) filtroEstado.value = "";
 
+      marcarKpiActivo();
       tableInventarios.search("").draw();
     });
 
@@ -349,7 +369,7 @@ document.addEventListener("DOMContentLoaded", () => {
     .querySelector('a[href="#agregarProducto"]')
     ?.addEventListener("click", () => {
       resetFormularioInventario();
-      cargarAlmacenes("#almacenid");
+      if (typeof cargarAlmacenes === "function") cargarAlmacenes("#almacenid"); // no existe en este módulo: tronaba y ya no cargaba impuestos/marcas/proveedores
       cargarImpuestos("#idimpuesto"); //
       cargarMarcas("#idmarca"); //
       cargarProveedores("#id_proveedor"); //
@@ -514,6 +534,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (typeof tableInventarios !== "undefined") {
               tableInventarios.ajax.reload();
             }
+            cargarResumenInventario();
 
             // 🔹 PRODUCTO / SERVICIO
             if (
@@ -521,13 +542,15 @@ document.addEventListener("DOMContentLoaded", () => {
               res.tipo === "S" ||
               res.tipo === "C" ||
               res.tipo === "H" ||
-              res.tipo === "R"
+              res.tipo === "R" ||
+              res.tipo === "I"
             ) {
               // ================================
               // LIMPIAR FORMULARIO
               // ================================
 
               form.reset();
+              modoTipoElemento(false);
 
               // ================================
               // LIMPIAR INPUTS DE IMÁGENES
@@ -834,6 +857,7 @@ document.addEventListener("DOMContentLoaded", () => {
           if (typeof tableInventarios !== "undefined") {
             tableInventarios.ajax.reload(null, false);
           }
+          cargarResumenInventario();
 
           // 🔁 Volver a tabla principal
           setTimeout(() => {
@@ -903,34 +927,31 @@ function fntViewInventario(idinventario) {
 
         let estadoHtml =
           data.estado == 2
-            ? '<span class="badge bg-success">Activo</span>'
-            : '<span class="badge bg-danger">Inactivo</span>';
+            ? '<span class="badge bg-success-subtle text-success">Activo</span>'
+            : '<span class="badge bg-danger-subtle text-danger">Inactivo</span>';
 
-        let tipoTxt = "N/A";
-        if (data.tipo_elemento === "P") tipoTxt = "Producto";
-        if (data.tipo_elemento === "S") tipoTxt = "Servicio";
-        if (data.tipo_elemento === "K") tipoTxt = "Kit";
-        if (data.tipo_elemento === "C") tipoTxt = "Componente";
-        if (data.tipo_elemento === "H") tipoTxt = "Herramienta";
+        const txt = (v) => (v === null || v === undefined || v === "" ? "—" : invEsc(v));
 
-        document.querySelector("#celClave").innerHTML = data.cve_articulo;
-        document.querySelector("#celDescripcion").innerHTML = data.descripcion;
-        document.querySelector("#celNotas").innerHTML = data.notas;
-        document.querySelector("#celTipo").innerHTML = tipoTxt;
-        document.querySelector("#celUnidadEntrada").innerHTML =
-          data.unidad_entrada;
-        document.querySelector("#celUnidadSalida").innerHTML =
-          data.unidad_salida;
-        document.querySelector("#celFactor").innerHTML = data.factor_unidades;
-        document.querySelector("#celPeso").innerHTML = data.peso;
-        document.querySelector("#celVolumen").innerHTML = data.volumen;
+        document.querySelector("#celClave").innerHTML = txt(data.cve_articulo);
+        document.querySelector("#celDescripcion").innerHTML = txt(data.descripcion);
+        document.querySelector("#celNotas").innerHTML = txt(data.notas);
+        document.querySelector("#celTipo").innerHTML = invTipoBadge(INV_TIPOS[data.tipo_elemento] || data.tipo_elemento);
+        document.querySelector("#celUnidadEntrada").innerHTML = txt(data.unidad_entrada);
+        document.querySelector("#celUnidadSalida").innerHTML = txt(data.unidad_salida);
+        // 1.000000 -> 1 ; 0.250000 -> 0.25
+        const num = (v) => (v === null || v === undefined || v === "" || isNaN(v) ? txt(v) : String(parseFloat(v)));
+        document.querySelector("#celFactor").innerHTML = num(data.factor_unidades);
+        document.querySelector("#celPeso").innerHTML = num(data.peso);
+        document.querySelector("#celVolumen").innerHTML = num(data.volumen);
         document.querySelector("#celSerie").innerHTML =
           data.serie === "S" ? "Sí" : "No";
         document.querySelector("#celLote").innerHTML =
           data.lote === "S" ? "Sí" : "No";
         document.querySelector("#celPedimiento").innerHTML =
           data.pedimiento === "S" ? "Sí" : "No";
-        document.querySelector("#celFecha").innerHTML = data.fecha_creacion;
+        document.querySelector("#celFecha").innerHTML = data.fecha_creacion
+          ? String(data.fecha_creacion).substring(0, 10).split("-").reverse().join("/")
+          : "—";
         document.querySelector("#celEstado").innerHTML = estadoHtml;
 
         // ✅ CLAVES ALTERNAS
@@ -1307,7 +1328,7 @@ function cargarKitParaEdicion(idinventario) {
 function abrirTabEdicion(tipo) {
   let tabId = null;
 
-  if (tipo === "P" || tipo === "C" || tipo === "H" || tipo === "R") {
+  if (tipo === "P" || tipo === "C" || tipo === "H" || tipo === "R" || tipo === "I") {
     tabId = "#agregarProducto";
   }
 
@@ -1353,13 +1374,15 @@ function llenarFormularioInventario(data) {
   radios.forEach((r) => {
     r.checked = r.value === data.tipo_elemento;
   });
+  modoTipoElemento(data.tipo_elemento === "P");
 
   // 🔹 detectar formulario activo
   if (
     data.tipo_elemento === "P" ||
     data.tipo_elemento === "C" ||
     data.tipo_elemento === "H" ||
-    data.tipo_elemento === "R"
+    data.tipo_elemento === "R" ||
+    data.tipo_elemento === "I"
   ) {
     form = document.querySelector("#formInventarioProducto");
   }
@@ -1477,6 +1500,26 @@ function bloquearTipoElemento() {
     .forEach((radio) => {});
 }
 
+/* Los productos (P) los da de alta Ingeniería:
+   - Alta nueva: no se ofrece "Producto" (se elige Componente, Herramienta, Refacción o Insumo).
+   - Edición de un producto existente: se muestra "Producto" y se bloquean los demás tipos,
+     para no convertir una unidad de Ingeniería en otro tipo de artículo. */
+function modoTipoElemento(editandoProducto) {
+  const wrap = document.getElementById("wrapTipoProducto");
+  const aviso = document.getElementById("avisoAltaProductos");
+  if (wrap) wrap.classList.toggle("d-none", !editandoProducto);
+  if (aviso) aviso.classList.toggle("d-none", !!editandoProducto);
+  document.querySelectorAll('#formInventarioProducto input[name="tipo_elemento"]').forEach((r) => {
+    r.disabled = editandoProducto ? r.value !== "P" : r.value === "P";
+  });
+  if (!editandoProducto) {
+    const p = document.getElementById("producto");
+    if (p && p.checked) document.getElementById("componente").checked = true;
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => modoTipoElemento(false));
+
 function resetFormularioInventario() {
   // 🔹 Reset TODOS los forms
   document
@@ -1488,6 +1531,7 @@ function resetFormularioInventario() {
   `,
     )
     .forEach((form) => form.reset());
+  modoTipoElemento(false);
 
   // =====================================================
   // LIMPIAR IMÁGENES
@@ -1737,6 +1781,9 @@ function fntConfigInventario(idinventario) {
           break;
         case "R":
           tipo = "Refacción";
+          break;
+        case "I":
+          tipo = "Insumo";
           break;
       }
       document.getElementById("cfg_tipo").innerText = tipo;
@@ -5246,3 +5293,54 @@ function fwMoverFotoColor(id) {
     });
   }
 })();
+
+
+/* =====================================================================
+   LISTADO: tipo con color e indicadores de arriba
+===================================================================== */
+const INV_TIPOS = { P: "Producto", S: "Servicio", K: "Kit", C: "Componente", H: "Herramienta", R: "Refacción", I: "Insumo" };
+const INV_TIPO_CLASE = {
+  Producto: "bg-success-subtle text-success",
+  Componente: "bg-primary-subtle text-primary",
+  "Refacción": "bg-warning-subtle text-warning",
+  Herramienta: "bg-info-subtle text-info",
+  Kit: "bg-secondary-subtle text-secondary",
+  Servicio: "bg-dark-subtle text-body",
+  Insumo: "bg-dark-subtle text-body",
+};
+
+function invEsc(t) {
+  return String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function invTipoBadge(label) {
+  if (!label) return '<span class="text-muted">—</span>';
+  return `<span class="badge ${INV_TIPO_CLASE[label] || "bg-light text-body"} fs-12">${invEsc(label)}</span>`;
+}
+
+function cargarResumenInventario() {
+  if (!document.getElementById("invKpis")) return;
+  fetch(base_url + "/Inv_inventario/getResumenInventario")
+    .then((r) => r.json())
+    .then((d) => {
+      const fmt = (n) => (parseInt(n, 10) || 0).toLocaleString("es-MX");
+      const tipos = (d && d.tipos) || {};
+      document.querySelectorAll("#invKpis [data-kpi]").forEach((el) => {
+        const k = el.dataset.kpi;
+        el.textContent = fmt(k === "total" ? d.total : k === "inactivos" ? d.inactivos : tipos[k]);
+      });
+      marcarKpiActivo();
+    })
+    .catch(() => {});
+}
+
+// Resalta la tarjeta que corresponde a los filtros actuales
+function marcarKpiActivo() {
+  const tipo = document.getElementById("filtroTipoInventario")?.value || "";
+  const estado = document.getElementById("filtroEstadoInventario")?.value || "";
+  document.querySelectorAll("#invKpis .inv-kpi").forEach((card) => {
+    const coincide =
+      (tipo || estado) && card.dataset.filtroTipo === tipo && card.dataset.filtroEstado === estado;
+    card.classList.toggle("inv-kpi-activo", !!coincide);
+  });
+}

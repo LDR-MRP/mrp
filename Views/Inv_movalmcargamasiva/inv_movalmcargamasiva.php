@@ -1,5 +1,25 @@
 <?php headerAdmin($data);
 ?>
+<style>
+    /* ===== Carga masiva de traspasos ===== */
+    .cm-pasos { display: flex; gap: .75rem; flex-wrap: wrap; }
+    .cm-paso { flex: 1 1 220px; display: flex; gap: .75rem; align-items: flex-start; padding: 1rem; border: 1px solid var(--vz-border-color, #e9ebec); border-radius: .6rem; background: var(--vz-card-bg, #fff); }
+    .cm-paso-num { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; flex-shrink: 0; background: var(--vz-primary-bg-subtle, #e2e5ed); color: var(--vz-primary, #405189); }
+    .cm-paso h6 { margin-bottom: .2rem; }
+    .cm-paso p, .cm-paso li { margin: 0; font-size: .8rem; color: var(--vz-secondary-color, #878a99); }
+    .cm-paso ul { padding-left: 1rem; margin: 0; }
+    .cm-drop { border: 2px dashed var(--vz-border-color, #ced4da); border-radius: .6rem; padding: 2rem 1rem; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; background: var(--vz-light, #f8f9fa); }
+    .cm-drop:hover, .cm-drop.arrastrando { border-color: var(--vz-primary, #405189); background: rgba(var(--vz-primary-rgb, 64, 81, 137), .05); }
+    .cm-drop i.cm-drop-icono { font-size: 2.4rem; color: var(--vz-primary, #405189); opacity: .8; }
+    .cm-drop.con-archivo { border-style: solid; border-color: var(--vz-success, #0ab39c); background: rgba(var(--vz-success-rgb, 10, 179, 156), .05); }
+    .cm-archivo { display: none; align-items: center; justify-content: center; gap: .6rem; }
+    .cm-drop.con-archivo .cm-archivo { display: flex; }
+    .cm-drop.con-archivo .cm-drop-vacio { display: none; }
+    .cm-res-kpi { border: 1px solid var(--vz-border-color, #e9ebec); border-radius: .5rem; padding: .75rem 1rem; height: 100%; }
+    .cm-res-kpi .cm-res-label { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--vz-secondary-color, #878a99); }
+    .cm-res-kpi .cm-res-valor { font-size: 1.4rem; font-weight: 600; }
+    .cm-tabla thead th { font-size: .75rem; text-transform: uppercase; letter-spacing: .03em; color: var(--vz-secondary-color, #878a99); font-weight: 600; }
+</style>
 <div class="main-content">
 
     <div class="page-content">
@@ -26,64 +46,101 @@
             </div>
             <!-- end page title -->
 
-            <div class="row">
-                <div class="col-12">
-                    <div class="alert alert-info d-flex align-items-center justify-content-between flex-wrap gap-2" role="alert">
-                        <div>
-                            <i class="ri-file-excel-2-line align-bottom me-1"></i>
-                            Descarga la plantilla, llénala y súbela. Las filas con el mismo Almacén origen y Almacén destino se agrupan en un mismo traspaso. La plantilla incluye una hoja de instrucciones.
-                        </div>
-                        <button type="button" id="btnDescargarPlantillaMovAlm" class="btn btn-success btn-sm">
+            <?php if ($_SESSION['permisosMod']['w']) { ?>
+
+            <!-- ===== Cómo funciona ===== -->
+            <div class="cm-pasos mb-4">
+                <div class="cm-paso">
+                    <span class="cm-paso-num">1</span>
+                    <div>
+                        <h6>Descarga la plantilla</h6>
+                        <p>Trae la lista desplegable de almacenes y una hoja de instrucciones.</p>
+                        <button type="button" id="btnDescargarPlantillaMovAlm" class="btn btn-sm btn-success mt-2">
                             <i class="ri-download-2-line align-bottom me-1"></i> Descargar plantilla
                         </button>
+                    </div>
+                </div>
+                <div class="cm-paso">
+                    <span class="cm-paso-num">2</span>
+                    <div>
+                        <h6>Llénala en Excel</h6>
+                        <ul>
+                            <li>Una fila por artículo. Origen y destino deben ser <strong>distintos</strong> y el origen debe tener existencia.</li>
+                            <li>Si la clave existe como Componente y Refacción, llena <strong>TIPO_ELEMENTO</strong>.</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="cm-paso">
+                    <span class="cm-paso-num">3</span>
+                    <div>
+                        <h6>Súbela y revisa el resultado</h6>
+                        <p>Las filas con el mismo <strong>almacén origen y destino</strong> se juntan en un solo traspaso (un folio TRF-). Las filas con error se omiten sin afectar a las demás.</p>
                     </div>
                 </div>
             </div>
 
             <div class="card">
-                <div class="card-header">
-                    <h5 class="mb-0">Carga masiva de traspasos entre almacenes</h5>
-                </div>
-                <!-- end card header -->
-                <div class="card-body">
-
-                    <?php if ($_SESSION['permisosMod']['w']) { ?>
-                        <p class="text-muted">
-                            Las filas que compartan <strong>Almacén origen y Almacén destino</strong> se agrupan en un mismo traspaso (un solo folio TRF- con varias partidas). Si una fila tiene datos inválidos, se omite y no afecta a las demás filas.
-                        </p>
-
-                        <form id="formCargaTraspasos" autocomplete="off">
-                            <div class="row align-items-end">
-                                <div class="col-lg-6 col-sm-8">
-                                    <div class="mb-3">
-                                        <label class="form-label" for="archivoTraspasos">ARCHIVO (.xlsx)</label>
-                                        <input type="file" class="form-control" id="archivoTraspasos" name="archivo" accept=".xlsx,.xls" required>
-                                    </div>
-                                </div>
-                                <div class="col-lg-3 col-sm-4">
-                                    <div class="mb-3">
-                                        <button type="submit" class="btn btn-success w-100" id="btnSubirTraspasos">
-                                            <i class="ri-upload-2-line align-bottom me-1"></i> Subir y registrar
-                                        </button>
-                                    </div>
-                                </div>
+                <div class="card-body p-4">
+                    <form id="formCargaTraspasos" autocomplete="off">
+                        <label class="cm-drop d-block mb-3" for="archivoTraspasos">
+                            <input type="file" class="d-none cm-input" id="archivoTraspasos" name="archivo" accept=".xlsx" required>
+                            <div class="cm-drop-vacio">
+                                <i class="ri-upload-cloud-2-line cm-drop-icono d-block mb-2"></i>
+                                <div class="fw-medium">Arrastra aquí tu archivo o <span class="text-primary">haz clic para elegirlo</span></div>
+                                <div class="text-muted fs-12 mt-1">Excel (.xlsx) · máximo 15 MB</div>
                             </div>
-                        </form>
-
-                        <div id="resultadoCargaTraspasos" class="mt-3" style="display:none;">
-                            <div class="alert" id="alertResultadoCargaTraspasos" role="alert"></div>
-                            <button type="button" class="btn btn-outline-danger btn-sm" id="btnLogCargaTraspasos" style="display:none;">
-                                <i class="ri-file-download-line align-bottom me-1"></i> Descargar log de omitidos
+                            <div class="cm-archivo">
+                                <i class="ri-file-excel-2-fill fs-2 text-success"></i>
+                                <div class="text-start">
+                                    <div class="fw-semibold cm-archivo-nombre"></div>
+                                    <div class="text-muted fs-12 cm-archivo-tam"></div>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-light ms-2 cm-quitar" title="Quitar archivo"><i class="ri-close-line"></i></button>
+                            </div>
+                        </label>
+                        <div class="d-flex justify-content-end">
+                            <button type="submit" class="btn btn-success px-4" id="btnSubirTraspasos" disabled>
+                                <i class="ri-upload-2-line align-bottom me-1"></i> <span class="cm-btn-txt">Subir y registrar traspasos</span>
                             </button>
                         </div>
-                    <?php } else { ?>
-                        <p class="text-muted mb-0">No tienes permisos para registrar traspasos mediante carga masiva.</p>
-                    <?php } ?>
+                    </form>
 
+                    <div id="resultadoCargaTraspasos" class="mt-4" style="display:none;">
+                        <div class="alert mb-3" id="alertResultadoCargaTraspasos" role="alert"></div>
+                        <div class="cm-resumen"></div>
+
+                        <div class="cm-docs mt-4" style="display:none;">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="mb-0">Traspasos creados</h6>
+                                <a href="<?= base_url() ?>/Inv_movimientosalmacenes" class="btn btn-soft-primary btn-sm">
+                                    <i class="ri-external-link-line align-bottom me-1"></i> Ver en Traspasos
+                                </a>
+                            </div>
+                            <div class="cm-docs-tabla"></div>
+                        </div>
+
+                        <div class="cm-log mt-4" style="display:none;">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <h6 class="mb-0">Filas no procesadas</h6>
+                                <button type="button" class="btn btn-soft-danger btn-sm" id="btnLogCargaTraspasos" style="display:none;">
+                                    <i class="ri-file-download-line align-bottom me-1"></i> Descargar log completo (Excel)
+                                </button>
+                            </div>
+                            <div class="cm-log-tabla"></div>
+                        </div>
+                    </div>
                 </div>
-                <!-- end card body -->
             </div>
             <!-- end card -->
+
+            <?php } else { ?>
+            <div class="card">
+                <div class="card-body text-center text-muted py-5">
+                    <i class="ri-lock-line fs-1 d-block mb-2"></i>
+                    No tienes permisos para registrar traspasos mediante carga masiva.
+                </div>
+            </div>
+            <?php } ?>
 
         </div>
         <!-- container-fluid -->

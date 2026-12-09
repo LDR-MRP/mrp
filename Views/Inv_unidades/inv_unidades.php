@@ -237,15 +237,114 @@
     }
     @media (max-width: 767.98px) {
         .iu-filtros { grid-template-columns: minmax(0, 1fr); }
-        .iu-selects { grid-template-columns: minmax(0, 1fr); }
+        .iu-selects, .iu-selects-2 { grid-template-columns: minmax(0, 1fr); }
         .iu-tab .txt { display: none; }
         .iu-resumen { margin-left: 0; width: 100%; }
+        .iu-fbar .iu-busca { max-width: none; flex-basis: 100%; }
+        .iu-fbtn .k { display: none; }
+        #wrapPorColor { margin-left: 0 !important; }
         .iu-busca { max-width: none; }
         .iu-busca .kbd { display: none; }
         .iu-matriz .col-mod { min-width: 190px; }
         .iu-dstats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
         .iu-bar, .iu-filtros, .iu-activos, .iu-body { padding-left: 1rem; padding-right: 1rem; }
     }
+    /* ---- Rediseño: indicadores simples ---- */
+    .iu-k { display: flex; gap: .85rem; align-items: center; height: 100%; padding: .95rem 1.1rem; border: 1px solid var(--vz-border-color);
+            border-radius: var(--iu-radius); background: var(--vz-card-bg); box-shadow: 0 1px 2px rgba(56, 65, 74, .06); }
+    .iu-k-ico { flex-shrink: 0; width: 44px; height: 44px; border-radius: .65rem; display: grid; place-items: center; font-size: 1.35rem; }
+    .iu-k-ico.p { background: rgba(var(--vz-primary-rgb), .1); color: rgb(var(--vz-primary-rgb)); }
+    .iu-k-ico.w { background: rgba(var(--vz-warning-rgb), .14); color: rgb(var(--vz-warning-rgb)); }
+    .iu-k-ico.s { background: rgba(var(--vz-success-rgb), .12); color: rgb(var(--vz-success-rgb)); }
+    .iu-k-ico.i { background: rgba(var(--vz-info-rgb), .12); color: rgb(var(--vz-info-rgb)); }
+    .iu-k-lbl { font-size: .78rem; color: var(--iu-muted); }
+    .iu-k-val { font-size: 1.6rem; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
+    .iu-k-sub { font-size: .74rem; color: var(--iu-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .min-w-0 { min-width: 0; }
+
+    /* ---- Rediseño: barra de filtros con desplegables ---- */
+    .iu-fbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .85rem 1.25rem; border-bottom: 1px solid var(--vz-border-color); }
+    .iu-fbar .iu-busca { flex: 1 1 240px; max-width: 320px; }
+    .iu-fbtn { display: inline-flex; align-items: center; gap: .35rem; height: 32px; padding: 0 .7rem; border: 1px solid var(--vz-border-color);
+               border-radius: .5rem; background: var(--vz-card-bg); color: var(--vz-body-color); font-size: .8rem; white-space: nowrap;
+               transition: border-color .15s, background .15s; max-width: 280px; }
+    .iu-fbtn:hover { border-color: rgba(var(--vz-primary-rgb), .55); }
+    .iu-fbtn > i:first-child { color: var(--iu-muted); }
+    .iu-fbtn .k { color: var(--iu-muted); }
+    .iu-fbtn .v { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+    .iu-fbtn .car { color: var(--iu-muted); }
+    .iu-fbtn.activo { border-color: rgb(var(--vz-primary-rgb)); background: rgba(var(--vz-primary-rgb), .07); }
+    .iu-fbtn.activo .v, .iu-fbtn.activo > i:first-child { color: rgb(var(--vz-primary-rgb)); }
+    .iu-fmenu { min-width: 260px; border-radius: .65rem; overflow: hidden; box-shadow: 0 12px 32px rgba(0, 0, 0, .15); }
+    .iu-fmenu-tit { padding: .6rem .9rem .3rem; font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--iu-muted); }
+    .iu-fmenu-tit .btn-link { font-size: .75rem; text-transform: none; letter-spacing: 0; text-decoration: none; }
+    .iu-fmenu-list { max-height: 320px; overflow-y: auto; padding-bottom: .35rem; }
+    .iu-opt { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .45rem .9rem; border: 0; background: transparent; color: var(--vz-body-color);
+              font-size: .82rem; text-align: left; }
+    .iu-opt:hover { background: rgba(var(--vz-primary-rgb), .06); }
+    .iu-opt .ck { flex-shrink: 0; width: 16px; height: 16px; border: 1.5px solid var(--vz-border-color); border-radius: .25rem; display: grid; place-items: center;
+                  font-size: .7rem; color: #fff; }
+    .iu-opt.radio .ck { border-radius: 50%; }
+    .iu-opt.on .ck { background: rgb(var(--vz-primary-rgb)); border-color: rgb(var(--vz-primary-rgb)); }
+    .iu-opt.on .ck::after { content: "\2713"; font-weight: 700; line-height: 1; }
+    .iu-opt.radio.on .ck::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+    .iu-opt.on .nm { font-weight: 600; }
+    .iu-opt .nm { flex: 1; min-width: 0; }
+    .iu-opt .nm small { display: block; font-size: .7rem; font-weight: 400; color: var(--iu-muted); }
+    .iu-opt .n { font-size: .74rem; color: var(--iu-muted); font-variant-numeric: tabular-nums; }
+    .iu-opt.vacio { opacity: .5; }
+    .iu-opt:disabled { opacity: .45; cursor: not-allowed; }
+    .iu-opt .sw { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+    #fAlmPresets { border-bottom: 1px solid var(--vz-border-color); padding-bottom: .35rem; }
+
+    /* ---- Selector de almacenes (multi) ---- */
+    .iu-selects-2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+    .iu-toggle i { font-size: .9rem; }
+    .iu-toggle:disabled { opacity: .45; cursor: not-allowed; }
+    .iu-almsel .form-select { cursor: pointer; }
+    .iu-almmenu { width: min(420px, 92vw); }
+    .iu-almmenu-top { padding: .75rem .85rem .55rem; border-bottom: 1px solid var(--vz-border-color); }
+    .iu-almmenu-acc { display: flex; flex-wrap: wrap; gap: .2rem .9rem; margin-top: .5rem; font-size: .76rem; }
+    .iu-almmenu-acc .btn-link { font-size: .76rem; text-decoration: none; }
+    .iu-almmenu-list { max-height: 300px; overflow-y: auto; padding: .25rem 0; }
+    .iu-almmenu-foot { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .55rem .85rem; border-top: 1px solid var(--vz-border-color);
+                       background: var(--vz-light); font-size: .78rem; }
+    .iu-almg { padding: .15rem 0 .35rem; }
+    .iu-almg + .iu-almg { border-top: 1px dashed var(--vz-border-color); }
+    .iu-almrow { display: flex; align-items: center; gap: .55rem; padding: .35rem .85rem; cursor: pointer; margin: 0; font-size: .8rem; }
+    .iu-almrow:hover { background: rgba(var(--vz-primary-rgb), .05); }
+    .iu-almrow .form-check-input { margin: 0; flex-shrink: 0; cursor: pointer; }
+    .iu-almrow.pl { font-weight: 600; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--iu-muted); }
+    .iu-almrow.al { padding-left: 2rem; }
+    .iu-almrow .nm { flex: 1; min-width: 0; }
+    .iu-almrow .nm small { display: block; font-size: .7rem; color: var(--iu-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .iu-almrow .n { font-variant-numeric: tabular-nums; font-weight: 600; font-size: .76rem; }
+    .iu-almrow .n.cero { color: var(--iu-muted); opacity: .5; font-weight: 400; }
+    .iu-badge { font-size: .62rem; font-weight: 600; padding: .05rem .35rem; border-radius: .25rem; letter-spacing: .02em; }
+    .iu-badge.pt { background: rgba(var(--vz-success-rgb), .14); color: rgb(var(--vz-success-rgb)); }
+    .iu-badge.fa { background: rgba(var(--vz-info-rgb), .14); color: rgb(var(--vz-info-rgb)); }
+
+    /* ---- Modal Generar reporte ---- */
+    .iu-rep-paso { font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--vz-secondary-color, #878a99); margin-bottom: .45rem; }
+    .iu-rep-op { display: flex; gap: .75rem; height: 100%; padding: .85rem 1rem; border: 1px solid var(--vz-border-color); border-radius: .6rem; cursor: pointer;
+                 transition: border-color .15s, box-shadow .15s, background .15s; margin: 0; }
+    .iu-rep-op:hover { border-color: rgba(var(--vz-primary-rgb), .5); }
+    .iu-rep-op .ico { flex-shrink: 0; width: 38px; height: 38px; border-radius: .5rem; display: grid; place-items: center; font-size: 1.2rem;
+                      background: var(--vz-light); color: var(--vz-secondary-color, #878a99); }
+    .iu-rep-op b { display: block; font-size: .92rem; }
+    .iu-rep-op small { display: block; color: var(--vz-secondary-color, #878a99); font-size: .76rem; line-height: 1.35; margin-top: .15rem; }
+    .btn-check:checked + .iu-rep-op { border-color: rgb(var(--vz-primary-rgb)); box-shadow: 0 0 0 2px rgba(var(--vz-primary-rgb), .18); background: rgba(var(--vz-primary-rgb), .03); }
+    .btn-check:checked + .iu-rep-op .ico { background: rgb(var(--vz-primary-rgb)); color: #fff; }
+    .iu-rep-resumen { padding: .9rem 1rem; border-radius: .6rem; background: var(--vz-light); }
+    .iu-rep-stat { padding: .55rem .7rem; border-radius: .5rem; background: var(--vz-card-bg); border: 1px solid var(--vz-border-color); height: 100%; }
+    .iu-rep-stat .l { font-size: .66rem; text-transform: uppercase; letter-spacing: .05em; color: var(--vz-secondary-color, #878a99); }
+    .iu-rep-stat .v { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .iu-rep-stat.off { opacity: .45; }
+    .iu-rep-stat.off .v { text-decoration: line-through; }
+    .iu-rep-tag { display: inline-flex; align-items: center; gap: .25rem; font-size: .74rem; padding: .15rem .55rem; border-radius: 1rem;
+                  background: var(--vz-card-bg); border: 1px solid var(--vz-border-color); }
+    .iu-rep-tag small { color: var(--vz-secondary-color, #878a99); }
+
     /* ---- Vista En tránsito (Order delivery plan) ---- */
     .iu-odp-nota { display: flex; gap: .6rem; align-items: flex-start; font-size: .8rem; color: var(--vz-secondary-color);
         background: rgba(212, 98, 42, .07); border: 1px solid rgba(212, 98, 42, .25); border-radius: .5rem; padding: .55rem .8rem; margin-bottom: .75rem; }
@@ -277,135 +376,163 @@
                     <button type="button" class="btn btn-sm btn-light" id="btnRefrescar" title="Volver a consultar la existencia">
                         <i class="ri-refresh-line"></i> Actualizar
                     </button>
-                    <div class="btn-group">
-                        <button type="button" class="btn btn-sm btn-soft-primary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"
-                            title="Solo unidades con VIN asignado (sin unidades sin VIN ni tránsito). Respeta los filtros aplicados">
-                            <i class="ri-briefcase-4-line"></i> Reporte Dirección
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="#" id="btnDireccionXLSX"><i class="ri-file-excel-2-line text-success me-1"></i> Excel</a></li>
-                            <li><a class="dropdown-item" href="#" id="btnDireccionPDF"><i class="ri-file-pdf-2-line text-danger me-1"></i> PDF</a></li>
-                        </ul>
-                    </div>
-                    <div class="btn-group">
-                        <button type="button" class="btn btn-sm btn-soft-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"
-                            title="Todo: unidades con VIN, sin VIN y en tránsito (Order delivery plan). Respeta los filtros aplicados">
-                            <i class="ri-money-dollar-circle-line"></i> Reporte Finanzas
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="#" id="btnEjecutivoXLSX"><i class="ri-file-excel-2-line text-success me-1"></i> Excel</a></li>
-                            <li><a class="dropdown-item" href="#" id="btnEjecutivoPDF"><i class="ri-file-pdf-2-line text-danger me-1"></i> PDF</a></li>
-                        </ul>
-                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" id="btnGenerarReporte" title="Reporte para Dirección o Finanzas, en Excel o PDF, con los filtros aplicados">
+                        <i class="ri-file-chart-line"></i> Generar reporte
+                    </button>
                 </div>
             </div>
 
-            <!-- KPIs: siguen a los filtros -->
-            <div class="row g-3 mb-4">
-                <div class="col-sm-6 col-xl-3">
-                    <div class="iu-kpi iu-acc-primary">
-                        <div class="top">
-                            <div>
-                                <div class="lbl">Unidades en inventario</div>
-                                <div class="val" id="kUnidades"><span class="iu-skel" style="width:90px;height:32px"></span></div>
-                            </div>
-                            <div class="iu-ico"><i class="ri-truck-line"></i></div>
+            <!-- Indicadores: siguen a los filtros -->
+            <div class="row g-3 mb-3">
+                <div class="col-6 col-xl-3">
+                    <div class="iu-k">
+                        <div class="iu-k-ico p"><i class="ri-motorbike-line"></i></div>
+                        <div class="min-w-0">
+                            <div class="iu-k-lbl">Unidades en inventario</div>
+                            <div class="iu-k-val" id="kUnidades">–</div>
+                            <div class="iu-k-sub" id="kUnidadesSub"></div>
                         </div>
-                        <div class="iu-chips" id="kAnios" title="Unidades por año modelo"></div>
-                        <div class="sub" id="kTransito"></div>
                     </div>
                 </div>
-                <div class="col-sm-6 col-xl-3">
-                    <div class="iu-kpi iu-acc-success">
-                        <div class="top">
-                            <div>
-                                <div class="lbl">Modelos distintos</div>
-                                <div class="val" id="kModelos"><span class="iu-skel" style="width:60px;height:32px"></span></div>
-                            </div>
-                            <div class="iu-ico"><i class="ri-stack-line"></i></div>
+                <div class="col-6 col-xl-3">
+                    <div class="iu-k">
+                        <div class="iu-k-ico w"><i class="ri-ship-2-line"></i></div>
+                        <div class="min-w-0">
+                            <div class="iu-k-lbl">Por llegar</div>
+                            <div class="iu-k-val" id="kPorLlegar">–</div>
+                            <div class="iu-k-sub">Order delivery plan</div>
                         </div>
-                        <div class="sub" id="kModelosSub"></div>
                     </div>
                 </div>
-                <div class="col-sm-6 col-xl-3">
-                    <div class="iu-kpi iu-acc-warning">
-                        <div class="top">
-                            <div>
-                                <div class="lbl">Almacenes con unidades</div>
-                                <div class="val" id="kAlmacenes"><span class="iu-skel" style="width:50px;height:32px"></span></div>
-                            </div>
-                            <div class="iu-ico"><i class="ri-building-2-line"></i></div>
+                <div class="col-6 col-xl-3">
+                    <div class="iu-k">
+                        <div class="iu-k-ico s"><i class="ri-stack-line"></i></div>
+                        <div class="min-w-0">
+                            <div class="iu-k-lbl">Modelos</div>
+                            <div class="iu-k-val" id="kModelos">–</div>
+                            <div class="iu-k-sub" id="kModelosSub"></div>
                         </div>
-                        <div class="sub" id="kAlmacenesSub"></div>
                     </div>
                 </div>
-                <div class="col-sm-6 col-xl-3">
-                    <div class="iu-kpi iu-acc-info">
-                        <div class="top">
-                            <div class="lbl">Composición por sublínea</div>
-                            <div class="iu-ico" style="width:32px;height:32px;font-size:1rem"><i class="ri-pie-chart-2-line"></i></div>
+                <div class="col-6 col-xl-3">
+                    <div class="iu-k">
+                        <div class="iu-k-ico i"><i class="ri-building-2-line"></i></div>
+                        <div class="min-w-0">
+                            <div class="iu-k-lbl">Almacenes</div>
+                            <div class="iu-k-val" id="kAlmacenes">–</div>
+                            <div class="iu-k-sub" id="kAlmacenesSub"></div>
                         </div>
-                        <div class="iu-stack" id="kStack"><span class="iu-skel" style="width:100%"></span></div>
-                        <div class="iu-leg" id="kLeyenda" title="Clic para filtrar por sublínea"></div>
                     </div>
                 </div>
             </div>
 
             <div class="iu-card">
-                <!-- Vista + búsqueda -->
+                <!-- Vistas -->
                 <div class="iu-bar">
                     <div class="iu-tabs" role="tablist" aria-label="Vista">
-                        <button type="button" class="iu-tab" data-vista="unidad" role="tab" title="Matriz modelo × almacén">
-                            <i class="ri-table-2"></i><span class="txt">Por unidad</span><span class="n" id="nVUnidad">–</span>
+                        <button type="button" class="iu-tab" data-vista="unidad" role="tab" title="Cuántas unidades hay de cada modelo en cada almacén">
+                            <i class="ri-table-2"></i><span class="txt">Por modelo</span><span class="n" id="nVUnidad">–</span>
                         </button>
-                        <button type="button" class="iu-tab" data-vista="almacen" role="tab" title="Una tarjeta por almacén">
+                        <button type="button" class="iu-tab" data-vista="almacen" role="tab" title="Qué modelos tiene cada almacén">
                             <i class="ri-building-2-line"></i><span class="txt">Por almacén</span><span class="n" id="nVAlmacen">–</span>
                         </button>
                         <button type="button" class="iu-tab" data-vista="listado" role="tab" title="Un renglón por VIN">
-                            <i class="ri-barcode-line"></i><span class="txt">Listado de VIN</span><span class="n" id="nVListado">–</span>
+                            <i class="ri-barcode-line"></i><span class="txt">VINs</span><span class="n" id="nVListado">–</span>
                         </button>
                         <button type="button" class="iu-tab" data-vista="transito" role="tab" title="Unidades por llegar (Order delivery plan)">
-                            <i class="ri-ship-2-line"></i><span class="txt">En tránsito</span><span class="n" id="nVTransito">–</span>
+                            <i class="ri-ship-2-line"></i><span class="txt">Por llegar</span><span class="n" id="nVTransito">–</span>
                         </button>
-                        <button type="button" class="iu-tab" data-vista="salidas" role="tab" title="Unidades que ya salieron: vendidas, entregadas a proveedor o dadas de baja">
+                        <button type="button" class="iu-tab" data-vista="salidas" role="tab" title="Unidades vendidas, entregadas a proveedor o dadas de baja">
                             <i class="ri-logout-box-r-line"></i><span class="txt">Salidas</span><span class="n" id="nVSalidas">–</span>
                         </button>
                     </div>
+                    <div class="iu-resumen" id="iuResumen"></div>
+                </div>
+
+                <!-- Filtros: una sola barra -->
+                <div class="iu-fbar">
                     <div class="iu-busca" id="wrapBuscar">
                         <i class="ri-search-line"></i>
                         <input type="search" class="form-control form-control-sm" id="fBuscar" placeholder="Buscar modelo, clave o VIN" autocomplete="off">
                         <span class="kbd">/</span>
                         <button type="button" class="clr" id="btnBuscarClr" aria-label="Borrar búsqueda"><i class="ri-close-line"></i></button>
                     </div>
-                    <div class="form-check form-switch mb-0" id="wrapPorColor" title="Un renglón por cada color del modelo">
+
+                    <!-- Almacenes -->
+                    <div class="dropdown">
+                        <button type="button" class="iu-fbtn" id="btnAlmSel" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                            <i class="ri-building-2-line"></i><span class="k">Almacén</span><span class="v" id="almSelTxt">Todos</span><i class="ri-arrow-down-s-line car"></i>
+                        </button>
+                        <div class="dropdown-menu iu-fmenu iu-almmenu p-0" aria-labelledby="btnAlmSel">
+                            <div class="iu-fmenu-tit">Mostrar</div>
+                            <div id="fAlmPresets">
+                                <button type="button" class="iu-opt radio" data-alm-preset="todos"><span class="ck"></span><span class="nm">Todos los almacenes</span></button>
+                                <button type="button" class="iu-opt radio" data-alm-preset="pt"><span class="ck"></span><span class="nm">Solo producto terminado<small>Almacenes marcados como PT en el catálogo</small></span><span class="n" id="nPresetPT"></span></button>
+                                <button type="button" class="iu-opt radio" data-alm-preset="fact"><span class="ck"></span><span class="nm">Solo facturables</span><span class="n" id="nPresetFact"></span></button>
+                            </div>
+                            <div class="iu-fmenu-tit d-flex justify-content-between align-items-center">
+                                <span>O elige almacenes</span>
+                                <span class="iu-almmenu-acc">
+                                    <button type="button" class="btn btn-link btn-sm p-0" data-alm-preset="ninguno">Quitar todos</button>
+                                    <button type="button" class="btn btn-link btn-sm p-0" data-alm-preset="conunidades">Con unidades</button>
+                                </span>
+                            </div>
+                            <div class="px-3 pb-2">
+                                <div class="iu-busca mw-100">
+                                    <i class="ri-search-line"></i>
+                                    <input type="search" class="form-control form-control-sm" id="almBuscar" placeholder="Buscar almacén o planta" autocomplete="off">
+                                </div>
+                            </div>
+                            <div class="iu-almmenu-list" id="almLista"></div>
+                            <div class="iu-almmenu-foot">
+                                <span id="almPie" class="text-muted"></span>
+                                <button type="button" class="btn btn-sm btn-primary" data-cerrar-menu>Listo</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sublínea -->
+                    <div class="dropdown">
+                        <button type="button" class="iu-fbtn" id="btnSub" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                            <i class="ri-price-tag-3-line"></i><span class="k">Sublínea</span><span class="v" id="subTxt">Todas</span><i class="ri-arrow-down-s-line car"></i>
+                        </button>
+                        <div class="dropdown-menu iu-fmenu p-0">
+                            <div class="iu-fmenu-tit d-flex justify-content-between"><span>Sublínea</span><button type="button" class="btn btn-link btn-sm p-0" data-limpiar="subs">Todas</button></div>
+                            <div class="iu-fmenu-list" id="fSublineas"></div>
+                        </div>
+                    </div>
+
+                    <!-- Año -->
+                    <div class="dropdown">
+                        <button type="button" class="iu-fbtn" id="btnAnio" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                            <i class="ri-calendar-line"></i><span class="k">Año</span><span class="v" id="anioTxt">Todos</span><i class="ri-arrow-down-s-line car"></i>
+                        </button>
+                        <div class="dropdown-menu iu-fmenu p-0">
+                            <div class="iu-fmenu-tit d-flex justify-content-between"><span>Año modelo</span><button type="button" class="btn btn-link btn-sm p-0" data-limpiar="anios">Todos</button></div>
+                            <div class="iu-fmenu-list" id="fAnios"></div>
+                        </div>
+                    </div>
+
+                    <!-- Color -->
+                    <div class="dropdown">
+                        <button type="button" class="iu-fbtn" id="btnColor" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="ri-palette-line"></i><span class="k">Color</span><span class="v" id="colorTxt">Todos</span><i class="ri-arrow-down-s-line car"></i>
+                        </button>
+                        <div class="dropdown-menu iu-fmenu p-0">
+                            <div class="iu-fmenu-tit">Color</div>
+                            <div class="iu-fmenu-list" id="fColorLista"></div>
+                        </div>
+                    </div>
+
+                    <button type="button" class="btn btn-sm btn-link text-danger text-decoration-none d-none" id="btnLimpiar" data-accion="limpiar">
+                        <i class="ri-filter-off-line align-bottom"></i> Limpiar filtros
+                    </button>
+
+                    <div class="form-check form-switch mb-0 ms-auto" id="wrapPorColor" title="Un renglón por cada color del modelo">
                         <input class="form-check-input" type="checkbox" id="fPorColor">
                         <label class="form-check-label fs-13" for="fPorColor">Separar por color</label>
                     </div>
-                    <div class="iu-resumen" id="iuResumen"></div>
                 </div>
-
-                <!-- Filtros -->
-                <div class="iu-filtros">
-                    <div class="iu-fgrupo">
-                        <span class="lbl">Sublínea</span>
-                        <div class="iu-fopts" id="fSublineas"><span class="iu-skel" style="width:70%;height:26px"></span></div>
-                    </div>
-                    <div class="iu-fgrupo">
-                        <span class="lbl">Año modelo</span>
-                        <div class="iu-fopts" id="fAnios"><span class="iu-skel" style="width:60%;height:26px"></span></div>
-                    </div>
-                    <div class="iu-fgrupo sel">
-                        <span class="lbl">Ubicación y color</span>
-                        <div class="iu-selects">
-                            <div><label for="fPlanta">Planta</label><select class="form-select form-select-sm" id="fPlanta"><option value="">Todas</option></select></div>
-                            <div><label for="fAlmacen">Almacén</label><select class="form-select form-select-sm" id="fAlmacen"><option value="">Todos</option></select></div>
-                            <div><label for="fColor">Color</label><select class="form-select form-select-sm" id="fColor"><option value="">Todos</option></select></div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Filtros activos -->
-                <div class="iu-activos d-none" id="iuActivos"></div>
 
                 <div class="iu-body">
                     <div id="panelUnidad" class="iu-panel">
@@ -430,16 +557,14 @@
                             </table>
                         </div>
                         <div class="iu-hint">
-                            <span><i class="ri-cursor-line"></i>Clic en un número: VIN de ese modelo en ese almacén</span>
-                            <span><i class="ri-car-line"></i>Clic en el modelo: todas sus unidades</span>
-                            <span><i class="ri-folder-open-line"></i>Clic en la sublínea: contraer / expandir</span>
+                            <span><i class="ri-cursor-line"></i>Toca cualquier número o modelo para ver sus VIN</span>
                         </div>
                     </div>
                     <div id="panelTransito" class="iu-panel d-none">
                         <div class="iu-odp-nota">
                             <i class="ri-ship-2-line"></i>
                             <span>Unidades por llegar del <b>Order delivery plan</b>, por mes de carga. Aún no tienen entrada al inventario.
-                            Aplican los filtros de sublínea y búsqueda (también por contrato); año, color, planta y almacén no aplican.</span>
+                            Aplican los filtros de sublínea y búsqueda (también por contrato); año, color y almacenes no aplican.</span>
                         </div>
                         <div class="iu-scroll">
                             <table class="iu-matriz iu-odp" id="tTransito"><tbody></tbody></table>
@@ -500,12 +625,85 @@
                     </div>
                     <div class="iu-nota">
                         <i class="ri-information-line fs-14"></i>
-                        <span>Existencia = unidades físicas (VIN) de productos activos. El año modelo se toma de la posición 10 del VIN; la sublínea es la asignada en Ingeniería.
-                            Los indicadores y exportaciones respetan los filtros aplicados.</span>
+                        <span>Los indicadores, las vistas y los reportes siempre muestran solo lo que coincide con los filtros.</span>
                     </div>
                 </div>
             </div>
 
+        </div>
+    </div>
+
+    <!-- Generar reporte -->
+    <div class="modal fade" id="iuModalReporte" tabindex="-1" aria-labelledby="iuModalReporteTit" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content iu-rep">
+                <div class="modal-header border-bottom">
+                    <div>
+                        <h5 class="modal-title mb-0" id="iuModalReporteTit"><i class="ri-file-chart-line me-1 text-primary"></i> Generar reporte</h5>
+                        <div class="fs-12 text-muted">El reporte se arma con los filtros que tienes aplicados en pantalla.</div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="iu-rep-paso">1 · Tipo de reporte</div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-6">
+                            <input type="radio" class="btn-check" name="repTipo" id="repDireccion" value="direccion">
+                            <label class="iu-rep-op" for="repDireccion">
+                                <span class="ico"><i class="ri-briefcase-4-line"></i></span>
+                                <span>
+                                    <b>Dirección</b>
+                                    <small>Solo unidades con VIN asignado. Existencias agrupadas (Planta/Montenegro, XIAN, VELCEN). Sin tránsito.</small>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="col-md-6">
+                            <input type="radio" class="btn-check" name="repTipo" id="repFinanzas" value="finanzas">
+                            <label class="iu-rep-op" for="repFinanzas">
+                                <span class="ico"><i class="ri-money-dollar-circle-line"></i></span>
+                                <span>
+                                    <b>Finanzas</b>
+                                    <small>Todas las unidades (con VIN, sin VIN y VIN disponibles con almacén), desglosadas por planta y almacén. Tránsito opcional.</small>
+                                </span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-5">
+                            <div class="iu-rep-paso">2 · Formato</div>
+                            <div class="btn-group w-100" role="group" aria-label="Formato">
+                                <input type="radio" class="btn-check" name="repFormato" id="repXLSX" value="xlsx">
+                                <label class="btn btn-outline-success btn-sm" for="repXLSX"><i class="ri-file-excel-2-line me-1"></i> Excel</label>
+                                <input type="radio" class="btn-check" name="repFormato" id="repPDF" value="pdf">
+                                <label class="btn btn-outline-danger btn-sm" for="repPDF"><i class="ri-file-pdf-2-line me-1"></i> PDF</label>
+                            </div>
+                        </div>
+                        <div class="col-md-7" id="repWrapTransito">
+                            <div class="iu-rep-paso">3 · Tránsito</div>
+                            <div class="form-check form-switch mb-0 mt-1">
+                                <input class="form-check-input" type="checkbox" id="repTransito">
+                                <label class="form-check-label fs-13" for="repTransito">Incluir unidades por llegar (Order delivery plan)</label>
+                            </div>
+                            <div class="fs-12 text-warning mt-1 d-none" id="repTransitoAviso"></div>
+                        </div>
+                    </div>
+
+                    <div class="iu-rep-resumen">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="iu-rep-paso mb-0">Filtros que se aplicarán</span>
+                            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" data-bs-dismiss="modal"><i class="ri-equalizer-line align-bottom"></i> Cambiar filtros</button>
+                        </div>
+                        <div id="repFiltros" class="d-flex flex-wrap gap-1 mb-3"></div>
+                        <div class="row g-2" id="repStats"></div>
+                        <div class="fs-12 text-muted mt-2" id="repNota"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" class="btn btn-primary" id="btnRepDescargar"><i class="ri-download-2-line me-1"></i> Descargar</button>
+                </div>
+            </div>
         </div>
     </div>
 

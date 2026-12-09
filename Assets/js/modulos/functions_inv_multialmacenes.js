@@ -18,6 +18,11 @@ document.addEventListener("DOMContentLoaded", function () {
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmt = (n) => Number(n).toLocaleString("es-MX", { maximumFractionDigits: 2 });
+  // Los indicadores (tableros) se retiraron de la vista por ahora: si no existen, no pasa nada
+  const setKpi = (id, valor) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = valor;
+  };
 
   let table = null;
   let almacenesMatriz = [];
@@ -85,7 +90,7 @@ document.addEventListener("DOMContentLoaded", function () {
     chkOcultarVacios.disabled = !esMatriz;
     table.columns.adjust();
     const visibles = almacenesMatriz.filter((a) => (!planta || a.planta === planta) && Number(a.existencia) !== 0).length;
-    document.getElementById("kpiAlmacenes").textContent = fmt(visibles);
+    setKpi("kpiAlmacenes", fmt(visibles));
   }
 
   function initMatriz() {
@@ -117,7 +122,7 @@ document.addEventListener("DOMContentLoaded", function () {
           { data: "descripcion", className: "fija fija-2", render: (d) => `<span title="${esc(d)}">${esc(d)}</span>` },
           {
             data: "tipo_elemento",
-            render: (d) => `<span class="badge bg-light text-body border tipo-badge">${esc(tiposMatriz[d] || d)}</span>`,
+            render: (d) => `<span class="badge ${MU_TIPO_CLASE[d] || "bg-light text-body border"} tipo-badge">${esc(tiposMatriz[d] || d)}</span>`,
           },
           { data: "total", className: "num col-total", render: (d) => celdaExistencia(d, 0) },
           { data: null, orderable: false, className: "col-desglose", render: (d, t, row) => chipsDesglose(row) },
@@ -165,16 +170,16 @@ document.addEventListener("DOMContentLoaded", function () {
 
         table.on("xhr", function (e, settings, json) {
           if (!json || !json.resumen) return;
-          document.getElementById("kpiArticulos").textContent = fmt(json.resumen.articulos);
-          document.getElementById("kpiConExistencia").textContent = fmt(json.resumen.con_existencia);
-          document.getElementById("kpiUnidades").textContent = fmt(json.resumen.unidades);
+          setKpi("kpiArticulos", fmt(json.resumen.articulos));
+          setKpi("kpiConExistencia", fmt(json.resumen.con_existencia));
+          setKpi("kpiUnidades", fmt(json.resumen.unidades));
         });
 
         // Clic en un artículo: detalle por almacén con stock mínimo / máximo
         $("#tableMultialmacenes tbody").on("click", "tr", function () {
           const row = table.row(this).data();
           if (!row) return;
-          cargarExistencias(row.cve_articulo);
+          cargarExistencias(row.cve_articulo, row.idinventario);
           bootstrap.Modal.getOrCreateInstance(document.getElementById("modalExistencias")).show();
         });
       });
@@ -212,8 +217,12 @@ document.addEventListener("DOMContentLoaded", function () {
   // Form submit
   form.addEventListener("submit", function (e) {
     e.preventDefault();
-    if (!document.querySelector("#listInventario").value) {
-      Swal.fire("Selecciona un inventario válido", "", "warning");
+    const buscador = document.querySelector("#inventarioSearch");
+    // El texto escrito no basta: hay que elegir el artículo de la lista
+    buscador.setCustomValidity(document.querySelector("#listInventario").value ? "" : "elige");
+    if (!this.checkValidity()) {
+      this.classList.add("was-validated");
+      Swal.fire("Faltan datos", "Revisa los campos marcados en rojo.", "warning");
       return;
     }
     const fd = new FormData(this);
@@ -227,9 +236,17 @@ document.addEventListener("DOMContentLoaded", function () {
         if (obj.status) {
           if (table) table.ajax.reload();
           form.reset();
+          form.classList.remove("was-validated");
+          document.querySelector("#listInventario").value = "";
           document.querySelector("#idmultialmacen").value = 0;
         }
       });
+  });
+
+  form.addEventListener("reset", () => {
+    form.classList.remove("was-validated");
+    document.querySelector("#listInventario").value = "";
+    document.querySelector("#inventarioSearch").setCustomValidity("");
   });
 
   let inventariosCache = [];
@@ -238,8 +255,7 @@ document.addEventListener("DOMContentLoaded", function () {
   fetch(base_url + "/Inv_multialmacenes/getSelectInventariosJson")
     .then((res) => res.json())
     .then((data) => {
-      inventariosCache = data;
-      console.log("Inventarios:", inventariosCache);
+      inventariosCache = Array.isArray(data) ? data : [];
     });
 
   const inputInv = document.querySelector("#inventarioSearch");
@@ -268,11 +284,14 @@ document.addEventListener("DOMContentLoaded", function () {
         .forEach((p) => {
           let item = document.createElement("div");
           item.className = "list-group-item list-group-item-action";
-          item.innerHTML = `<strong>${p.cve_articulo}</strong> - ${p.descripcion}`;
-
+          // La clave es única POR TIPO: se muestra el tipo para distinguir Componente / Refacción
+          item.innerHTML = `<strong>${esc(p.cve_articulo)}</strong>${muTipoBadge(p.tipo_elemento)} <span class="text-muted">- ${esc(p.descripcion)}</span>`;
+          item.addEventListener("mousedown", (ev) => ev.preventDefault());
           item.addEventListener("click", function () {
-            document.querySelector("#inventarioSearch").value =
-              p.cve_articulo + " - " + p.descripcion;
+            const tipoTxt = TIPOS_BUSCADOR[p.tipo_elemento] || "";
+            const buscador = document.querySelector("#inventarioSearch");
+            buscador.value = p.cve_articulo + (tipoTxt ? " [" + tipoTxt + "]" : "") + " - " + p.descripcion;
+            buscador.setCustomValidity("");
             document.querySelector("#listInventario").value = p.idinventario;
             cerrarListaInv();
           });
@@ -320,7 +339,10 @@ document.addEventListener("DOMContentLoaded", function () {
         document.getElementById("modalExistencias"),
       );
       modal.show();
-      document.getElementById("bodyExistencias").innerHTML = "";
+      pintarEncabezadoExistencias(null);
+      document.getElementById("bodyExistencias").innerHTML =
+        '<tr><td colspan="7" class="text-center text-muted py-4">Usa "Buscar artículo" para consultar sus existencias.</td></tr>';
+      document.getElementById("totalExistencias").innerText = "0";
     });
   const modalExistencias = new bootstrap.Modal(
     document.getElementById("modalExistencias"),
@@ -336,7 +358,7 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 });
 
-const TIPOS_BUSCADOR = { K: "Kit", C: "Componente", P: "Producto", S: "Servicio", H: "Herramienta", R: "Refacción" };
+const TIPOS_BUSCADOR = { K: "Kit", C: "Componente", P: "Producto", S: "Servicio", H: "Herramienta", R: "Refacción", I: "Insumo" };
 
 document
   .getElementById("inputBuscarArticulo")
@@ -344,7 +366,8 @@ document
     const q = this.value;
 
     if (q.length < 2) {
-      document.getElementById("bodyBuscarArticulo").innerHTML = "";
+      document.getElementById("bodyBuscarArticulo").innerHTML =
+        '<tr><td colspan="4" class="text-center text-muted py-3">Escribe para buscar</td></tr>';
       return;
     }
 
@@ -354,19 +377,19 @@ document
         let html = "";
 
         if (!data.length) {
-          html = `<tr><td colspan="4" class="text-center text-muted">Sin resultados</td></tr>`;
+          html = `<tr><td colspan="4" class="text-center text-muted py-3">Sin resultados</td></tr>`;
         }
 
         data.forEach((row) => {
           html += `
             <tr>
-              <td>${row.cve_articulo}</td>
-              <td>${row.descripcion}</td>
-              <td><span class="badge bg-light text-body border tipo-badge">${TIPOS_BUSCADOR[row.tipo_elemento] || row.tipo_elemento}</span></td>
-              <td>
-                <button class="btn btn-sm btn-primary"
-                  onclick="seleccionarArticulo('${row.cve_articulo}')">
-                  Seleccionar
+              <td class="fw-semibold">${muEsc(row.cve_articulo)}</td>
+              <td>${muEsc(row.descripcion)}</td>
+              <td>${muTipoBadge(row.tipo_elemento) || muEsc(row.tipo_elemento)}</td>
+              <td class="text-end">
+                <button type="button" class="btn btn-sm btn-soft-primary"
+                  onclick="seleccionarArticulo(${parseInt(row.idinventario, 10)})">
+                  <i class="ri-check-line align-middle me-1"></i> Seleccionar
                 </button>
               </td>
             </tr>
@@ -377,48 +400,66 @@ document
       });
   });
 
-function seleccionarArticulo(clave) {
+function seleccionarArticulo(idinventario) {
   const modalBuscarEl = document.getElementById("modalBuscarArticulo");
   const instance = bootstrap.Modal.getInstance(modalBuscarEl);
-
   if (instance) instance.hide();
 
-  cargarExistencias(clave);
+  cargarExistencias("", idinventario);
   document.getElementById("inputBuscarArticulo").value = "";
-document.getElementById("bodyBuscarArticulo").innerHTML = "";
-
+  document.getElementById("bodyBuscarArticulo").innerHTML =
+    '<tr><td colspan="4" class="text-center text-muted py-3">Escribe para buscar</td></tr>';
 }
 
-function cargarExistencias(clave) {
-  fetch(base_url + "/Inv_multialmacenes/buscarExistencias?q=" + encodeURIComponent(clave))
+function pintarEncabezadoExistencias(row) {
+  document.getElementById("existArticuloClave").textContent = row ? row.cve_articulo : "Elige un artículo";
+  document.getElementById("existArticuloTipo").innerHTML = row ? muTipoBadge(row.tipo_elemento) : "";
+  document.getElementById("existArticuloDesc").textContent = row
+    ? row.descripcion
+    : 'Usa el botón "Buscar artículo" para consultar sus existencias.';
+}
+
+function cargarExistencias(clave, idinventario = 0) {
+  const params = new URLSearchParams({ q: clave || "", id: idinventario || 0 });
+  fetch(base_url + "/Inv_multialmacenes/buscarExistencias?" + params.toString())
     .then((r) => r.json())
     .then((data) => {
-      let html = "";
+      const filas = Array.isArray(data) ? data : [];
       let totalGeneral = 0;
+      const n = (v) => (parseFloat(v) || 0).toLocaleString("es-MX", { maximumFractionDigits: 4 });
 
-      data.forEach((row) => {
-        totalGeneral += parseFloat(row.existencia);
+      pintarEncabezadoExistencias(filas[0] || (clave ? { cve_articulo: clave, descripcion: "", tipo_elemento: "" } : null));
 
-        html += `
+      const html = filas.length
+        ? filas
+            .map((row) => {
+              const ex = parseFloat(row.existencia) || 0;
+              const min = parseFloat(row.stock_minimo) || 0;
+              totalGeneral += ex;
+              const bajo = min > 0 && ex < min;
+              return `
           <tr>
-            <td>${row.cve_articulo}</td>
-            <td>${row.descripcion}</td>
-            <td>${row.almacen}</td>
-            <td>${row.existencia}</td>
-            <td><input type="number" class="form-control form-control-sm" value="${row.stock_minimo}"></td>
-            <td><input type="number" class="form-control form-control-sm" value="${row.stock_maximo}"></td>
-            <td>
-              <button class="btn btn-sm btn-success"
-                onclick="guardarStock(${row.idmultialmacen}, this)">
-                Guardar
+            <td class="fw-semibold">${muEsc(row.cve_articulo)}${muTipoBadge(row.tipo_elemento)}</td>
+            <td>${muEsc(row.descripcion)}</td>
+            <td>${muEsc(row.almacen)}</td>
+            <td class="text-end fw-medium ${ex < 0 ? "text-danger" : ""}">
+              ${bajo ? `<span class="celda-bajo-min px-1" title="Por debajo del stock mínimo">${n(ex)}</span>` : n(ex)}
+            </td>
+            <td><input type="number" step="any" min="0" class="form-control form-control-sm text-end" value="${muEsc(row.stock_minimo)}"></td>
+            <td><input type="number" step="any" min="0" class="form-control form-control-sm text-end" value="${muEsc(row.stock_maximo)}"></td>
+            <td class="text-end">
+              <button type="button" class="btn btn-sm btn-soft-success" title="Guardar stock mínimo y máximo"
+                onclick="guardarStock(${parseInt(row.idmultialmacen, 10)}, this)">
+                <i class="ri-save-3-line align-middle me-1"></i> Guardar
               </button>
             </td>
           </tr>`;
-      });
+            })
+            .join("")
+        : '<tr><td colspan="7" class="text-center text-muted py-4">Este artículo no está asignado a ningún almacén.</td></tr>';
 
       document.getElementById("bodyExistencias").innerHTML = html;
-      document.getElementById("totalExistencias").innerText =
-        totalGeneral.toFixed(2);
+      document.getElementById("totalExistencias").innerText = n(totalGeneral);
     });
 }
 
@@ -440,4 +481,24 @@ function guardarStock(id, btn) {
     .then((resp) => {
       Swal.fire(resp.msg, "", resp.status ? "success" : "error");
     });
+}
+
+
+/* ---------- Tipo de elemento con color ---------- */
+const MU_TIPO_CLASE = {
+  P: "bg-success-subtle text-success",
+  C: "bg-primary-subtle text-primary",
+  R: "bg-warning-subtle text-warning",
+  H: "bg-info-subtle text-info",
+  K: "bg-secondary-subtle text-secondary",
+  S: "bg-dark-subtle text-body",
+};
+
+function muEsc(t) {
+  return String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function muTipoBadge(tipo) {
+  const txt = TIPOS_BUSCADOR[tipo];
+  return txt ? ` <span class="badge ${MU_TIPO_CLASE[tipo] || "bg-light text-body"} ms-1 tipo-badge">${txt}</span>` : "";
 }

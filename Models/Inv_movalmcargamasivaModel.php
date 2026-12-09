@@ -18,7 +18,8 @@ class Inv_movalmcargamasivaModel extends Mysql
 
     /**
      * Recibe un arreglo de claves (cve_articulo) y regresa un mapa
-     * [cve_articulo => idinventario] solo con productos ACTIVOS.
+     * [cve_articulo => [tipo_elemento => idinventario]] solo con productos ACTIVOS.
+     * La clave es única por tipo: una misma pieza puede existir como R y como C.
      */
     public function mapInventarioPorClaves(array $claves): array
     {
@@ -27,7 +28,7 @@ class Inv_movalmcargamasivaModel extends Mysql
         }
 
         $placeholders = implode(',', array_fill(0, count($claves), '?'));
-        $sql = "SELECT idinventario, cve_articulo
+        $sql = "SELECT idinventario, cve_articulo, tipo_elemento
             FROM wms_inventario
             WHERE estado = 2
               AND cve_articulo IN ($placeholders)";
@@ -35,7 +36,8 @@ class Inv_movalmcargamasivaModel extends Mysql
 
         $map = [];
         foreach ($rows as $row) {
-            $map[$row['cve_articulo']] = (int) $row['idinventario'];
+            $tipo = strtoupper(trim((string) $row['tipo_elemento']));
+            $map[$row['cve_articulo']][$tipo] = (int) $row['idinventario'];
         }
         return $map;
     }

@@ -29,14 +29,14 @@ class Inv_inventarioModel extends Mysql
         string $lote,
         string $pedimiento
     ) {
-        // ==== VALIDAR DUPLICADO (SIN ?)
-        $cve_articulo = addslashes($cve_articulo);
-
+        // ==== VALIDAR DUPLICADO: la clave es única POR TIPO (cve_articulo + tipo_elemento).
+        // Una misma pieza puede existir como Refacción (R) y como Componente (C).
         $sql = "SELECT idinventario
         FROM wms_inventario
-        WHERE cve_articulo = '{$cve_articulo}'";
+        WHERE cve_articulo = ?
+          AND tipo_elemento = ?";
 
-        $request = $this->select($sql);
+        $request = $this->select($sql, [$cve_articulo, $tipo_elemento]);
 
 
         if (!empty($request)) {
@@ -142,6 +142,30 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),2)";
          'order_dir' => 'ASC'|'DESC'
        ]
     =============================== */
+    /**
+     * Conteo para los indicadores del listado: total por tipo_elemento
+     * (registros no eliminados) y cuántos están inactivos.
+     */
+    public function selectResumenInventario(): array
+    {
+        $rows = $this->select_all(
+            "SELECT tipo_elemento,
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN estado = 2 THEN 0 ELSE 1 END) AS inactivos
+             FROM wms_inventario
+             WHERE estado != 0
+             GROUP BY tipo_elemento"
+        ) ?: [];
+
+        $res = ['total' => 0, 'inactivos' => 0, 'tipos' => []];
+        foreach ($rows as $r) {
+            $res['tipos'][(string)$r['tipo_elemento']] = (int)$r['total'];
+            $res['total']     += (int)$r['total'];
+            $res['inactivos'] += (int)$r['inactivos'];
+        }
+        return $res;
+    }
+
     public function selectInventariosPaginado(array $p): array
     {
         $where  = ["i.estado != 0"];
@@ -187,7 +211,7 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),2)";
         }
 
         // Orden: columna validada contra lista blanca en el controlador
-        $orderCol = in_array($p['order_col'], ['cve_articulo', 'descripcion', 'tipo_elemento', 'estado'], true)
+        $orderCol = in_array($p['order_col'], ['idinventario', 'cve_articulo', 'descripcion', 'tipo_elemento', 'estado'], true)
             ? $p['order_col'] : 'cve_articulo';
         $orderDir = ($p['order_dir'] === 'DESC') ? 'DESC' : 'ASC';
 
@@ -260,16 +284,16 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),2)";
         string $pedimiento,
         int    $estado
     ) {
-        // ==== VALIDAR DUPLICADO (SIN ?)
+        // ==== VALIDAR DUPLICADO: la clave es única POR TIPO (cve_articulo + tipo_elemento).
         $idinventario = (int)$idinventario;
-        $cve_articulo = addslashes($cve_articulo);
 
         $sql = "SELECT idinventario
         FROM wms_inventario
-        WHERE cve_articulo = '{$cve_articulo}'
-          AND idinventario != {$idinventario}";
+        WHERE cve_articulo = ?
+          AND tipo_elemento = ?
+          AND idinventario != ?";
 
-        $request = $this->select($sql);
+        $request = $this->select($sql, [$cve_articulo, $tipo_elemento, $idinventario]);
 
 
         if (!empty($request)) {
@@ -472,7 +496,7 @@ WHERE idinventario = ?";
     {
         $sql = "SELECT idinventario, cve_articulo, descripcion 
             FROM wms_inventario
-            WHERE tipo_elemento IN ('P','C','H', 'R') 
+            WHERE tipo_elemento IN ('P','C','H', 'R', 'I') 
             AND estado != 0";
         return $this->select_all($sql);
     }

@@ -2,39 +2,48 @@
     <input type="hidden" id="idinventario" name="idinventario">
     <div class="container d-flex justify-content-center align-items-center p-3 mb-3 rounded">
 
-        <!-- PRODUCTO -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <!-- PRODUCTO: el alta la hace Ingeniería. Solo se muestra al EDITAR un producto existente -->
+        <div class="col form-check d-flex align-items-center d-none" id="wrapTipoProducto">
             <input class="form-check-input" type="radio"
-                name="tipo_elemento" id="producto" value="P" checked>
-            <label class="form-label fw-semibold ms-2" for="producto">
+                name="tipo_elemento" id="producto" value="P">
+            <label class="form-label fw-semibold ms-2 mb-0" for="producto">
                 PRODUCTO
             </label>
         </div>
 
         <!-- COMPONENTE -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <div class="col form-check d-flex align-items-center">
             <input class="form-check-input" type="radio"
-                name="tipo_elemento" id="componente" value="C">
-            <label class="form-label fw-semibold ms-2" for="componente">
+                name="tipo_elemento" id="componente" value="C" checked>
+            <label class="form-label fw-semibold ms-2 mb-0" for="componente">
                 COMPONENTE
             </label>
         </div>
 
         <!-- HERRAMIENTA -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <div class="col form-check d-flex align-items-center">
             <input class="form-check-input" type="radio"
                 name="tipo_elemento" id="herramienta" value="H">
-            <label class="form-label fw-semibold ms-2" for="herramienta">
+            <label class="form-label fw-semibold ms-2 mb-0" for="herramienta">
                 HERRAMIENTA
             </label>
         </div>
 
         <!-- REFACCIÓN  -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <div class="col form-check d-flex align-items-center">
             <input class="form-check-input" type="radio"
                 name="tipo_elemento" id="refaccion" value="R">
-            <label class="form-label fw-semibold ms-2" for="refaccion">
+            <label class="form-label fw-semibold ms-2 mb-0" for="refaccion">
                 REFACCION
+            </label>
+        </div>
+
+        <!-- INSUMO -->
+        <div class="col form-check d-flex align-items-center">
+            <input class="form-check-input" type="radio"
+                name="tipo_elemento" id="insumo" value="I">
+            <label class="form-label fw-semibold ms-2 mb-0" for="insumo">
+                INSUMO
             </label>
         </div>
     </div>

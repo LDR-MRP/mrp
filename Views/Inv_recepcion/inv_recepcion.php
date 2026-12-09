@@ -38,6 +38,11 @@
     .rc-tabla thead th { background: #f3f6f9; font-size: 12px; text-transform: uppercase; color: #495057; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
     .rc-tabla td { vertical-align: middle; }
     .rc-tabla .rc-input-cant { width: 90px; text-align: center; font-weight: 600; }
+    .rc-fotos { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+    .rc-foto-thumbs { position: relative; display: flex; gap: 4px; margin-bottom: 4px; }
+    .rc-thumb { cursor: zoom-in; }
+    .rc-thumb img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; border: 1px solid #e9ebec; }
+    .rc-thumb-del { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: #f06548; color: #fff; font-size: 12px; line-height: 18px; padding: 0; }
     .rc-tabla .rc-input-txt { min-width: 110px; }
     .rc-tabla tr.rc-capturado { background: #f0fbf8; }
     .rc-tabla tr.rc-completo { opacity: .6; }
@@ -257,8 +262,7 @@
                                     <div class="card-body">
                                         <div id="contenedorDocumentos">
                                             <div class="rc-doc-item mb-2">
-                                                <input type="file" class="form-control rc-doc"
-                                                    accept=".pdf,.jpg,.jpeg,.png,.webp,.xml,.xls,.xlsx,.doc,.docx,.csv,.txt">
+                                                <input type="file" class="form-control rc-doc" multiple>
                                             </div>
                                         </div>
                                         <button type="button" class="btn btn-outline-primary btn-sm mb-2" id="btnAgregarDocumento">

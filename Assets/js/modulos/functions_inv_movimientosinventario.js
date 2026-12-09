@@ -36,12 +36,26 @@ document.addEventListener("DOMContentLoaded", function () {
     },
 
     // 🔥 ACTIVAR BOTONES
-    dom: '<"row mb-2"<"col-md-6"B><"col-md-6 text-end"f>>rtip',
+    dom:
+      "<'row align-items-center mb-2'<'col-md-6 d-flex gap-2'B><'col-md-6 text-md-end'f>>" +
+      "<'row'<'col-12'tr>>" +
+      "<'row align-items-center mt-2'<'col-sm-5'i><'col-sm-7'p>>",
+    language: {
+      search: "Buscar:",
+      info: "Mostrando _START_ a _END_ de _TOTAL_ partidas",
+      infoEmpty: "Sin movimientos",
+      infoFiltered: "(filtrado de _MAX_)",
+      zeroRecords: "No hay movimientos con estos filtros",
+      emptyTable: "No hay movimientos registrados",
+      loadingRecords: "Cargando...",
+      processing: "Procesando...",
+      paginate: { first: "Primero", last: "Último", next: "Siguiente", previous: "Anterior" },
+    },
     buttons: [
       {
         extend: "csvHtml5",
-        text: '<i class="fa fa-download me-1"></i> Exportar CSV',
-        className: "btn btn-outline-success btn-sm shadow-sm rounded-pill px-3",
+        text: '<i class="ri-file-excel-2-line align-middle me-1"></i> CSV',
+        className: "btn btn-sm btn-soft-success",
         title: "Movimientos_Inventario_" + hoy,
 
         exportOptions: {
@@ -50,8 +64,8 @@ document.addEventListener("DOMContentLoaded", function () {
       },
       {
         extend: "pdfHtml5",
-        text: '<i class="fa fa-file-pdf me-1"></i> Exportar PDF',
-        className: "btn btn-outline-danger btn-sm shadow-sm rounded-pill px-3",
+        text: '<i class="ri-file-pdf-2-line align-middle me-1"></i> PDF',
+        className: "btn btn-sm btn-soft-danger",
         title: "Movimientos de Inventario",
         orientation: "landscape",
         pageSize: "A4",
@@ -75,24 +89,48 @@ document.addEventListener("DOMContentLoaded", function () {
         visible: false,
         searchable: false,
       },
-      { data: "clave" },
-      { data: "producto" },
-      { data: "almacen" },
-      { data: "concepto" },
-      { data: "referencia" },
-      { data: "lote", defaultContent: "" },
-      { data: "cantidad" },
-      { data: "fecha_movimiento" },
+      {
+        data: "fecha_movimiento",
+        render: (d, t) => (t === "display" ? mvFecha(d) : t === "export" ? mvFecha(d, false) : d),
+      },
+      {
+        data: "numero_movimiento",
+        defaultContent: "",
+        render: (d, t) => (t === "display" ? `<span class="fw-medium">${mvEsc(d)}</span>` : d),
+      },
+      {
+        data: "clave",
+        render: (d, t, r) =>
+          t === "display" ? `<span class="fw-semibold">${mvEsc(d)}</span> ${mvTipoBadge(r.tipo_elemento)}` : d,
+      },
+      { data: "producto", render: (d, t) => (t === "display" ? mvEsc(d) : d) },
+      { data: "almacen", render: (d, t) => (t === "display" ? mvEsc(d) : d) },
+      { data: "concepto", render: (d, t) => (t === "display" ? mvEsc(d) : d) },
+      { data: "referencia", defaultContent: "", render: (d, t) => (t === "display" ? mvEsc(d) : d) },
+      { data: "lote", defaultContent: "", render: (d, t) => (t === "display" ? mvEsc(d) : d) },
+      {
+        data: "cantidad",
+        className: "mv-num",
+        render: (d, t) => {
+          const v = parseFloat(d) || 0;
+          if (t !== "display") return v;
+          const txt = Math.abs(v).toLocaleString("es-MX", { maximumFractionDigits: 4 });
+          return v >= 0
+            ? `<span class="text-success fw-medium">+${txt}</span>`
+            : `<span class="text-danger fw-medium">−${txt}</span>`;
+        },
+      },
       {
         data: null,
         className: "text-center",
         render: function (data) {
           return `
-          <button 
-            class="btn btn-sm btn-danger btnReporteMov"
-            data-numero="${data.numero_movimiento}"
+          <button type="button"
+            class="btn btn-sm btn-soft-danger btnReporteMov"
+            title="Ver reporte del documento"
+            data-numero="${mvEsc(data.numero_movimiento)}"
             data-almacen="${data.almacenid}">
-            <i class="fa fa-file-pdf">Reporte</i>
+            <i class="ri-file-pdf-2-line align-middle"></i> PDF
           </button>
         `;
         },
@@ -102,6 +140,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
     order: [[0, "desc"]],
   });
+
+  // Indicadores: se recalculan con lo que muestra la tabla (filtros + búsqueda)
+  tableMovimientos.on("draw", actualizarIndicadoresMov);
+
+  // Los filtros se aplican al cambiarlos
+  ["#filtroAlmacen", "#filtroConcepto", "#filtroFechaInicio", "#filtroFechaFin"].forEach((sel) =>
+    document.querySelector(sel)?.addEventListener("change", () => tableMovimientos.ajax.reload()),
+  );
 
   const btnFiltrar = document.querySelector("#btnFiltrar");
   if (btnFiltrar) {
@@ -158,6 +204,13 @@ document.addEventListener("DOMContentLoaded", function () {
 
   formMovimiento.addEventListener("submit", function (e) {
     e.preventDefault();
+
+    // Campos obligatorios (el form usa novalidate para mostrar los mensajes con estilo)
+    if (!this.checkValidity()) {
+      this.classList.add("was-validated");
+      Swal.fire("Faltan datos", "Revisa los campos marcados en rojo.", "warning");
+      return;
+    }
 
     const cantidades = document.querySelectorAll('[name="cantidad[]"]');
     const productos = document.querySelectorAll('[name="inventarioid[]"]');
@@ -220,7 +273,37 @@ document.addEventListener("DOMContentLoaded", function () {
             }
           });
 
+          limpiarFormularioMovimiento();
+          $("#tableMovimientos").DataTable().ajax.reload();
+        } else {
+          Swal.fire("Error", obj.msg, "error");
+        }
+      });
+  });
+
+  document.querySelector("#btnLimpiarMovimiento")?.addEventListener("click", () => {
+    Swal.fire({
+      title: "¿Limpiar el formulario?",
+      text: "Se borrarán los datos y las partidas capturadas.",
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Sí, limpiar",
+      cancelButtonText: "Cancelar",
+    }).then((r) => {
+      if (r.isConfirmed) limpiarFormularioMovimiento();
+    });
+  });
+
+  function limpiarFormularioMovimiento() {
           formMovimiento.reset();
+          formMovimiento.classList.remove("was-validated");
+
+          // Deja una sola partida vacía
+          const filas = document.querySelectorAll("#tablaPartidas tbody tr");
+          filas.forEach((tr, i) => {
+            if (i > 0) tr.remove();
+          });
+          recalcularGranTotal();
 
           const bloqueCPNReset = document.querySelector("#bloqueCPN");
           const cpnValorReset = document.querySelector("#cpnValor");
@@ -250,13 +333,7 @@ document.addEventListener("DOMContentLoaded", function () {
             limpiarVinesFila(tr);
             evaluarFilaVin(tr);
           });
-
-          $("#tableMovimientos").DataTable().ajax.reload();
-        } else {
-          Swal.fire("Error", obj.msg, "error");
-        }
-      });
-  });
+  }
 
   // Cargar almacenes
   fetch(base_url + "/Inv_movimientosinventario/getSelectAlmacenes")
@@ -293,9 +370,11 @@ if (tbody && btnAddRow) {
     const tr = document.createElement("tr");
 
     tr.innerHTML = `
-      <td><input name="cantidad[]" type="number" class="form-control cantidad"></td>
+      <td><input name="cantidad[]" type="number" min="0" step="any" class="form-control cantidad" placeholder="0"></td>
       <td>
-        <input type="text" class="form-control invSearch">
+        <div class="position-relative">
+          <input type="text" class="form-control invSearch" placeholder="Buscar por clave o descripción...">
+        </div>
         <input type="hidden" name="inventarioid[]">
         <input type="hidden" name="series_json[]" class="seriesJson" value="[]">
         <div class="vinBox mt-1" style="display:none;">
@@ -305,18 +384,30 @@ if (tbody && btnAddRow) {
           <span class="vinResumen small ms-2"></span>
         </div>
       </td>
-      <td><input name="costo_cantidad[]" type="number" class="form-control costo"></td>
-      <td><input name="total[]" type="number" class="form-control total" readonly></td>
-      <td><button type="button" class="btn btn-danger btn-sm btnDel">X</button></td>
+      <td><input name="costo_cantidad[]" type="number" min="0" step="any" class="form-control text-end costo" placeholder="0.00"></td>
+      <td><input name="total[]" type="number" class="form-control text-end total bg-light" readonly placeholder="0.00"></td>
+      <td class="text-center"><button type="button" class="btn btn-sm btn-icon btn-soft-danger btnDel" title="Quitar partida"><i class="ri-delete-bin-line"></i></button></td>
     `;
 
     tbody.appendChild(tr);
+    tr.querySelector(".cantidad").focus();
   });
 }
 
 document.addEventListener("click", (e) => {
-  if (e.target.classList.contains("btnDel")) {
-    e.target.closest("tr").remove();
+  const btnDel = e.target.closest(".btnDel");
+  if (btnDel) {
+    // Siempre queda al menos una partida: si es la última, solo se limpia
+    const filas = document.querySelectorAll("#tablaPartidas tbody tr");
+    const tr = btnDel.closest("tr");
+    if (filas.length > 1) {
+      tr.remove();
+    } else {
+      tr.querySelectorAll("input").forEach((i) => (i.value = i.classList.contains("seriesJson") ? "[]" : ""));
+      tr.dataset.tipo = "";
+      if (typeof limpiarVinesFila === "function") limpiarVinesFila(tr);
+      if (typeof evaluarFilaVin === "function") evaluarFilaVin(tr);
+    }
     recalcularGranTotal();
   }
 });
@@ -326,7 +417,10 @@ function recalcularGranTotal() {
   document.querySelectorAll(".total").forEach((t) => {
     total += parseFloat(t.value || 0);
   });
-  document.querySelector("#granTotal").value = total.toFixed(2);
+  document.querySelector("#granTotal").value = total.toLocaleString("es-MX", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 document.addEventListener("input", (e) => {
@@ -346,6 +440,8 @@ document.addEventListener("input", (e) => {
 document.addEventListener("input", function (e) {
   if (!e.target.classList.contains("invSearch")) return;
 
+  const TIPOS_ELEMENTO_MOV = { P: "Producto", C: "Componente", R: "Refacción", H: "Herramienta", K: "Kit", S: "Servicio", I: "Insumo" };
+  const TIPOS_ELEMENTO_MOV_CLASE = { C: "bg-primary", R: "bg-warning text-dark", P: "bg-success", H: "bg-info text-dark" };
   const input = e.target;
   const tr = input.closest("tr");
   const hidden = tr.querySelector('input[name="inventarioid[]"]');
@@ -369,10 +465,16 @@ document.addEventListener("input", function (e) {
     .forEach((p) => {
       let item = document.createElement("div");
       item.className = "list-group-item list-group-item-action";
-      item.innerHTML = `<strong>${p.cve_articulo}</strong> - ${p.descripcion}`;
+      // La clave es única POR TIPO (ej. existe como Componente y como Refacción):
+      // se muestra el tipo para poder distinguirlas.
+      const tipoTxt = TIPOS_ELEMENTO_MOV[p.tipo_elemento] || p.tipo_elemento || "";
+      const tipoBadge = tipoTxt
+        ? ` <span class="badge ${TIPOS_ELEMENTO_MOV_CLASE[p.tipo_elemento] || "bg-secondary"} ms-1">${tipoTxt}</span>`
+        : "";
+      item.innerHTML = `<strong>${p.cve_articulo}</strong>${tipoBadge} - ${p.descripcion}`;
 
       item.addEventListener("click", function () {
-        input.value = `${p.cve_articulo} - ${p.descripcion}`;
+        input.value = `${p.cve_articulo}${tipoTxt ? " [" + tipoTxt + "]" : ""} - ${p.descripcion}`;
         hidden.value = p.idinventario;
         tr.dataset.tipo = p.tipo_elemento || "";
         limpiarVinesFila(tr);
@@ -688,4 +790,64 @@ if (btnVinesAceptar) {
     evaluarFilaVin(filaVinActiva);
     bootstrap.Modal.getInstance(document.querySelector("#modalVinesMov")).hide();
   });
+}
+
+
+/* =====================================================================
+   LISTADO: formato e indicadores
+===================================================================== */
+const MV_TIPOS = { P: "Producto", C: "Componente", R: "Refacción", H: "Herramienta", K: "Kit", S: "Servicio", I: "Insumo" };
+const MV_TIPO_CLASE = {
+  P: "bg-success-subtle text-success",
+  C: "bg-primary-subtle text-primary",
+  R: "bg-warning-subtle text-warning",
+  H: "bg-info-subtle text-info",
+};
+
+function mvEsc(t) {
+  return String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function mvTipoBadge(tipo) {
+  const txt = MV_TIPOS[tipo];
+  return txt ? `<span class="badge ${MV_TIPO_CLASE[tipo] || "bg-light text-body"} ms-1">${txt}</span>` : "";
+}
+
+function mvFecha(valor, conHora = true) {
+  if (!valor) return "—";
+  const [f, h = ""] = String(valor).split(" ");
+  const [a, m, d] = f.split("-");
+  if (!d) return mvEsc(valor);
+  return `${d}/${m}/${a}` + (conHora && h ? ` <span class="text-muted">${h.substring(0, 5)}</span>` : "");
+}
+
+function actualizarIndicadoresMov() {
+  if (!tableMovimientos || !document.querySelector("#mvKpiDocs")) return;
+  const filas = tableMovimientos.rows({ search: "applied" }).data().toArray();
+  const docs = new Set();
+  let entradas = 0;
+  let salidas = 0;
+  filas.forEach((r) => {
+    docs.add(r.numero_movimiento + "|" + r.almacenid);
+    const c = parseFloat(r.cantidad) || 0;
+    if (c >= 0) entradas += c;
+    else salidas += -c;
+  });
+  const n = (v) => v.toLocaleString("es-MX", { maximumFractionDigits: 4 });
+  document.querySelector("#mvKpiDocs").textContent = n(docs.size);
+  document.querySelector("#mvKpiPartidas").textContent = n(filas.length);
+  document.querySelector("#mvKpiEntradas").textContent = n(entradas);
+  document.querySelector("#mvKpiSalidas").textContent = n(salidas);
+
+  const selAlm = document.querySelector("#filtroAlmacen");
+  const selCon = document.querySelector("#filtroConcepto");
+  const fi = document.querySelector("#filtroFechaInicio").value;
+  const ff = document.querySelector("#filtroFechaFin").value;
+  const fmt = (v) => v.split("-").reverse().join("/");
+  const partes = [
+    selAlm && selAlm.value ? selAlm.selectedOptions[0].text : "Todos los almacenes",
+    selCon && selCon.value ? selCon.selectedOptions[0].text : null,
+    fi || ff ? (fi ? fmt(fi) : "inicio") + " a " + (ff ? fmt(ff) : "hoy") : "todo el periodo",
+  ].filter(Boolean);
+  document.querySelector("#mvAlcance").textContent = partes.join(" · ");
 }

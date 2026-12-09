@@ -191,8 +191,9 @@ class Inv_multialmacenes extends Controllers
 
     public function buscarExistencias()
 {
-    $q = $_GET['q'] ?? '';
-    $arrData = $this->model->buscarExistencias($q);
+    $q  = $_GET['q'] ?? '';
+    $id = intval($_GET['id'] ?? 0);
+    $arrData = $this->model->buscarExistencias($q, $id);
     echo json_encode($arrData, JSON_UNESCAPED_UNICODE);
     die();
 }
@@ -239,6 +240,7 @@ public function buscarArticulos()
         'H' => 'Herramienta',
         'R' => 'Refacción',
         'S' => 'Servicio',
+        'I' => 'Insumo',
     ];
 
     // Columnas de almacen para armar el encabezado de la matriz
