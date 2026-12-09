@@ -81,7 +81,7 @@ class Inv_cargamasiva extends Controllers
 		$campos = [
 			['CLAVE_ARTICULO', 'Sí', 'Clave del producto (cve_articulo). No puede repetirse con el mismo TIPO_ELEMENTO (sí puede existir como R y como C).'],
 			['DESCRIPCION', 'Sí', 'Descripción del producto.'],
-			['TIPO_ELEMENTO', 'Sí (en alta)', 'Una letra: C=Componente, H=Herramienta, R=Refacción, I=Insumo, S=Servicio, K=Kit. P=Producto no se permite en alta (los da de alta Ingeniería).'],
+			['TIPO_ELEMENTO', 'Sí (en alta)', 'Una letra: C=Componente, H=Herramienta, R=Refacción, I=Insumo, S=Servicio, K=Kit.'],
 			['UNIDAD_ENTRADA', 'No', 'Unidad de compra/entrada, ej. PIEZA, KILOGRAMO, LITRO, CAJA. Si se deja vacío queda sin unidad.'],
 			['UNIDAD_SALIDA', 'No', 'Unidad de venta/salida.'],
 			['UNIDAD_EMPAQUE', 'No', 'Numérico. Si se deja vacío se usa 1.'],
@@ -174,7 +174,7 @@ class Inv_cargamasiva extends Controllers
 		$hoja2->freezePane('A2');
 		$hoja2->setAutoFilter('A1:T1');
 
-		$ejemplo = ['EJ-0001', 'Producto de ejemplo', 'P', 'PIEZA', 'PIEZA', 1, 1, 100, 'A-01-01', '', 0, 'N', 'N', 'N', 0, 0, '', '', 'Ejemplo', 2];
+		$ejemplo = ['EJ-0001', 'Componente de ejemplo', 'C', 'PIEZA', 'PIEZA', 1, 1, 100, 'A-01-01', '', 0, 'N', 'N', 'N', 0, 0, '', '', 'Ejemplo', 2];
 		$hoja2->fromArray($ejemplo, null, 'A2');
 		$hoja2->getStyle('A2:T2')->getFont()->setItalic(true)->getColor()->setARGB('FF999999');
 
@@ -183,7 +183,7 @@ class Inv_cargamasiva extends Controllers
 		$hoja2->getStyle('A2:A300')->getNumberFormat()
 			->setFormatCode(\PhpOffice\PhpSpreadsheet\Style\NumberFormat::FORMAT_TEXT);
 
-		$this->agregarValidacionLista($hoja2, 'C', 3, 300, '"P,S,K,C,H,R"');
+		$this->agregarValidacionLista($hoja2, 'C', 3, 300, '"C,H,R,I,S,K"');
 		$this->agregarValidacionLista($hoja2, 'L', 3, 300, '"S,N"');
 		$this->agregarValidacionLista($hoja2, 'M', 3, 300, '"S,N"');
 		$this->agregarValidacionLista($hoja2, 'N', 3, 300, '"S,N"');

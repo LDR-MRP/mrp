@@ -127,13 +127,13 @@
                 <div class="input-group has-validation mb-3">
                     <span class="input-group-text" id="unidad-entrada-addon">Un. Ent.</span>
                     <select class="form-select" id="unidad_entrada" name="unidad_entrada"
-                        aria-describedby="unidad-entrada-addon" required>
-                        <option value="PIEZA">Pieza</option>
+                        aria-describedby="unidad-entrada-addon">
+                        <option value="">Sin unidad</option>
+                        <option value="PIEZA" selected>Pieza</option>
                         <option value="KILOGRAMO">Kilogramo</option>
                         <option value="LITRO">Litro</option>
                         <option value="CAJA">Caja</option>
                     </select>
-                    <div class="invalid-feedback">El campo estado es obligatorio</div>
                 </div>
             </div>
         </div>
@@ -145,13 +145,13 @@
                 <div class="input-group has-validation mb-3">
                     <span class="input-group-text" id="unidad-salida-addon">Un. Sal.</span>
                     <select class="form-select" id="unidad_salida" name="unidad_salida"
-                        aria-describedby="unidad-salida-addon" required>
-                        <option value="PIEZA">Pieza</option>
+                        aria-describedby="unidad-salida-addon">
+                        <option value="">Sin unidad</option>
+                        <option value="PIEZA" selected>Pieza</option>
                         <option value="KILOGRAMO">Kilogramo</option>
                         <option value="LITRO">Litro</option>
                         <option value="CAJA">Caja</option>
                     </select>
-                    <div class="invalid-feedback">El campo estado es obligatorio</div>
                 </div>
             </div>
         </div>
