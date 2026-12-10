@@ -162,7 +162,7 @@ headerAdmin($data);
                 <div class="tab-content">
                     <!-- Master Data -->
                     <section class="tab-pane active" id="tab-datos-generales" role="tabpanel">
-                        <form id="formProveedor" autocomplete="off">
+                        <form id="formProveedor" autocomplete="off" data-sin-select-buscador>
                             <div class="row">
                                 <div class="col-lg-8">
 
@@ -215,7 +215,7 @@ headerAdmin($data);
                                                 </div>
                                                 <div class="col-md-6" id="row-regimen_fiscal">
                                                     <label class="form-label text-uppercase fs-11 fw-bold text-muted">Régimen Fiscal <span class="text-danger-asterisk">*</span></label>
-                                                    <select name="id_regimen_fiscal" id="id_regimen_fiscal" class="form-select border-dashed">
+                                                    <select name="id_regimen_fiscal" id="id_regimen_fiscal" class="form-select border-dashed" >
                                                         <option>Selecciona una opción...</option>
                                                     </select>
                                                 </div>
