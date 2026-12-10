@@ -1929,11 +1929,11 @@ WHERE idinventario = ?";
     public function insertOfficialItem(array $data): int
     {
         $sql = "INSERT INTO wms_inventario (
-                    cve_articulo, descripcion, lineaproductoid, serie, 
-                    unidad_salida, unidad_empaque, control_almacen, tiempo_surtido, 
-                    ultimo_costo, tipo_elemento, unidad_entrada, factor_unidades, 
+                    cve_articulo, descripcion, lineaproductoid, serie,
+                    unidad_salida, unidad_empaque, tiempo_surtido,
+                    ultimo_costo, tipo_elemento, unidad_entrada, factor_unidades,
                     lote, pedimiento, peso, volumen, fecha_creacion, estado
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)";
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)";
 
         // Mapeo exacto para evitar errores de integridad
         $params = [
@@ -1943,7 +1943,6 @@ WHERE idinventario = ?";
             $data['serie'] ?? 'N',                // S=si, N=NO
             $data['unidad_salida'],
             (float)($data['unidad_empaque'] ?? 1),
-            $data['control_almacen'] ?? 'FIFO',
             (int)($data['tiempo_surtido'] ?? 0),
             (float)$data['ultimo_costo'],
             $data['tipo_elemento'],               // K,P,S,H,C

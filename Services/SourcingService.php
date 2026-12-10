@@ -452,32 +452,82 @@ class SourcingService
             $request->validate();
             $payload = $request->all();
             $userId = (int)$userContext['id'];
-            $idReqArt = (int)$payload['idrequisicionarticulo'];            
+            $idReqArt = (int)$payload['idrequisicionarticulo'];
+
+            $this->logMessage('promoteToCatalog - validación OK, payload recibido', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:payload',
+                'id_user' => $userId,
+                'payload' => $payload
+            ]);
+
             $item = $this->requisicionModel->getItemSpecs($idReqArt);
             $eventId = isset($item['src_evento_sourcing_id']) ? (int)$item['src_evento_sourcing_id'] : null;
 
+            if (!$item) {
+                $this->logMessage('promoteToCatalog - partida sin ficha técnica', \LogLevel::WARNING, [
+                    'action' => 'promoteToCatalog:item',
+                    'idrequisicionarticulo' => $idReqArt
+                ]);
+                throw new \Exception("La partida #{$idReqArt} no existe o no tiene ficha técnica registrada.", 404);
+            }
+
+            $this->logMessage('promoteToCatalog - partida consultada', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:item',
+                'idrequisicionarticulo' => $idReqArt,
+                'item_found' => true,
+                'inventarioid' => $item['inventarioid'] ?? null,
+                'sku_oficial' => $item['sku_oficial'] ?? null,
+                'src_evento_sourcing_id' => $eventId
+            ]);
+
             if (!empty($item['inventarioid'])) {
+                $this->logMessage('promoteToCatalog - rechazada: artículo ya catalogado', \LogLevel::WARNING, [
+                    'action' => 'promoteToCatalog:item',
+                    'idrequisicionarticulo' => $idReqArt,
+                    'sku_oficial' => $item['sku_oficial'] ?? null
+                ]);
                 throw new \Exception("Operación inválida: El artículo ya cuenta con el SKU {$item['sku_oficial']} en el catálogo maestro.", 409);
             }
-            
+
             // 1. Obtener la cotización ganadora para heredar el costo real
             $winner = $this->requisicionCotizacionModel->getWinnerQuotation($idReqArt);
-            if (!$winner) throw new \Exception("Debe seleccionar una cotización ganadora antes de promover el artículo.", 409);
-            
+
+            $this->logMessage('promoteToCatalog - cotización ganadora', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:winner',
+                'idrequisicionarticulo' => $idReqArt,
+                'winner_found' => !empty($winner),
+                'idcotizacion' => $winner['idcotizacion'] ?? null,
+                'id_proveedor' => $winner['id_proveedor'] ?? null,
+                'tipo_fuente' => $winner['tipo_fuente'] ?? null
+            ]);
+
+            if (!$winner) {
+                $this->logMessage('promoteToCatalog - rechazada: sin cotización ganadora', \LogLevel::WARNING, [
+                    'action' => 'promoteToCatalog:winner',
+                    'idrequisicionarticulo' => $idReqArt
+                ]);
+                throw new \Exception("Debe seleccionar una cotización ganadora antes de promover el artículo.", 409);
+            }
+
             $this->db->beginTransaction();
 
             $finalProviderId = $this->resolveProviderId($winner);
 
+            $this->logMessage('promoteToCatalog - proveedor resuelto', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:provider',
+                'idrequisicionarticulo' => $idReqArt,
+                'final_provider_id' => $finalProviderId
+            ]);
+
             // 3. PREPARAR DATA PARA EL MAESTRO (Consistente con DDL)
             $inventoryData = [
                 'cve_articulo'    => strtoupper(trim($payload['cve_articulo'])),
-                'descripcion'     => $payload['descripcion'] ?? 'Artículo nuevo de sourcing',
+                'descripcion'     => $payload['descripcion_final'] ?? $payload['descripcion'] ?? 'Artículo nuevo de sourcing',
                 'lineaproductoid' => (int)$payload['lineaproductoid'],
                 'tipo_elemento'   => $payload['tipo_elemento'], // K,P,S,H,C
                 'ultimo_costo'    => (float)$winner['precio_base_mxn'],
                 'unidad_salida'   => $payload['unidad_salida'],
                 'unidad_empaque'  => 1,
-                'control_almacen' => ($payload['tipo_elemento'] === 'S') ? 'NONE' : 'FIFO',
                 'factor_unidades' => 1,
                 'serie'           => 'N',
                 'lote'            => 'N',
@@ -485,7 +535,22 @@ class SourcingService
             ];
 
             $newInventoryId = $this->inventarioModel->insertOfficialItem($inventoryData);
-            if (!$newInventoryId) throw new \Exception("Error al crear el SKU en el inventario.");
+
+            $this->logMessage('promoteToCatalog - SKU insertado en inventario', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:inventory',
+                'idrequisicionarticulo' => $idReqArt,
+                'cve_articulo' => $inventoryData['cve_articulo'],
+                'idinventario' => $newInventoryId
+            ]);
+
+            if (!$newInventoryId) {
+                $this->logMessage('promoteToCatalog - falló insertOfficialItem', \LogLevel::ERROR, [
+                    'action' => 'promoteToCatalog:inventory',
+                    'idrequisicionarticulo' => $idReqArt,
+                    'cve_articulo' => $inventoryData['cve_articulo']
+                ]);
+                throw new \Exception("Error al crear el SKU en el inventario.");
+            }
 
             // --- INICIO CAMBIO: VÍNCULO PROVEEDOR-ARTÍCULO ---
             // Creamos el convenio oficial para que Compras ya tenga este dato a futuro
@@ -511,11 +576,19 @@ class SourcingService
 
             // 5. AUDITORÍA
             $this->requisicionCotizacionModel->logAudit(
-                (int)$winner['requisicionid'], 
-                AuditAction::CREATED, 
-                "Artículo promovido a Catálogo Maestro. Nuevo SKU: {$inventoryData['cve_articulo']}", 
+                (int)$winner['requisicionid'],
+                AuditAction::CREATED,
+                "Artículo promovido a Catálogo Maestro. Nuevo SKU: {$inventoryData['cve_articulo']}",
                 $userId
             );
+
+            $this->logMessage('promoteToCatalog - vínculo proveedor-artículo y requisición actualizados', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:link',
+                'idrequisicionarticulo' => $idReqArt,
+                'idinventario' => $newInventoryId,
+                'id_proveedor' => $finalProviderId,
+                'idcotizacion' => (int)$winner['idcotizacion']
+            ]);
 
             // Solo si la partida estaba vinculada a un evento, disparamos la verificación de cierre
             if ($eventId) {
@@ -529,14 +602,25 @@ class SourcingService
             }
 
             $this->db->commit();
+
+            $this->logMessage('promoteToCatalog - commit exitoso', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:commit',
+                'idrequisicionarticulo' => $idReqArt,
+                'idinventario' => $newInventoryId
+            ]);
+
             return ServiceResponse::success(['idinventario' => $newInventoryId], "Artículo catalogado exitosamente. Ya puede generar la Orden de Compra.");
 
         } catch (\InvalidArgumentException $i) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
+            $this->logMessage($i, \LogLevel::WARNING, [
+                'action' => 'promoteToCatalog:validation',
+                'id_user' => $userContext['id'] ?? null
+            ]);
             return ServiceResponse::validation(errors: $i->getMessage());
-            
+
         } catch (\PDOException $p) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
@@ -546,9 +630,13 @@ class SourcingService
                 'id_user' => $userContext['id']
             ]);
             return ServiceResponse::error(message: "Ocurrió un error de integridad en la base de datos.");
-            
-        } catch (\Exception $e) {
+
+        } catch (\Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
+            $this->logMessage($e, \LogLevel::ERROR, [
+                'action' => 'promoteToCatalog',
+                'id_user' => $userContext['id'] ?? null
+            ]);
             return ServiceResponse::error($e->getMessage(), (int)$e->getCode() ?: 500);
         }
     }

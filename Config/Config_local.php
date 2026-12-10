@@ -5,11 +5,13 @@ const BASE_URL = "http://localhost/mrp";
 date_default_timezone_set('America/Mexico_City');
 
 // Datos de conexión a Base de Datos Local (Docker)
-const DB_HOST = "mrp-db";
-const DB_NAME = "db_mrp";
-const DB_USER = "mrp_user";
-const DB_PASSWORD = "mrp_password";
+// const DB_HOST = "mrp-db";
+const DB_HOST = "localhost";
+const DB_NAME = "u546825723_dbmrp_bkp";
+const DB_USER = "root";
+const DB_PASSWORD = "admin123";
 const DB_CHARSET = "utf8";
+
 
 // Configuración Email local
 const ENVIRONMENT = 0;
@@ -37,13 +39,13 @@ const MAIL_WEBMASTER = 'erick.pulido@ldrsolutions.com.mx';
 // Configuración del Servidor SMTP Local / Pruebas
 const MAIL_HOST = "smtp.gmail.com";
 const MAIL_USER = "notificacion@ldrsolutions.com.mx";
-const MAIL_PASS = "";
+const MAIL_PASS = "ppiz zylc bpod tczi";
 const MAIL_PORT = 465;
 const MAIL_FROM_NAME = "Notificaciones LDR (Local)";
 
 // Datos envío de correo
 const NOMBRE_REMITENTE = "LDR - SOLUTIONS";
-const EMAIL_REMITENTE = "carlosbunti97@gmail.com";
+const EMAIL_REMITENTE = "notificacion@ldrsolutions.com.mx";
 const NOMBRE_EMPESA = "LDR - SOLUTIONS";
 const WEB_EMPRESA = "https://www.ldrsolutions.mx/";
 
@@ -96,9 +98,6 @@ const MIPICKING = 74;
 const MICAPTURAVIN = 65;
 const MITIPOCAMBIOMONEDA = 66;
 const MIRECEPCION = 64;
-const MIDESCUENTOS = 63;
-const MITRASLADOS = 75;
-const MIOPTRASLADOS = 76;
 
 // Submódulos Ingeniería (vehículos)
 const ING_MODELOS = 77;
@@ -108,6 +107,9 @@ const ING_CERTIFICACIONES = 80;
 const ING_ESPECIFICACIONES = 81;
 const ING_CONFIGURACIONES = 82;
 const ING_JURIDICO = 84; // Perfil Jurídico: solo carga de certificaciones
+const MIDESCUENTOS = 63;
+const MITRASLADOS = 75;
+const MIOPTRASLADOS = 76;
 
 // Submódulos Logística
 const LGS_BANDEJA = 150;
@@ -145,8 +147,14 @@ const MCPLANTAS = 29;
 // Submódulos Proveedores
 const MPPROVEEDORES = 35;
 
-// Submódulos pedidos
-const MCLIENTES_CLIENTES = 36;
+// Submódulos pedidos / pedidos
+const MCPEDIDOS=36;
+
+// Submódulos Clientes (anteriores)
+const MCCLIENTES = 49;
+
+// Submódulos Clientes (adicionales para compatibilidad)
+const MCLIENTES_CLIENTES = 37;
 const MCLIENTES_PEDIDOS = 37;
 const MCLIENTES_PROPUESTAS_COMERCIALES = 38;
 const MCLIENTES_AUTORIZACIONES = 39;
@@ -170,6 +178,7 @@ const MCLI_REGIONALES = 205;
 const MCLI_TIPOS_CLIENTES = 206;
 
 // Submódulos Compras
+const COM_DASHBOARD = 207;
 const COM_COMPRAS = 50;
 const COM_NEGOCIACIONES = 56;
 const COM_REQUISICIONES = 51;
@@ -198,5 +207,12 @@ const STATUS = array('Completo', 'Aprobado', 'Cancelado', 'Reembolsado', 'Pendie
 
 // Configuración de subida de archivos
 const MAX_FILE_SIZE_MB = 5; // Tamaño máximo en MB antes de comprimir en ZIP
-const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // Tamaño máximo en bytes (20 MB)
-?>
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // Tamaño máximo en bytes
+
+// const MCMARCAS = 201;
+// const MCLI_GRUPOS = 202;
+// const MCLI_PUESTOS = 203;
+// const MCLI_CONTACTOS = 204;
+// const MCLI_REGIONALES = 205;
+// const MCLI_TIPOS_CLIENTES = 206;
+?>  

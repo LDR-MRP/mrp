@@ -6,7 +6,7 @@ const Sys_Core = {
 
     Config: {
         brandName: 'System',
-        baseUrl: '',
+        baseUrl: 'http://localhost/mrp',
         defaultLocale: 'es-MX',
         defaultCurrency: 'MXN',
         tokenName: 'mrp_token' // Valor por defecto (ERP)

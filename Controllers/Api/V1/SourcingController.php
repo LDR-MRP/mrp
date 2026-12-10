@@ -6,6 +6,7 @@ namespace Controllers\Api\V1;
 class SourcingController
 {
     use \ApiResponser;
+    use \Loggable;
 
     protected \SourcingService $sourcingService;
 
@@ -79,7 +80,21 @@ class SourcingController
     }
 
     public function promoteToCatalog(): string {
+        $this->logMessage('promoteToCatalog - petición recibida en controlador', \LogLevel::INFO, [
+            'action' => 'promoteToCatalog:controller',
+            'method' => $_SERVER['REQUEST_METHOD'] ?? null,
+            'auth_user' => $this->request['auth_user'] ?? null
+        ]);
+
         $response = $this->sourcingService->promoteToCatalog($this->request['auth_user']);
+
+        $this->logMessage('promoteToCatalog - respuesta del servicio', $response->success ? \LogLevel::INFO : \LogLevel::WARNING, [
+            'action' => 'promoteToCatalog:controller',
+            'success' => $response->success,
+            'code' => $response->code,
+            'message' => $response->message
+        ]);
+
         return $this->apiResponse($response);
     }
 
