@@ -214,6 +214,7 @@ class Ing_configuracionesModel extends Mysql
                     c.id_inventario,
                     c.estado,
                     c.nombre_unidad,
+                    c.nombre_comercial,
                     c.tipo_origen,
                     c.combustible,
                     c.version,
@@ -429,7 +430,7 @@ class Ing_configuracionesModel extends Mysql
             $cveArticulo,
             $this->descripcionInventario($config),
             (int) $config['idlineaproducto'],
-            'Generado automáticamente por el módulo de Ingeniería para la configuración #' . $config['id_configuracion'],
+            $this->notasInventario($config),
             'PZA', 'PZA', 'PZA',
             0, '', null, 'P', 1, 0, 0, 0,
             'Y', '', '',
@@ -456,17 +457,27 @@ class Ing_configuracionesModel extends Mysql
         return !empty($this->select($sql, $params));
     }
 
-    // Descripcion del articulo en wms_inventario: "<nombre de unidad> (<origen>)".
+    // Descripcion del articulo en wms_inventario: el NOMBRE COMERCIAL de la
+    // configuración (así identifican las unidades). Si no tiene, se usa el
+    // nombre de unidad. [10-dic-2026]
     // Se usa al dar de alta y al actualizar el SKU, para que ambas coincidan.
     public function descripcionInventario(array $config)
     {
-        return $config['nombre_unidad'] . ' (' . $config['tipo_origen'] . ')';
+        $comercial = trim((string) ($config['nombre_comercial'] ?? ''));
+        return $comercial !== '' ? $comercial : trim((string) $config['nombre_unidad']);
     }
 
-    public function actualizarSkuInventario(int $idInventario, string $cveArticulo, ?string $descripcion = null)
+    // Notas del articulo en wms_inventario: "<nombre de unidad> (<origen>)",
+    // ej. "Tunland G7 4K22 (NACIONAL)" (antes era la descripción). [10-dic-2026]
+    public function notasInventario(array $config)
     {
-        $sql = "UPDATE wms_inventario SET cve_articulo = ?, descripcion = COALESCE(?, descripcion) WHERE idinventario = ?";
-        return $this->update($sql, [$cveArticulo, $descripcion, $idInventario]);
+        return trim((string) $config['nombre_unidad']) . ' (' . $config['tipo_origen'] . ')';
+    }
+
+    public function actualizarSkuInventario(int $idInventario, string $cveArticulo, ?string $descripcion = null, ?string $notas = null)
+    {
+        $sql = "UPDATE wms_inventario SET cve_articulo = ?, descripcion = COALESCE(?, descripcion), notas = COALESCE(?, notas) WHERE idinventario = ?";
+        return $this->update($sql, [$cveArticulo, $descripcion, $notas, $idInventario]);
     }
 
     public function vincularInventarioConfiguracion(int $idConfiguracion, int $idInventario)
@@ -477,7 +488,7 @@ class Ing_configuracionesModel extends Mysql
 
     public function selectSkuInventario(int $idInventario)
     {
-        $sql = "SELECT cve_articulo, descripcion FROM wms_inventario WHERE idinventario = ?";
+        $sql = "SELECT cve_articulo, descripcion, notas FROM wms_inventario WHERE idinventario = ?";
         return $this->select($sql, [$idInventario]);
     }
 
