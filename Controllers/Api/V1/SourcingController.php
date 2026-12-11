@@ -104,6 +104,15 @@ class SourcingController
     }
 
     /**
+     * Reemplaza los documentos de evidencia (PDF / foto) de una cotización.
+     * POST /api/v1/sourcing/quotations/{id}/documents
+     */
+    public function updateQuotationDocuments(int $id): string {
+        $response = $this->sourcingService->updateQuotationDocuments($id, $this->request['auth_user']);
+        return $this->apiResponse($response);
+    }
+
+    /**
      * Obtiene las partidas de requisiciones aprobadas pendientes de asignar a un evento.
      * GET /api/v1/sourcing/pending-items
      */
