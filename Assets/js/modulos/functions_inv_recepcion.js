@@ -217,7 +217,7 @@ function renderLista() {
 ========================================================== */
 function seleccionarOrden(id) {
   RC.compraid = parseInt(id);
-  document.querySelectorAll(".rc-oc-item").forEach((el) => el.classList.remove("active"));
+  document.querySelectorAll("#listaOrdenes .rc-oc-item").forEach((el) => el.classList.remove("active"));
   renderLista();
 
   document.getElementById("panelVacio").classList.add("d-none");

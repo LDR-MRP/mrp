@@ -497,12 +497,15 @@ class Ing_configuraciones extends Controllers
             $descActual = $inv['descripcion'] ?? '';
             $nuevo = $this->model->generarSkuUnico($config, $idInventario);
             $descNueva = $this->model->descripcionInventario($config);
+            $notasActual = $inv['notas'] ?? '';
+            $notasNueva = $this->model->notasInventario($config);
 
             $cambiaSku = $nuevo !== $actual;
             $cambiaDesc = $descNueva !== $descActual;
+            $cambiaNotas = $notasNueva !== $notasActual;
             $datos = array(
                 'status'      => true,
-                'cambia'      => ($cambiaSku || $cambiaDesc),
+                'cambia'      => ($cambiaSku || $cambiaDesc || $cambiaNotas),
                 'cambia_sku'  => $cambiaSku,
                 'cambia_desc' => $cambiaDesc,
                 'actual'      => $actual,
@@ -522,7 +525,7 @@ class Ing_configuraciones extends Controllers
                 die();
             }
 
-            if (!$this->model->actualizarSkuInventario($idInventario, $nuevo, $descNueva)) {
+            if (!$this->model->actualizarSkuInventario($idInventario, $nuevo, $descNueva, $notasNueva)) {
                 echo json_encode(array('status' => false, 'msg' => 'No fue posible actualizar el SKU en inventario.'), JSON_UNESCAPED_UNICODE);
                 die();
             }
@@ -533,6 +536,9 @@ class Ing_configuraciones extends Controllers
             }
             if ($cambiaDesc) {
                 $detalle[] = "descripción: '" . $descActual . "' -> '" . $descNueva . "'";
+            }
+            if ($cambiaNotas) {
+                $detalle[] = "notas: '" . $notasActual . "' -> '" . $notasNueva . "'";
             }
             $this->model->logAudit(
                 $intId,

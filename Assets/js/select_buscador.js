@@ -164,7 +164,15 @@
     const actual = itemsVisibles[i];
     if (actual) {
       actual.item.classList.add("select-buscador-foco");
-      actual.item.scrollIntoView({ block: "nearest" });
+      // OJO: no usar scrollIntoView: también desplaza la PÁGINA (y si el panel aún
+      // no está posicionado, la manda hasta el final). Solo se mueve la lista.
+      const lista = panel && panel.querySelector(".select-buscador-lista");
+      if (lista) {
+        const lr = lista.getBoundingClientRect();
+        const ir = actual.item.getBoundingClientRect();
+        if (ir.top < lr.top) lista.scrollTop -= lr.top - ir.top;
+        else if (ir.bottom > lr.bottom) lista.scrollTop += ir.bottom - lr.bottom;
+      }
     }
   }
 
@@ -177,7 +185,7 @@
       sel.dispatchEvent(new Event("input", { bubbles: true }));
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    sel.focus();
+    sel.focus({ preventScroll: true });
   }
 
   function abrir(sel) {
@@ -202,14 +210,16 @@
         e.stopPropagation(); // que no cierre el modal
         const s = selectActivo;
         cerrar();
-        s && s.focus();
+        s && s.focus({ preventScroll: true });
       } else if (e.key === "Tab") {
         cerrar();
       }
     });
 
-    construirLista("");
+    // Primero se posiciona (fixed, junto al select) y luego se arma la lista,
+    // para que el scroll a la opción seleccionada ocurra ya dentro del panel.
     posicionar();
+    construirLista("");
     // preventScroll: sin esto el navegador desplaza el modal para "mostrar" el input
     // y ese scroll cerraba el panel en cuanto se abría.
     input.focus({ preventScroll: true });
