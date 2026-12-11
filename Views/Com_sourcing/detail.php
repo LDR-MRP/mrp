@@ -127,6 +127,17 @@
                                     </div>
                                 </div>
 
+                                <!-- Estado: Sin cotización (precio forzado a 0, sin PDF obligatorio) -->
+                                <div class="mb-3 p-2 rounded-2 border border-dashed border-warning bg-warning-subtle bg-opacity-10">
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" id="check-sin-cotizacion">
+                                        <label class="form-check-label text-warning fw-bold fs-11 text-uppercase" for="check-sin-cotizacion">
+                                            <i class="ri-close-circle-line me-1"></i> Sin Cotización (No disponible)
+                                        </label>
+                                    </div>
+                                    <small class="text-muted d-block mt-1 fs-10">El proveedor no puede suministrar. El precio se registrará en $0.00 y no se exigirá PDF.</small>
+                                </div>
+
                                 <div class="mb-3">
                                     <label class="form-label fs-11 text-uppercase fw-bold text-muted">Cotización PDF (Obligatorio)</label>
                                     <input type="file" class="form-control border-light shadow-sm" id="file-pdf" name="cotizacion_pdf" accept="application/pdf" required>

@@ -329,6 +329,7 @@ class SourcingService
             $payload = $request->all();
             $userId = (int)$userContext['id'];
             $idReqArt = (int)$payload['idrequisicionarticulo'];
+            $sinCotizacion = ($payload['sin_cotizacion'] ?? '0') === '1';
 
             $this->db->beginTransaction();
 
@@ -336,20 +337,21 @@ class SourcingService
             $specs = $this->requisicionModel->getItemSpecs($idReqArt);
             $item = $this->requisicionModel->getLineItemContext($idReqArt);
             $eventId = $item['src_evento_sourcing_id'] ?? null;
-            
-            // 2. Gestionar PDF
+
+            // 2. Gestionar PDF (opcional cuando la cotización es "sin cotización")
             $path = "Assets/uploads/quotations/art_{$idReqArt}/";
-            if (!is_dir($path)) mkdir($path, 0755, true);
-            
-            // 2. Gestionar PDF (Standard)
-            $pdfFile = $_FILES['cotizacion_pdf'];
-            $pdfName = "COT_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
-            $pdfPath = $path . $pdfName;
-            move_uploaded_file($pdfFile['tmp_name'], $pdfPath);
+            $pdfPath = null;
+            if (!$sinCotizacion && !empty($_FILES['cotizacion_pdf']['tmp_name'])) {
+                if (!is_dir($path)) mkdir($path, 0755, true);
+                $pdfName = "COT_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
+                $pdfPath = $path . $pdfName;
+                move_uploaded_file($_FILES['cotizacion_pdf']['tmp_name'], $pdfPath);
+            }
 
             // 3. NUEVO: Gestionar Foto con Redimensionamiento (GD Library)
             $photoPath = null;
             if (isset($_FILES['foto_producto']) && $_FILES['foto_producto']['error'] === UPLOAD_ERR_OK) {
+                if (!is_dir($path)) mkdir($path, 0755, true);
                 $photoFile = $_FILES['foto_producto'];
                 $photoName = "IMG_" . time() . "_" . bin2hex(random_bytes(4)) . ".jpg";
                 $photoPath = $path . $photoName;
@@ -360,14 +362,15 @@ class SourcingService
             $incluyeIva = ($payload['iva_inc'] ?? '0') === '1';
 
             // --- INICIO CÁLCULO DE NORMALIZACIÓN ---
-            $precioOriginal = (float)$payload['precio_unitario'];
-            $tc = (float)($payload['tipo_cambio'] ?? 1.0);
+            // "Sin cotización": el proveedor no surte; precio forzado a 0 y moneda base MXN
+            $precioOriginal = $sinCotizacion ? 0.0 : (float)$payload['precio_unitario'];
+            $tc = $sinCotizacion ? 1.0 : (float)($payload['tipo_cambio'] ?? 1.0);
 
             // Si incluye IVA, bajamos al subtotal (Normalización)
             $subtotalMXN = $incluyeIva ? ($precioOriginal / 1.16) : $precioOriginal;
 
             // Precio final comparable (Subtotal en Moneda Local)
-            $precioBaseMXN = $subtotalMXN * $tc;
+            $precioBaseMXN = $sinCotizacion ? 0.0 : ($subtotalMXN * $tc);
             // --- FIN CÁLCULO ---
 
             // 4. Persistencia en DB
@@ -377,8 +380,8 @@ class SourcingService
                 'id_proveedor'               => $esProspecto ? null : $payload['id_proveedor'],
                 'tipo_fuente'                => $payload['tipo_fuente'],
                 'nombre_prospecto'           => $esProspecto ? $payload['nombre_prospecto'] : null,
-                'precio_unitario'            => (float)$payload['precio_unitario'],
-                'moneda'                     => $payload['moneda'] ?? 'MXN',
+                'precio_unitario'            => $precioOriginal,
+                'moneda'                     => $sinCotizacion ? 'MXN' : ($payload['moneda'] ?? 'MXN'),
                 'tipo_cambio'                => $tc,
                 'iva_inc'                    => $incluyeIva ? 1 : 0, // <--- GUARDAR ESTADO
                 'precio_base_mxn'            => $precioBaseMXN,     // <--- CAMPO PARA EL ORDER BY
@@ -387,6 +390,7 @@ class SourcingService
                 'comentarios_comprador'      => $payload['comentarios_comprador'] ?? '',
                 'specs_particulares_proveedor' => $payload['specs_particulares_proveedor'],
                 'pago_inmediato'             => (int)($payload['pago_inmediato'] ?? 0),
+                'sin_cotizacion'             => $sinCotizacion ? 1 : 0,
                 'url_referencia'             => $payload['url_referencia'] ?? null,
                 'created_by'                 => $userId,
             ];
@@ -394,11 +398,14 @@ class SourcingService
             $this->requisicionCotizacionModel->insertQuotation($cotData);
 
             // 5. Cálculo de Ahorro para el mensaje de éxito
-            $ahorro = (float)$specs['precio_objetivo'] - $precioBaseMXN;
-            
-            $msg = $ahorro >= 0 
-                ? "Cotización guardada. ¡Ahorro detectado!" 
-                : "Cotización guardada. NOTA: Excede el Precio Objetivo.";
+            if ($sinCotizacion) {
+                $msg = "Se registró la respuesta SIN COTIZACIÓN para este proveedor.";
+            } else {
+                $ahorro = (float)$specs['precio_objetivo'] - $precioBaseMXN;
+                $msg = $ahorro >= 0
+                    ? "Cotización guardada. ¡Ahorro detectado!"
+                    : "Cotización guardada. NOTA: Excede el Precio Objetivo.";
+            }
 
             $this->db->commit();
             return ServiceResponse::success(null, $msg);
@@ -439,6 +446,11 @@ class SourcingService
             // 1. Obtener datos de la cotización
             $cotizacion = $this->requisicionCotizacionModel->getQuotationById($idCotizacion);
             if (!$cotizacion) throw new \Exception("La cotización no existe.", 404);
+
+            // Una cotización marcada como "sin cotización" no puede ser ganadora
+            if (!empty($cotizacion['sin_cotizacion'])) {
+                throw new \Exception("Esta cotización está marcada como SIN COTIZACIÓN y no puede ser seleccionada como ganadora.", 409);
+            }
 
             // --- REGLA DE NEGOCIO: Mínimo 3 Cotizaciones ---
             $count = $this->requisicionCotizacionModel->countActiveQuotations((int)$cotizacion['idrequisicionarticulo']);

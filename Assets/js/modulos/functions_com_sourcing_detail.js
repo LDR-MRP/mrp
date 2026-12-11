@@ -62,6 +62,22 @@ const SourcingDetail = {
             if(isMXN) $('#txt-tc').val('1.0000');
         });
 
+        // Estado "Sin cotización": fuerza precio 0 y libera el PDF obligatorio
+        $('#check-sin-cotizacion').on('change', function() {
+            const sinCot = $(this).is(':checked');
+            $('#txt-price').val(sinCot ? '0' : '').prop('disabled', sinCot).prop('required', !sinCot);
+            $('#file-pdf').prop('required', !sinCot);
+            // Solo con "sin cotización" se fija MXN / TC 1; en flujo normal no se toca
+            if (sinCot) {
+                $('#sel-currency').val('MXN').prop('disabled', true);
+                $('#txt-tc').val('1.0000').prop('disabled', true);
+                $('#check-iva-inc').prop('checked', false).prop('disabled', true);
+            } else {
+                $('#sel-currency, #txt-tc, #check-iva-inc').prop('disabled', false);
+                $('#sel-currency').trigger('change'); // Reevalúa visibilidad del tipo de cambio
+            }
+        });
+
         // Cambio de Partida en el menú lateral
         this.dom.$sidebar.on('click', '.item-negotiation', function() {
             const idReqArt = $(this).data('id');
@@ -430,6 +446,7 @@ const SourcingDetail = {
                 const priceBaseMXN = this.getNormalizedPrice(q);
                 const diff = this.state.targetPrice - priceBaseMXN;
                 const isWinner = q.es_ganadora == 1;
+                const isSinCot = parseInt(q.sin_cotizacion) === 1;
                 const cardClass = isWinner ? 'border-success bg-success-subtle bg-opacity-10' : 'border-light-subtle';
                 const taxLabel = (parseInt(q.iva_inc) === 1) 
                     ? '<span class="text-info">IVA Incluido</span>' 
@@ -450,9 +467,15 @@ const SourcingDetail = {
                     } else {
                         actionButton = `<button class="btn btn-light w-100 disabled opacity-50">SIN SELECCIÓN</button>`;
                     }
+                } else if (isSinCot) {
+                    // Cotización marcada como "sin cotización": no puede ser ganadora
+                    actionButton = `
+                        <div class="alert alert-warning border-0 shadow-sm mb-0 text-center py-2">
+                            <i class="ri-close-circle-line me-1"></i> SIN COTIZACIÓN
+                        </div>`;
                 } else {
                     // Si sigue abierto, mostramos los botones de acción normales (Elegir o Promover)
-                    actionButton = q.es_ganadora == 1 
+                    actionButton = q.es_ganadora == 1
                         ? `<button class="btn btn-success w-100 btn-sm fw-bold btn-action shadow" data-id="${q.idcotizacion}" data-action="promote">
                             <i class="ri-rocket-2-line me-1"></i> PROMOVER A SKU
                         </button>`
@@ -562,6 +585,16 @@ const SourcingDetail = {
         // Usamos ternario para asegurar que el backend reciba '1' o '0'
         formData.append('iva_inc', $('#check-iva-inc').is(':checked') ? '1' : '0');
 
+        // Estado "Sin cotización": precio forzado a 0 en backend
+        const sinCotizacion = $('#check-sin-cotizacion').is(':checked');
+        formData.append('sin_cotizacion', sinCotizacion ? '1' : '0');
+        if (sinCotizacion) {
+            formData.set('precio_unitario', '0');
+            // Los campos moneda/tipo de cambio quedan deshabilitados; forzamos MXN/1
+            formData.set('moneda', 'MXN');
+            formData.set('tipo_cambio', '1');
+        }
+
         Sys_Core.Net.post({
             url: this.config.endpoints.saveQuote,
             payload: formData,
@@ -571,6 +604,7 @@ const SourcingDetail = {
             onDone: () => {
                 // LIMPIEZA: Reset del formulario y ocultar campos condicionales
                 self.dom.$form[0].reset();
+                $('#check-sin-cotizacion').prop('checked', false).trigger('change'); // Restaura precio/PDF
                 $('#group-tc, #container-url-referencia, #container-spot-buy').addClass('d-none');
                 $('#wrapper-select-provider').removeClass('d-none');
                 $('#wrapper-input-prospect').addClass('d-none');

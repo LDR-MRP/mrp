@@ -24,6 +24,8 @@ class StoreQuotationRequest extends Requests
 
         // --- INICIO LÓGICA PROSPECTO VS CATÁLOGO ---
         $esProspecto = ($this->data['es_prospecto'] ?? '0') === '1';
+        // Estado "Sin cotización": el proveedor no puede suministrar; precio forzado a 0 y sin PDF obligatorio.
+        $sinCotizacion = ($this->data['sin_cotizacion'] ?? '0') === '1';
 
         if ($esProspecto) {
             if (empty($this->data['nombre_prospecto'])) {
@@ -36,9 +38,9 @@ class StoreQuotationRequest extends Requests
         }
         // --- FIN LÓGICA PROSPECTO ---
 
-        // 2. Validación Financiera
+        // 2. Validación Financiera (se omite cuando la cotización se marca como "sin cotización")
         $precio = (float)($this->data['precio_unitario'] ?? 0);
-        if ($precio <= 0) {
+        if (!$sinCotizacion && $precio <= 0) {
             $this->addError('precio_unitario', 'El precio unitario cotizado debe ser mayor a cero.');
         }
 
@@ -64,10 +66,12 @@ class StoreQuotationRequest extends Requests
             }
         }
 
-        // 3. Validación de Evidencia Física (PDF)
+        // 3. Validación de Evidencia Física (PDF) - no aplica para "sin cotización"
         // Usamos el método files() de tu clase base
         $files = $this->files();
-        if (empty($files['cotizacion_pdf']) || $files['cotizacion_pdf']['error'] !== UPLOAD_ERR_OK) {
+        if ($sinCotizacion) {
+            // Sin validación de PDF ni precio para cotizaciones marcadas como no disponibles
+        } elseif (empty($files['cotizacion_pdf']) || $files['cotizacion_pdf']['error'] !== UPLOAD_ERR_OK) {
             $this->addError('cotizacion_pdf', 'Es obligatorio adjuntar la cotización oficial en formato PDF.');
         } else {
             // Verificación de MIME Type real (Seguridad DevSecOps)

@@ -44,6 +44,7 @@ class Com_requisicionCotizacionModel extends Mysql
                     c.precio_unitario,
                     -- NUEVOS CAMPOS DE INTELIGENCIA RETAIL
                     c.pago_inmediato,
+                    c.sin_cotizacion,
                     c.url_referencia,
                     c.url_pdf_cotizacion,
                     c.url_foto_producto,
@@ -101,9 +102,10 @@ class Com_requisicionCotizacionModel extends Mysql
                     comentarios_comprador,
                     specs_particulares_proveedor,
                     pago_inmediato,
+                    sin_cotizacion,
                     url_referencia,
                     created_by
-                ) VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                ) VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         /**
          * MAPEO SEGURO: 
@@ -127,6 +129,7 @@ class Com_requisicionCotizacionModel extends Mysql
             $data['comentarios_comprador'] ?? null,
             $data['specs_particulares_proveedor'] ?? '',
             (int)($data['pago_inmediato'] ?? 0),
+            (int)($data['sin_cotizacion'] ?? 0),
             $data['url_referencia'] ?? null,
             $data['created_by'] ?? null
         ];
