@@ -76,6 +76,48 @@ const SourcingDetail = {
             if (action === 'promote') self.openPromoteModal(id);
         });
 
+        // Reemplazar documento (PDF o foto) de una cotización
+        this.dom.$grid.on('click', '.btn-replace-doc', function () {
+            const idCot = $(this).data('id');
+            const doc = $(this).data('doc'); // 'pdf' | 'foto'
+
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = doc === 'pdf' ? 'application/pdf' : 'image/*';
+            input.onchange = () => {
+                if (!input.files.length) return;
+                const fd = new FormData();
+                fd.append(doc === 'pdf' ? 'cotizacion_pdf' : 'foto_producto', input.files[0]);
+                Sys_Core.Net.post({
+                    url: `${Sys_Core.Config.baseUrl}/api/v1/sourcing/quotations/${idCot}/documents`,
+                    payload: fd,
+                    contentType: false,
+                    processData: false,
+                    onDone: () => self.switchItem(self.state.activeItem)
+                });
+            };
+            input.click();
+        });
+
+        // Dar de baja (soft delete) una cotización
+        this.dom.$grid.on('click', '.btn-delete-quote', function () {
+            const idCot = $(this).data('id');
+            Sys_Core.UI.confirm({
+                title: '¿Dar de baja cotización?',
+                text: 'La propuesta se ocultará del cuadro comparativo. Esta acción no se puede deshacer.',
+                icon: 'warning',
+                confirmText: 'Sí, dar de baja'
+            }).then((res) => {
+                if (!res.isConfirmed) return;
+                Sys_Core.Net.post({
+                    url: `${Sys_Core.Config.baseUrl}/api/v1/sourcing/quotations/${idCot}`,
+                    method: 'DELETE',
+                    payload: {},
+                    onDone: () => self.switchItem(self.state.activeItem)
+                });
+            });
+        });
+
         this.dom.$btnPromote.on('click', () => this.submitFinalPromotion());
 
         /**
@@ -420,9 +462,22 @@ const SourcingDetail = {
                             <!-- Evidencias -->
                             <div class="d-flex justify-content-between align-items-center mb-4">
                                 <span class="fs-11 text-muted text-uppercase fw-bold ls-1">Evidencias:</span>
-                                <div>
-                                    ${q.url_pdf_cotizacion ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_pdf_cotizacion}" target="_blank" class="me-2 text-danger" title="Ver Cotización PDF"><i class="ri-file-pdf-line fs-18"></i></a>` : ''}
-                                    ${q.url_foto_producto ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_foto_producto}" target="_blank" class="text-info" title="Ver Evidencia Física"><i class="ri-image-line fs-18"></i></a>` : ''}
+                                <div class="d-flex align-items-center gap-1">
+                                    ${q.url_pdf_cotizacion ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_pdf_cotizacion}" target="_blank" class="me-1 text-danger" title="Ver Cotización PDF"><i class="ri-file-pdf-line fs-18"></i></a>` : ''}
+                                    ${q.url_foto_producto ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_foto_producto}" target="_blank" class="me-1 text-info" title="Ver Evidencia Física"><i class="ri-image-line fs-18"></i></a>` : ''}
+                                    ${!isCataloged ? `
+                                    <span class="vr mx-1"></span>
+                                    <button class="btn btn-sm btn-light border btn-replace-doc" data-id="${q.idcotizacion}" data-doc="pdf" title="Reemplazar PDF">
+                                        <i class="ri-refresh-line text-danger"></i>
+                                    </button>
+                                    <button class="btn btn-sm btn-light border btn-replace-doc" data-id="${q.idcotizacion}" data-doc="foto" title="Reemplazar Foto">
+                                        <i class="ri-image-edit-line text-info"></i>
+                                    </button>
+                                    ${q.es_ganadora != 1 ? `
+                                    <button class="btn btn-sm btn-light border btn-delete-quote text-danger" data-id="${q.idcotizacion}" title="Dar de baja cotización">
+                                        <i class="ri-delete-bin-line"></i>
+                                    </button>` : ''}
+                                    ` : ''}
                                 </div>
                             </div>
 
