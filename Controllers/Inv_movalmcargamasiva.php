@@ -84,7 +84,7 @@ class Inv_movalmcargamasiva extends Controllers
 			['ALMACEN_ORIGEN', 'Sí', 'Nombre exacto del almacén de origen (elige de la lista desplegable, ver hoja "Almacenes").'],
 			['ALMACEN_DESTINO', 'Sí', 'Nombre exacto del almacén de destino (elige de la lista desplegable, ver hoja "Almacenes"). Debe ser distinto al de origen.'],
 			['CLAVE_ARTICULO', 'Sí', 'Clave del producto (cve_articulo) tal como está en el catálogo de inventario. Debe existir y estar activo.'],
-			['TIPO_ELEMENTO', 'Condicional', 'Solo si la clave existe con varios tipos (ej. R=Refacción y C=Componente): indica a cuál aplica. Si la clave tiene un solo tipo, déjalo vacío.'],
+			['TIPO_ELEMENTO', 'Condicional', 'Solo si la clave existe con varios tipos (ej. R=Refacción y C=Componente): indica a cuál aplica. Letras: C=Componente, R=Refacción, H=Herramienta, I=Insumo, P=Producto, K=Kit, S=Servicio. Si la clave tiene un solo tipo, déjalo vacío.'],
 			['CANTIDAD', 'Sí', 'Numérico mayor a 0.'],
 			['COSTO_UNITARIO', 'No', 'Numérico. Si se deja vacío se usa 0.'],
 			['REFERENCIA', 'No', 'Texto libre. Si se deja vacío queda en blanco.'],
@@ -178,7 +178,7 @@ class Inv_movalmcargamasiva extends Controllers
 			$this->agregarValidacionLista($hojaMov, 'A', 3, 500, $rangoAlmacenes);
 			$this->agregarValidacionLista($hojaMov, 'B', 3, 500, $rangoAlmacenes);
 		}
-		$this->agregarValidacionLista($hojaMov, 'D', 2, 500, '"C,R,H,P,K,S"');
+		$this->agregarValidacionLista($hojaMov, 'D', 2, 500, '"C,R,H,I,P,K,S"');
 
 		foreach (range('A', 'H') as $col) {
 			$hojaMov->getColumnDimension($col)->setWidth(22);

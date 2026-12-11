@@ -87,7 +87,7 @@ class Inv_movcargamasiva extends Controllers
 			['ALMACEN', 'Sí', 'Nombre exacto del almacén (elige de la lista desplegable, ver hoja "Almacenes").'],
 			['PROVEEDOR', 'Sí', 'Nombre exacto del proveedor (elige de la lista desplegable, ver hoja "Proveedores").'],
 			['CLAVE_ARTICULO', 'Sí', 'Clave del producto (cve_articulo) tal como está en el catálogo de inventario. Debe existir y estar activo.'],
-			['TIPO_ELEMENTO', 'Condicional', 'Solo si la clave existe con varios tipos (ej. R=Refacción y C=Componente): indica a cuál aplica. Si la clave tiene un solo tipo, déjalo vacío.'],
+			['TIPO_ELEMENTO', 'Condicional', 'Solo si la clave existe con varios tipos (ej. R=Refacción y C=Componente): indica a cuál aplica. Letras: C=Componente, R=Refacción, H=Herramienta, I=Insumo, P=Producto, K=Kit, S=Servicio. Si la clave tiene un solo tipo, déjalo vacío.'],
 			['CANTIDAD', 'Sí', 'Numérico mayor a 0.'],
 			['COSTO_UNITARIO', 'No', 'Numérico. Si se deja vacío se usa 0.'],
 			['REFERENCIA', 'No', 'Texto libre. Si se deja vacío queda en blanco.'],
@@ -233,7 +233,7 @@ class Inv_movcargamasiva extends Controllers
 			$rangoProveedores = 'Proveedores!$B$2:$B$' . (1 + $totalProveedores);
 			$this->agregarValidacionLista($hojaMov, 'C', 3, 500, $rangoProveedores);
 		}
-		$this->agregarValidacionLista($hojaMov, 'E', 2, 500, '"C,R,H,P,K,S"');
+		$this->agregarValidacionLista($hojaMov, 'E', 2, 500, '"C,R,H,I,P,K,S"');
 
 		foreach (range('A', 'I') as $col) {
 			$hojaMov->getColumnDimension($col)->setWidth(22);

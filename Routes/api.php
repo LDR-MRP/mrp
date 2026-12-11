@@ -131,6 +131,8 @@ Route::post('api/v1/sourcing/quotations', [SourcingController::class, 'addQuotat
 Route::post('api/v1/sourcing/quotations/{id}/select-winner', [SourcingController::class, 'selectWinner'])->middleware([AuthMiddleware::class]);
 // Realiza el borrado lógico de una cotización de sourcing. DELETE /api/v1/sourcing/quotations/{id}
 Route::delete('api/v1/sourcing/quotations/{id}', [SourcingController::class, 'deleteQuotation'])->middleware([AuthMiddleware::class]);
+// Reemplaza los documentos (PDF / foto) de una cotización existente
+Route::post('api/v1/sourcing/quotations/{id}/documents', [SourcingController::class, 'updateQuotationDocuments'])->middleware([AuthMiddleware::class]);
 // Convierte una partida de sourcing en un artículo oficial del catálogo maestro. Requiere que previamente se haya seleccionado una cotización ganadora.
 Route::post('api/v1/sourcing/promote-to-catalog', [SourcingController::class, 'promoteToCatalog'])->middleware([AuthMiddleware::class]);
 

@@ -41,6 +41,7 @@
   function aplica(sel) {
     if (!(sel instanceof HTMLSelectElement)) return false;
     if (sel.dataset.buscar === "false") return false;
+    if (sel.closest("[data-sin-select-buscador]")) return false; // <-- nuevo
     if (sel.multiple || sel.size > 1 || sel.disabled) return false;
     if (sel.classList.contains("select2-hidden-accessible") || sel.tomselect) return false;
     if (sel.closest(".bootstrap-select") || sel.classList.contains("selectpicker")) return false; // bootstrap-select ya trae buscador
