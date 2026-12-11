@@ -28,7 +28,8 @@
                                 </p>
                             </div>
                         </div>
-                        <div class="text-end">
+                        <div class="text-end d-flex align-items-center gap-2 justify-content-end">
+                            <div id="event-doc-actions"></div>
                             <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-3 py-2 fs-11" id="lbl-status-header">ABIERTO</span>
                         </div>
                     </div>

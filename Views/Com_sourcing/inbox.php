@@ -89,9 +89,16 @@
                             
                             <div class="mb-3">
                                 <label class="form-label fs-12 text-uppercase fw-bold text-muted">Título de la Negociación</label>
-                                <input type="text" class="form-control border-light shadow-sm bg-light-subtle" 
+                                <input type="text" class="form-control border-light shadow-sm bg-light-subtle"
                                        id="txtEventTitle" placeholder="Ej: Licitación de Llantas Q3">
                                 <small class="text-muted">Este nombre identificará al grupo en el Hub.</small>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fs-12 text-uppercase fw-bold text-muted">Dibujo Técnico (Opcional)</label>
+                                <input type="file" class="form-control border-light shadow-sm bg-light-subtle"
+                                       id="fileEventDoc" accept="application/pdf">
+                                <small class="text-muted">Plano o ficha técnica de lo solicitado para la negociación.</small>
                             </div>
 
                             <hr class="border-light opacity-50">

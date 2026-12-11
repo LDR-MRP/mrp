@@ -9,6 +9,7 @@ const SourcingDetail = {
         endpoints: {
             // Nuevo: Carga el workspace completo por ID de Evento
             workspace: (id) => `${Sys_Core.Config.baseUrl}/api/v1/sourcing/events/${id}/workspace`,
+            eventDocument: (id) => `${Sys_Core.Config.baseUrl}/api/v1/sourcing/events/${id}/document`,
             // Para cambiar entre partidas en la lista izquierda
             getItem: (id) => `${Sys_Core.Config.baseUrl}/api/v1/sourcing/comparison/${id}`,
             saveQuote: `${Sys_Core.Config.baseUrl}/api/v1/sourcing/quotations`,
@@ -94,6 +95,26 @@ const SourcingDetail = {
                     contentType: false,
                     processData: false,
                     onDone: () => self.switchItem(self.state.activeItem)
+                });
+            };
+            input.click();
+        });
+
+        // Cargar / reemplazar el PDF de referencia del evento
+        $('#event-doc-actions').on('click', '#btn-upload-event-doc, #btn-replace-event-doc', function () {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'application/pdf';
+            input.onchange = () => {
+                if (!input.files.length) return;
+                const fd = new FormData();
+                fd.append('documento_evento', input.files[0]);
+                Sys_Core.Net.post({
+                    url: self.config.endpoints.eventDocument(self.state.eventId),
+                    payload: fd,
+                    contentType: false,
+                    processData: false,
+                    onDone: () => self.loadWorkspace()
                 });
             };
             input.click();
@@ -240,6 +261,9 @@ const SourcingDetail = {
                 $('#lbl-comprador-name').html(`<i class="ri-user-star-line me-1 text-primary"></i> ${event.comprador_nombre}`);
                 $('#lbl-status-header').text(event.estatus_evento);
 
+                // 1.5. PDF de referencia del evento (ver / cargar / reemplazar)
+                self.renderEventDocument(event.url_documento);
+
                 // 2. Renderizar Menú Lateral (Partidas)
                 self.renderSidebar(items, initial_item.specs.idrequisicionarticulo);
 
@@ -252,6 +276,27 @@ const SourcingDetail = {
                 }
             }
         });
+    },
+
+    /**
+     * Renderiza las acciones del PDF de referencia del evento en el hero header.
+     */
+    renderEventDocument: function (docPath) {
+        const $box = $('#event-doc-actions');
+        if (docPath) {
+            $box.html(`
+                <a href="${Sys_Core.Config.baseUrl}/${docPath}" target="_blank" class="btn btn-soft-primary btn-sm border" title="Ver dibujo técnico">
+                    <i class="ri-file-pdf-line me-1"></i> Dibujo Técnico
+                </a>
+                <button class="btn btn-soft-secondary btn-sm border" id="btn-replace-event-doc" title="Reemplazar dibujo técnico">
+                    <i class="ri-refresh-line"></i>
+                </button>`);
+        } else {
+            $box.html(`
+                <button class="btn btn-soft-secondary btn-sm border" id="btn-upload-event-doc" title="Cargar dibujo técnico">
+                    <i class="ri-upload-2-line me-1"></i> Dibujo Técnico
+                </button>`);
+        }
     },
 
     /**

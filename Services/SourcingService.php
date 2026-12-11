@@ -153,11 +153,28 @@ class SourcingService
     public function createEvent(array $userContext): ServiceResponse
     {
         $request = new StoreSourcingEventRequest();
+        $uploadedDocPath = null;
         try {
             $request->validate();
             $payload = $request->all();
             $userId = (int)$userContext['id'];
             $userPlantaId = (int)$userContext['plantaid'];
+
+            // 0. Dibujo técnico opcional (plano / ficha de lo solicitado)
+            if (!empty($_FILES['documento_evento']['tmp_name']) && $_FILES['documento_evento']['error'] === UPLOAD_ERR_OK) {
+                $finfo = new \finfo(FILEINFO_MIME_TYPE);
+                if ($finfo->file($_FILES['documento_evento']['tmp_name']) !== 'application/pdf') {
+                    throw new \InvalidArgumentException(json_encode([
+                        'status' => false,
+                        'errors' => ['documento_evento' => 'El archivo debe ser un PDF válido.']
+                    ]));
+                }
+                $dir = 'Assets/uploads/sourcing/events/';
+                if (!is_dir($dir)) mkdir($dir, 0755, true);
+                $uploadedDocPath = $dir . 'EVT_' . time() . '_' . bin2hex(random_bytes(4)) . '.pdf';
+                move_uploaded_file($_FILES['documento_evento']['tmp_name'], $uploadedDocPath);
+            }
+
             $this->db->beginTransaction();
 
             // 1. Generar Folio Único (Regla de Negocio: SOUR-AAMMDD-XXXX)
@@ -167,6 +184,7 @@ class SourcingService
             $eventData = [
                 'folio'        => $folio,
                 'titulo'       => $payload['titulo'] ?? 'Negociación de Compras',
+                'url_documento' => $uploadedDocPath,
                 'comprador_id' => $userId,
                 'planta_id'    => $userPlantaId,
                 'created_by'   => $userId,
@@ -215,6 +233,7 @@ class SourcingService
             {
                 $this->db->rollBack();
             }
+            if ($uploadedDocPath && is_file($uploadedDocPath)) @unlink($uploadedDocPath);
             return ServiceResponse::validation($i->getMessage());
         }
         catch (\PDOException $p)
@@ -223,11 +242,12 @@ class SourcingService
             {
                 $this->db->rollBack();
             }
+            if ($uploadedDocPath && is_file($uploadedDocPath)) @unlink($uploadedDocPath);
             $this->logMessage($p, \LogLevel::CRITICAL, [
                 'action' => 'createEvent',
                 'id_user' => $userId
             ]);
-            return ServiceResponse::error(message: "Ocurrió un error de integridad en la base de datos.");            
+            return ServiceResponse::error(message: "Ocurrió un error de integridad en la base de datos.");
         }
         catch (\Exception $e)
         {
@@ -235,8 +255,63 @@ class SourcingService
             {
                 $this->db->rollBack();
             }
+            if ($uploadedDocPath && is_file($uploadedDocPath)) @unlink($uploadedDocPath);
             $this->logMessage($e, \LogLevel::CRITICAL, ['payload' => $payload]);
             return ServiceResponse::error($e->getMessage());
+        }
+    }
+
+    /**
+     * Sube o reemplaza el dibujo técnico (PDF) del evento de sourcing.
+     *
+     * @param int $eventId ID del evento (src_eventos_sourcing.id).
+     * @param array $userContext Usuario autenticado.
+     */
+    public function updateEventDocument(int $eventId, array $userContext): ServiceResponse
+    {
+        $newDocPath = null;
+        try {
+            $event = $this->eventoSourcingModel->getEventHeader($eventId);
+            if (!$event) return ServiceResponse::error("El evento de negociación no existe.", 404);
+
+            if (empty($_FILES['documento_evento']['tmp_name']) || $_FILES['documento_evento']['error'] !== UPLOAD_ERR_OK) {
+                return ServiceResponse::error("No se recibió ningún archivo PDF.", 422);
+            }
+
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            if ($finfo->file($_FILES['documento_evento']['tmp_name']) !== 'application/pdf') {
+                return ServiceResponse::error("El archivo debe ser un PDF válido.", 422);
+            }
+
+            $dir = 'Assets/uploads/sourcing/events/';
+            if (!is_dir($dir)) mkdir($dir, 0755, true);
+            $newDocPath = $dir . 'EVT_' . time() . '_' . bin2hex(random_bytes(4)) . '.pdf';
+            move_uploaded_file($_FILES['documento_evento']['tmp_name'], $newDocPath);
+
+            $this->eventoSourcingModel->updateEventDocument($eventId, $newDocPath, (int)$userContext['id']);
+
+            // Eliminar PDF anterior si existía
+            if (!empty($event['url_documento']) && is_file($event['url_documento'])) {
+                @unlink($event['url_documento']);
+            }
+
+            $this->eventoSourcingModel->logAudit(
+                $eventId,
+                AuditAction::UPDATED,
+                "Dibujo técnico del evento cargado/reemplazado.",
+                (int)$userContext['id']
+            );
+
+            return ServiceResponse::success(['url_documento' => $newDocPath], "Documento cargado correctamente.");
+
+        } catch (\Throwable $e) {
+            if ($newDocPath && is_file($newDocPath)) @unlink($newDocPath);
+            $this->logMessage($e, \LogLevel::ERROR, [
+                'action' => 'updateEventDocument',
+                'idevento' => $eventId,
+                'id_user' => $userContext['id'] ?? null
+            ]);
+            return ServiceResponse::error($e->getMessage(), 500);
         }
     }
 

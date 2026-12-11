@@ -204,10 +204,14 @@ const SourcingInbox = {
             return;
         }
 
-        const payload = {
-            titulo: title,
-            items: this.state.selected
-        };
+        const fd = new FormData();
+        fd.append('titulo', title);
+        this.state.selected.forEach(id => fd.append('items[]', id));
+
+        const fileInput = document.getElementById('fileEventDoc');
+        if (fileInput && fileInput.files.length) {
+            fd.append('documento_evento', fileInput.files[0]);
+        }
 
         Sys_Core.UI.confirm({
             title: '¿Generar Folio de Negociación?',
@@ -217,12 +221,14 @@ const SourcingInbox = {
             if (result.isConfirmed) {
                 Sys_Core.Net.post({
                     url: this.config.endpoints.create,
-                    payload: payload,
+                    payload: fd,
+                    contentType: false,
+                    processData: false,
                     $btn: this.dom.$btnConfirm, // Muestra spinner automáticamente
                     onDone: function (res) {
                         // El servicio devuelve {folio: "SOUR-XXXX"}
                         Sys_Core.UI.notify(`Evento ${res.data.folio} generado con éxito.`, 'success');
-                        
+
                         // Redirigir al Panel principal después de un breve delay
                         setTimeout(() => {
                             Sys_Core.Navigation.to('com_sourcing');

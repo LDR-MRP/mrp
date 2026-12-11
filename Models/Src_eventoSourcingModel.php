@@ -31,6 +31,7 @@ class Src_eventoSourcingModel extends Mysql
                     ev.id,
                     ev.folio,
                     ev.titulo,
+                    ev.url_documento,
                     ev.estatus_evento,
                     ev.created_at,
                     u.nombres as comprador_nombre,
@@ -55,13 +56,14 @@ class Src_eventoSourcingModel extends Mysql
      */
     public function createEventHeader(array $data): int|string
     {
-        $query = "INSERT INTO {$this->table} 
-                  (folio, titulo, planta_id, comprador_id, estatus_evento, created_by, created_at) 
-                  VALUES (?, ?, ?, ?, ?, ?, ?)";
-        
+        $query = "INSERT INTO {$this->table}
+                  (folio, titulo, url_documento, planta_id, comprador_id, estatus_evento, created_by, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
         $params = [
             $data['folio'],
             $data['titulo'],
+            $data['url_documento'] ?? null,
             $data['planta_id'],
             $data['comprador_id'],
             $data['estatus_evento'] ?? 'ABIERTO',
@@ -168,6 +170,25 @@ class Src_eventoSourcingModel extends Mysql
     }
 
     /**
+     * Actualiza la ruta del documento PDF de referencia del evento.
+     */
+    public function updateEventDocument(int $eventId, string $docPath, int $userId): bool
+    {
+        $query = "UPDATE {$this->table}
+                  SET url_documento = ?,
+                      updated_by = ?,
+                      updated_at = ?
+                  WHERE id = ?";
+
+        return $this->updateAffected($query, [
+            $docPath,
+            $userId,
+            date('Y-m-d H:i:s'),
+            $eventId
+        ]) > 0;
+    }
+
+    /**
      * Obtiene la información de cabecera de un evento de sourcing.
      * 
      * @param int $id ID del evento (PK de src_eventos_sourcing).
@@ -179,6 +200,7 @@ class Src_eventoSourcingModel extends Mysql
                     ev.id,
                     ev.folio,
                     ev.titulo,
+                    ev.url_documento,
                     ev.estatus_evento,
                     ev.created_at,
                     ev.comprador_id,
