@@ -731,6 +731,75 @@ class SourcingService
     }
 
     /**
+     * Reemplaza los documentos de evidencia (PDF / foto) de una cotización existente.
+     * No modifica precios ni condición de ganadora.
+     *
+     * @param int $idCotizacion ID de la cotización.
+     * @param array $userContext Usuario autenticado.
+     */
+    public function updateQuotationDocuments(int $idCotizacion, array $userContext): ServiceResponse
+    {
+        try {
+            $cot = $this->requisicionCotizacionModel->getQuotationById($idCotizacion);
+            if (!$cot) return ServiceResponse::error("La cotización no existe.", 404);
+
+            $idReqArt = (int)$cot['idrequisicionarticulo'];
+            $partida = $this->requisicionModel->getLineItemContext($idReqArt);
+            if (!empty($partida['inventarioid'])) {
+                return ServiceResponse::error("La partida ya fue catalogada en el WMS. Los documentos son inmutables.", 409);
+            }
+
+            // 1. Gestionar archivos (mismo esquema de rutas que storeQuotation)
+            $path = "Assets/uploads/quotations/art_{$idReqArt}/";
+            if (!is_dir($path)) mkdir($path, 0755, true);
+
+            $newPdf = null;
+            $newFoto = null;
+
+            if (!empty($_FILES['cotizacion_pdf']['tmp_name'])) {
+                $newPdf = $path . "COT_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
+                move_uploaded_file($_FILES['cotizacion_pdf']['tmp_name'], $newPdf);
+            }
+            if (!empty($_FILES['foto_producto']['tmp_name'])) {
+                $newFoto = $path . "IMG_" . time() . "_" . bin2hex(random_bytes(4)) . ".jpg";
+                $this->resizeImage($_FILES['foto_producto']['tmp_name'], $newFoto, 1200);
+            }
+
+            if (!$newPdf && !$newFoto) {
+                return ServiceResponse::error("No se recibió ningún archivo para reemplazar.", 422);
+            }
+
+            // 2. Persistir nuevas rutas
+            $this->requisicionCotizacionModel->updateQuotationDocuments($idCotizacion, $newPdf, $newFoto);
+
+            // 3. Eliminar archivos físicos reemplazados
+            foreach (['url_pdf_cotizacion' => $newPdf, 'url_foto_producto' => $newFoto] as $campo => $nuevo) {
+                if ($nuevo && !empty($cot[$campo]) && is_file($cot[$campo])) {
+                    @unlink($cot[$campo]);
+                }
+            }
+
+            // 4. Auditoría
+            $this->requisicionCotizacionModel->logAudit(
+                (int)$cot['requisicionid'],
+                AuditAction::UPDATED,
+                "Documentos de cotización #{$idCotizacion} reemplazados.",
+                (int)$userContext['id']
+            );
+
+            return ServiceResponse::success(null, "Documentos actualizados correctamente.");
+
+        } catch (\Throwable $e) {
+            $this->logMessage($e, \LogLevel::ERROR, [
+                'action' => 'updateQuotationDocuments',
+                'idcotizacion' => $idCotizacion,
+                'id_user' => $userContext['id'] ?? null
+            ]);
+            return ServiceResponse::error($e->getMessage(), 500);
+        }
+    }
+
+    /**
      * Redimensiona una imagen para optimizar espacio en disco.
      * @private
      */
