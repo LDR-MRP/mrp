@@ -47,6 +47,23 @@ class Inv_tipo_cambio_monedaModel extends Mysql
         return $this->select_all($sql, $params);
     }
 
+    /**
+     * Devuelve el tipo de cambio vigente más reciente para una clave de moneda
+     * (ej. 'USD'). Se usa como tasa global de visualización en Sourcing.
+     */
+    public function getLatestTipoCambioByClave(string $cveMoneda): ?float
+    {
+        $sql = "SELECT t.tipo_cambio
+                FROM wms_tipo_cambio_moneda t
+                INNER JOIN wms_moneda m ON m.idmoneda = t.monedaid
+                WHERE m.cve_moneda = ? AND t.estado = 2
+                ORDER BY t.fecha_creacion DESC
+                LIMIT 1";
+
+        $row = $this->select($sql, [$cveMoneda]);
+        return $row ? (float)$row['tipo_cambio'] : null;
+    }
+
     public function existeTipoCambio($monedaid, $fecha)
     {
         $sql = "SELECT idtipocambio 

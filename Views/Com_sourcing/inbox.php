@@ -43,12 +43,18 @@
                                         <i class="ri-search-2-line search-icon"></i>
                                     </div>
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-md-3">
                                     <select class="form-select border-light shadow-sm" id="filter-category">
                                         <option value="">Todas las categorías</option>
                                         <option value="COMPONENTE">Componentes</option>
                                         <option value="SERVICIO">Servicios</option>
                                         <option value="TI">Tecnología / IT</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <select class="form-select border-light shadow-sm" id="sel-view-currency">
+                                        <option value="MXN">Ver en MXN</option>
+                                        <option value="USD">Ver en USD</option>
                                     </select>
                                 </div>
                             </div>

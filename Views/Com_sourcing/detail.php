@@ -174,10 +174,20 @@
                             <h6 class="card-title mb-0 flex-grow-1 fw-bold text-uppercase fs-11 text-muted ls-1">
                                 <i class="ri-layout-grid-line me-1"></i> Análisis de Propuestas
                             </h6>
-                            <div class="flex-shrink-0 text-muted fs-11 text-uppercase fw-medium">
-                                Presupuesto Objetivo: 
-                                <b class="text-body fs-14" id="lbl-target-price">$0.00</b> 
-                                <span class="badge bg-light text-muted border border-light-subtle ms-1">Neto</span> <!-- Etiqueta de claridad -->
+                            <div class="flex-shrink-0 d-flex align-items-center gap-2">
+                                <div class="input-group input-group-sm" style="width: 130px;">
+                                    <span class="input-group-text bg-light border-light-subtle fs-10 text-uppercase fw-bold">Vista</span>
+                                    <select class="form-select border-light-subtle fs-11" id="sel-view-currency">
+                                        <option value="MXN">MXN</option>
+                                        <option value="USD">USD</option>
+                                    </select>
+                                </div>
+                                <span class="text-muted fs-10" id="lbl-view-tc" title="Tipo de cambio global USD/MXN"></span>
+                                <div class="text-muted fs-11 text-uppercase fw-medium">
+                                    Presupuesto Objetivo:
+                                    <b class="text-body fs-14" id="lbl-target-price">$0.00</b>
+                                    <span class="badge bg-light text-muted border border-light-subtle ms-1" id="lbl-target-tag">Neto</span>
+                                </div>
                             </div>
                         </div>
                         <div class="card-body">

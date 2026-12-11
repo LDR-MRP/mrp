@@ -17,7 +17,9 @@ const SourcingInbox = {
     state: {
         items: [],     // Datos crudos del servidor
         selected: [],   // IDs de partidas seleccionadas
-        targetId: null
+        targetId: null,
+        displayCurrency: localStorage.getItem('sourcing_view_currency') || 'MXN',
+        usdRate: null
     },
 
     dom: {},
@@ -29,6 +31,7 @@ const SourcingInbox = {
         Sys_Core.Auth.validateSession();
         
         this.cacheDOM();
+        $('#sel-view-currency').val(this.state.displayCurrency);
         this.bindEvents();
         this.loadData();
     },
@@ -65,6 +68,11 @@ const SourcingInbox = {
             self.createEvent();
         });
         
+        // Selector de moneda de visualización (MXN / USD)
+        $('#sel-view-currency').on('change', function() {
+            self.setDisplayCurrency($(this).val());
+        });
+
         // Búsqueda local básica (Opcional, para UX rápida)
         $('#searchInbox').on('keyup', function() {
             const term = $(this).val().toLowerCase();
@@ -81,7 +89,8 @@ const SourcingInbox = {
         Sys_Core.Net.get({
             url: this.config.endpoints.pending,
             onSuccess: function (res) {
-                self.state.items = res.data;
+                self.state.items = res.data.items || res.data;
+                self.state.usdRate = parseFloat(res.data.tipo_cambio_usd) || null;
                 self.renderTable();
 
                 if (self.state.targetId) {
@@ -89,6 +98,29 @@ const SourcingInbox = {
                 }
             }
         });
+    },
+
+    // --- Conversión de visualización MXN / USD (tasa global del catálogo) ---
+    toDisplay: function(amountMxn) {
+        if (this.state.displayCurrency !== 'USD' || !this.state.usdRate) return amountMxn;
+        return amountMxn / this.state.usdRate;
+    },
+
+    fmt: function(amountMxn) {
+        const isUsd = this.state.displayCurrency === 'USD';
+        return Sys_Core.Format.toCurrency(this.toDisplay(amountMxn), isUsd ? 'en-US' : undefined, this.state.displayCurrency);
+    },
+
+    setDisplayCurrency: function(currency) {
+        if (currency === 'USD' && !this.state.usdRate) {
+            Sys_Core.UI.notify('No hay tipo de cambio USD registrado. Captúrelo en Inventario > Tipos de Cambio.', 'warning');
+            $('#sel-view-currency').val('MXN');
+            return;
+        }
+        this.state.displayCurrency = currency;
+        localStorage.setItem('sourcing_view_currency', currency);
+        this.renderTable();
+        this.syncSelection();
     },
 
     // 5. RENDERIZADORES DE UI
@@ -135,7 +167,7 @@ const SourcingInbox = {
                         </span>
                     </td>
                     <td class="text-end fw-bold text-primary">
-                        ${Sys_Core.Format.toCurrency(rawPrice)}
+                        ${this.fmt(rawPrice)}
                     </td>
                     <td class="text-center">
                         <span class="fs-10 fw-bold ${pClass}">
@@ -185,7 +217,7 @@ const SourcingInbox = {
 
         // Actualizar UI del panel lateral (Sticky)
         this.dom.$countLabel.text(this.state.selected.length);
-        this.dom.$budgetLabel.text(Sys_Core.Format.toCurrency(totalBudget));
+        this.dom.$budgetLabel.text(this.fmt(totalBudget));
         
         // Bloqueo de seguridad: No enviar si no hay nada elegido
         this.dom.$btnConfirm.prop('disabled', this.state.selected.length === 0);

@@ -13,6 +13,7 @@ class SourcingService
     private \Inv_inventarioModel $inventarioModel;
     private Models\Src_eventoSourcingModel $eventoSourcingModel;  
     private Prv_proveedorModel $proveedorModel;  
+    private Inv_tipo_cambio_monedaModel $tipoCambioModel;
     private object $db;
 
     public function __construct() {
@@ -21,7 +22,22 @@ class SourcingService
         $this->inventarioModel = new \Inv_inventarioModel();
         $this->eventoSourcingModel = new Models\Src_eventoSourcingModel();
         $this->proveedorModel = new Prv_proveedorModel();
+        $this->tipoCambioModel = new Inv_tipo_cambio_monedaModel();
         $this->db = $this->requisicionModel->getConexion();
+    }
+
+    /**
+     * Tipo de cambio global USD/MXN vigente (catálogo wms_tipo_cambio_moneda).
+     * Se usa como tasa de respaldo para visualizar precios en dólares.
+     */
+    private function getUsdExchangeRate(): ?float
+    {
+        try {
+            return $this->tipoCambioModel->getLatestTipoCambioByClave('USD');
+        } catch (\Throwable $e) {
+            $this->logMessage($e, \LogLevel::WARNING, ['action' => 'getUsdExchangeRate']);
+            return null;
+        }
     }
 
     /**
@@ -71,6 +87,7 @@ class SourcingService
             return ServiceResponse::success([
                 'event' => $eventHeader,
                 'items' => $items, // Esto alimentará la columna izquierda (33%)
+                'tipo_cambio_usd' => $this->getUsdExchangeRate(),
                 'initial_item' => [
                     'specs'      => $specs,
                     'quotations' => $quotations // Esto alimentará la columna derecha (66%)
@@ -125,6 +142,7 @@ class SourcingService
         return ServiceResponse::success([
             'context'    => $lineItem,   // Datos de la REQ y el Evento Sourcing
             'item'      => $specs,      // Datos técnicos y Precio Objetivo
+            'tipo_cambio_usd' => $this->getUsdExchangeRate(),
             'cotizaciones' => $quotations  // Array de ofertas side-by-side
         ]);
     }
@@ -139,7 +157,10 @@ class SourcingService
             $plantaId = (int)$userContext['plantaid'];
             $items = $this->eventoSourcingModel->getPendingSourcingItems($plantaId);
 
-            return ServiceResponse::success($items, "Pendientes recuperados correctamente.");
+            return ServiceResponse::success([
+                'items' => $items,
+                'tipo_cambio_usd' => $this->getUsdExchangeRate()
+            ], "Pendientes recuperados correctamente.");
         } catch (\Exception $e) {
             $this->logMessage($e, \LogLevel::ERROR);
             return ServiceResponse::error("Error al recuperar los ítems pendientes.");
