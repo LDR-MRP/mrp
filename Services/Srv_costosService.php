@@ -1,6 +1,6 @@
 <?php
 
-class ServiceOrderCostService
+class Srv_costosService
 {
     /**
      * Materiales planos de getMaterials(); también admite actividades con materiales

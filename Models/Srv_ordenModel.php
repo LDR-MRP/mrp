@@ -42,7 +42,7 @@ class Srv_ordenModel extends Mysql
         if (is_string($query)) {
             return parent::insert($query, $arrValues);
         }
-        $status = $query['estatus'] ?? ServiceOrderStatusEnum::REGISTRADA;
+        $status = $query['estatus'] ?? Srv_estatusEnum::REGISTRADA;
         $type = $query['tipo_servicio'];
         return parent::insert(
             "INSERT INTO {$this->table}
@@ -51,8 +51,8 @@ class Srv_ordenModel extends Mysql
              VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 $query['vin'], $query['vin_modelo'] ?? null,
-                $type instanceof ServiceTypeEnum ? $type->value : $type,
-                $status instanceof ServiceOrderStatusEnum ? $status->value : $status,
+                $type instanceof Srv_tipoServicioEnum ? $type->value : $type,
+                $status instanceof Srv_estatusEnum ? $status->value : $status,
                 (int)$query['plantaid'], (int)$query['usuarioid'],
                 isset($query['responsableid']) ? (int)$query['responsableid'] : null,
                 $query['ubicacion'] ?? null, isset($query['kilometraje']) ? (int)$query['kilometraje'] : null,
@@ -70,8 +70,8 @@ class Srv_ordenModel extends Mysql
         );
     }
 
-    /** Reservado para ServiceOrderWorkflowService: no valida ni decide transiciones. */
-    public function updateStatus(int $id, ServiceOrderStatusEnum $status, int $userId): bool
+    /** Reservado para Srv_flujoService: no valida ni decide transiciones. */
+    public function updateStatus(int $id, Srv_estatusEnum $status, int $userId): bool
     {
         return (bool)$this->update(
             "UPDATE {$this->table} SET estatus = ?, updated_by = ?, updated_at = NOW() WHERE idorden = ?",
@@ -115,8 +115,8 @@ class Srv_ordenModel extends Mysql
         );
         $statement->execute($params);
         $counts = array_fill_keys(array_map(
-            static fn(ServiceOrderStatusEnum $s): string => $s->value,
-            ServiceOrderStatusEnum::cases()
+            static fn(Srv_estatusEnum $s): string => $s->value,
+            Srv_estatusEnum::cases()
         ), 0);
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $counts[$row['estatus']] = (int)$row['total'];
@@ -129,22 +129,22 @@ class Srv_ordenModel extends Mysql
                  AND h.created_at < DATE_FORMAT(CURRENT_DATE() + INTERVAL 1 MONTH, '%Y-%m-01')) LIMIT 1"
         );
         $statement->execute(array_merge($params, [
-            ServiceOrderStatusEnum::FINALIZADA->value, ServiceOrderActionEnum::CERRAR->value,
+            Srv_estatusEnum::FINALIZADA->value, Srv_accionEnum::CERRAR->value,
         ]));
         $closed = $statement->fetch(PDO::FETCH_ASSOC);
         return [
             'por_estatus' => $counts,
-            'abiertas' => array_sum($counts) - $counts[ServiceOrderStatusEnum::FINALIZADA->value]
-                - $counts[ServiceOrderStatusEnum::CANCELADA->value],
+            'abiertas' => array_sum($counts) - $counts[Srv_estatusEnum::FINALIZADA->value]
+                - $counts[Srv_estatusEnum::CANCELADA->value],
             'finalizadas_mes' => (int)$closed['total'],
         ];
     }
 
     public function addHistory(
         int $id,
-        ServiceOrderActionEnum $action,
-        ?ServiceOrderStatusEnum $previous,
-        ServiceOrderStatusEnum $next,
+        Srv_accionEnum $action,
+        ?Srv_estatusEnum $previous,
+        Srv_estatusEnum $next,
         ?string $comment,
         int $userId
     ): int {

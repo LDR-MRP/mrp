@@ -1,8 +1,8 @@
 # Estados, acciones y permisos de la OT
 
-Fuente de verdad del flujo. `ServiceOrderStatusEnum` y `ServiceOrderActionEnum` deben reflejar exactamente estas tablas. Cualquier otra combinación responde **409** y no cambia nada.
+Fuente de verdad del flujo. `Srv_estatusEnum` y `Srv_accionEnum` deben reflejar exactamente estas tablas. Cualquier otra combinación responde **409** y no cambia nada.
 
-## Estatus (`ServiceOrderStatusEnum`, string)
+## Estatus (`Srv_estatusEnum`, string)
 | Valor | Etiqueta | ¿Final? |
 | --- | --- | --- |
 | `registrada` | Registrada | No |
@@ -18,7 +18,7 @@ Fuente de verdad del flujo. `ServiceOrderStatusEnum` y `ServiceOrderActionEnum` 
 
 Nombres provisionales hasta P-07: cambiar solo `label()`.
 
-## Acciones que cambian el estatus (`ServiceOrderActionEnum`, string)
+## Acciones que cambian el estatus (`Srv_accionEnum`, string)
 | Acción | Desde | Hacia | Permiso | Condiciones (si no se cumplen: 422 o 409) | AuditAction |
 | --- | --- | --- | --- | --- | --- |
 | `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` válido | CREATED |

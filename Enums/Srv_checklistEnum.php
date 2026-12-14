@@ -1,6 +1,6 @@
 <?php
 
-enum ServiceChecklistEnum: string
+enum Srv_checklistEnum: string
 {
     case INSPECCION_INICIAL = 'inspeccion_inicial';
     case CALIDAD_PINTURA = 'calidad_pintura';

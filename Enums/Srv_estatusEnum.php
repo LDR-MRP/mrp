@@ -1,6 +1,6 @@
 <?php
 
-enum ServiceOrderStatusEnum: string
+enum Srv_estatusEnum: string
 {
     case REGISTRADA = 'registrada';
     case INSPECCIONADA = 'inspeccionada';

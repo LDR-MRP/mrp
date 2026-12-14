@@ -21,6 +21,7 @@ Una Orden de Trabajo (OT) registra un servicio de **pintura o mecánica** sobre 
 | D12 | Modelo de 6 tablas `srv_tra_` |
 | D13 | El PDI de calidad se carga como evidencia ligada al dictamen; obligatorio para aprobar (por confirmar, P-09) |
 | D14 | Folio `OT-{año}-{idorden 6 dígitos}` (formato final en P-04) |
+| D15 | Backend de Servicios con prefijo `Srv_` en archivos y clases; nomenclatura vigente en `AGENTS.override.md` y equivalencias históricas en `bitacora.md`; se conserva `api/v1/service-orders` |
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.

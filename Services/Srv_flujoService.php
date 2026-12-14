@@ -1,6 +1,6 @@
 <?php
 
-class ServiceOrderWorkflowService
+class Srv_flujoService
 {
     use Loggable;
 
@@ -9,24 +9,24 @@ class ServiceOrderWorkflowService
     private Srv_alcanceModel $alcanceModel;
     private Srv_inspeccionModel $inspeccionModel;
     private Srv_evidenciaModel $evidenciaModel;
-    private ServiceOrderPolicy $policy;
-    private ServiceOrderCostService $costService;
+    private Srv_permisosService $policy;
+    private Srv_costosService $costService;
 
     public function __construct(
         ?Srv_ordenModel $ordenModel = null,
         ?Srv_alcanceModel $alcanceModel = null,
         ?Srv_inspeccionModel $inspeccionModel = null,
         ?Srv_evidenciaModel $evidenciaModel = null,
-        ?ServiceOrderPolicy $policy = null,
-        ?ServiceOrderCostService $costService = null
+        ?Srv_permisosService $policy = null,
+        ?Srv_costosService $costService = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
         $this->alcanceModel = $alcanceModel ?? new Srv_alcanceModel();
         $this->inspeccionModel = $inspeccionModel ?? new Srv_inspeccionModel();
         $this->evidenciaModel = $evidenciaModel ?? new Srv_evidenciaModel();
-        $this->policy = $policy ?? new ServiceOrderPolicy();
-        $this->costService = $costService ?? new ServiceOrderCostService();
+        $this->policy = $policy ?? new Srv_permisosService();
+        $this->costService = $costService ?? new Srv_costosService();
     }
 
     /**
@@ -36,7 +36,7 @@ class ServiceOrderWorkflowService
      */
     public function transition(
         int $idorden,
-        ServiceOrderActionEnum $accion,
+        Srv_accionEnum $accion,
         array $user,
         array $payload = []
     ): ServiceResponse {
@@ -54,7 +54,7 @@ class ServiceOrderWorkflowService
             if (!$this->policy->can($user, $accion->permission())) {
                 throw new Exception('No tienes permiso para esta acción.', 403);
             }
-            $anterior = ServiceOrderStatusEnum::tryFrom((string)$orden['estatus']);
+            $anterior = Srv_estatusEnum::tryFrom((string)$orden['estatus']);
             if ($anterior === null || !in_array($anterior, $accion->fromStatuses(), true)) {
                 throw new Exception('La acción no está permitida en el estatus actual.', 409);
             }
@@ -100,51 +100,51 @@ class ServiceOrderWorkflowService
         int $idorden, array $user, array $payload = [], ?callable $guardarArchivos = null
     ): ServiceResponse {
         $payload['guardar_archivos'] = $guardarArchivos;
-        return $this->transition($idorden, ServiceOrderActionEnum::INSPECCIONAR, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::INSPECCIONAR, $user, $payload);
     }
 
     public function submit(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::ENVIAR_AUTORIZACION, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::ENVIAR_AUTORIZACION, $user, $payload);
     }
 
     public function approve(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::AUTORIZAR, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::AUTORIZAR, $user, $payload);
     }
 
     public function reject(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::NO_AUTORIZAR, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::NO_AUTORIZAR, $user, $payload);
     }
 
     public function start(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::INICIAR, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::INICIAR, $user, $payload);
     }
 
     public function requestExtra(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::SOLICITAR_ADICIONAL, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::SOLICITAR_ADICIONAL, $user, $payload);
     }
 
     public function approveExtra(
         int $idorden, int $idactividad, array $user, array $payload = []
     ): ServiceResponse {
         $payload['idactividad'] = $idactividad;
-        return $this->transition($idorden, ServiceOrderActionEnum::AUTORIZAR_ADICIONAL, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::AUTORIZAR_ADICIONAL, $user, $payload);
     }
 
     public function rejectExtra(
         int $idorden, int $idactividad, array $user, array $payload = []
     ): ServiceResponse {
         $payload['idactividad'] = $idactividad;
-        return $this->transition($idorden, ServiceOrderActionEnum::RECHAZAR_ADICIONAL, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::RECHAZAR_ADICIONAL, $user, $payload);
     }
 
     public function sendToQuality(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::ENVIAR_CALIDAD, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::ENVIAR_CALIDAD, $user, $payload);
     }
 
     /** Mismo contrato de callback que inspect(); respuestas ya decodificadas y validadas. */
@@ -152,25 +152,25 @@ class ServiceOrderWorkflowService
         int $idorden, array $user, array $payload = [], ?callable $guardarArchivos = null
     ): ServiceResponse {
         $accion = ($payload['resultado'] ?? null) === 'rechazada'
-            ? ServiceOrderActionEnum::RECHAZAR_CALIDAD : ServiceOrderActionEnum::APROBAR_CALIDAD;
+            ? Srv_accionEnum::RECHAZAR_CALIDAD : Srv_accionEnum::APROBAR_CALIDAD;
         $payload['guardar_archivos'] = $guardarArchivos;
         return $this->transition($idorden, $accion, $user, $payload);
     }
 
     public function close(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::CERRAR, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::CERRAR, $user, $payload);
     }
 
     public function cancel(int $idorden, array $user, array $payload = []): ServiceResponse
     {
-        return $this->transition($idorden, ServiceOrderActionEnum::CANCELAR, $user, $payload);
+        return $this->transition($idorden, Srv_accionEnum::CANCELAR, $user, $payload);
     }
 
-    private function validateInput(ServiceOrderActionEnum $accion, array $payload): ?string
+    private function validateInput(Srv_accionEnum $accion, array $payload): ?string
     {
         $calidad = in_array($accion, [
-            ServiceOrderActionEnum::APROBAR_CALIDAD, ServiceOrderActionEnum::RECHAZAR_CALIDAD,
+            Srv_accionEnum::APROBAR_CALIDAD, Srv_accionEnum::RECHAZAR_CALIDAD,
         ], true);
         $comentario = $calidad ? ($payload['observaciones'] ?? null) : ($payload['comentario'] ?? null);
         if ($comentario !== null && !is_string($comentario)) {
@@ -180,17 +180,17 @@ class ServiceOrderWorkflowService
         if ($accion->requiresComment() && mb_strlen($comentario ?? '', 'UTF-8') < 10) {
             $this->invalid([$calidad ? 'observaciones' : 'comentario' => 'Debe tener al menos 10 caracteres.']);
         }
-        if ($accion === ServiceOrderActionEnum::INSPECCIONAR) {
+        if ($accion === Srv_accionEnum::INSPECCIONAR) {
             if (!is_array($payload['respuestas'] ?? null)) {
                 $this->invalid(['respuestas' => 'Se requiere un arreglo de respuestas.']);
             }
-            $errores = ServiceChecklistEnum::validate('inspeccion_inicial', $payload['respuestas']);
+            $errores = Srv_checklistEnum::validate('inspeccion_inicial', $payload['respuestas']);
             if ($errores) {
                 $this->invalid($errores);
             }
         }
         if ($calidad) {
-            $resultado = $accion === ServiceOrderActionEnum::APROBAR_CALIDAD ? 'aprobada' : 'rechazada';
+            $resultado = $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'aprobada' : 'rechazada';
             if (($payload['resultado'] ?? null) !== $resultado) {
                 $this->invalid(['resultado' => 'El resultado no corresponde a la acción.']);
             }
@@ -202,29 +202,29 @@ class ServiceOrderWorkflowService
     }
 
     private function applyAction(
-        array $orden, ServiceOrderActionEnum $accion, array $user, array $payload, array &$rutas
+        array $orden, Srv_accionEnum $accion, array $user, array $payload, array &$rutas
     ): array {
         $idorden = (int)$orden['idorden'];
         $userId = (int)$user['id'];
-        if ($accion === ServiceOrderActionEnum::INSPECCIONAR) {
+        if ($accion === Srv_accionEnum::INSPECCIONAR) {
             $id = $this->createInspection($idorden, 'inicial', 0, $payload, $userId);
             $this->saveFiles($idorden, $id, 'inspeccion', 'foto', $payload, $rutas);
             return ['idinspeccion' => $id];
         }
-        if (in_array($accion, [ServiceOrderActionEnum::APROBAR_CALIDAD, ServiceOrderActionEnum::RECHAZAR_CALIDAD], true)) {
-            $tipo = ServiceTypeEnum::from($orden['tipo_servicio'])->qualityChecklist();
-            $errores = ServiceChecklistEnum::validate($tipo->value, $payload['respuestas']);
+        if (in_array($accion, [Srv_accionEnum::APROBAR_CALIDAD, Srv_accionEnum::RECHAZAR_CALIDAD], true)) {
+            $tipo = Srv_tipoServicioEnum::from($orden['tipo_servicio'])->qualityChecklist();
+            $errores = Srv_checklistEnum::validate($tipo->value, $payload['respuestas']);
             if ($errores) {
                 $this->invalid($errores);
             }
             $intento = $this->inspeccionModel->countQualityAttempts($idorden) + 1;
             $id = $this->createInspection($idorden, 'calidad', $intento, $payload, $userId);
             $this->saveFiles($idorden, $id, 'calidad',
-                $accion === ServiceOrderActionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas);
+                $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas);
             return ['idinspeccion' => $id, 'intento' => $intento];
         }
-        if (in_array($accion, [ServiceOrderActionEnum::AUTORIZAR, ServiceOrderActionEnum::NO_AUTORIZAR,
-            ServiceOrderActionEnum::CANCELAR], true)) {
+        if (in_array($accion, [Srv_accionEnum::AUTORIZAR, Srv_accionEnum::NO_AUTORIZAR,
+            Srv_accionEnum::CANCELAR], true)) {
             return [];
         }
 
@@ -233,7 +233,7 @@ class ServiceOrderWorkflowService
         $pendientes = array_filter($actividades, static fn(array $a): bool =>
             $a['origen'] === 'adicional' && $a['estatus_autorizacion'] === 'pendiente');
         switch ($accion) {
-            case ServiceOrderActionEnum::ENVIAR_AUTORIZACION:
+            case Srv_accionEnum::ENVIAR_AUTORIZACION:
                 $errores = [];
                 if (!$originales) {
                     $errores['actividades'] = 'Se requiere al menos una actividad original.';
@@ -248,7 +248,7 @@ class ServiceOrderWorkflowService
                     $this->invalid($errores);
                 }
                 return [];
-            case ServiceOrderActionEnum::INICIAR:
+            case Srv_accionEnum::INICIAR:
                 $asignaciones = $payload['asignaciones'] ?? [];
                 if (!is_array($asignaciones)) {
                     $this->invalid(['asignaciones' => 'Debe ser un arreglo.']);
@@ -271,13 +271,13 @@ class ServiceOrderWorkflowService
                     }
                 }
                 return [];
-            case ServiceOrderActionEnum::SOLICITAR_ADICIONAL:
+            case Srv_accionEnum::SOLICITAR_ADICIONAL:
                 if ($pendientes) {
                     throw new Exception('Ya existe un adicional pendiente de autorización.', 409);
                 }
                 return $this->createExtra($idorden, $payload, $userId);
-            case ServiceOrderActionEnum::AUTORIZAR_ADICIONAL:
-            case ServiceOrderActionEnum::RECHAZAR_ADICIONAL:
+            case Srv_accionEnum::AUTORIZAR_ADICIONAL:
+            case Srv_accionEnum::RECHAZAR_ADICIONAL:
                 $id = (int)($payload['idactividad'] ?? 0);
                 $extra = $this->alcanceModel->getActivity($idorden, $id);
                 if (!$extra) {
@@ -287,10 +287,10 @@ class ServiceOrderWorkflowService
                     || count($pendientes) !== 1) {
                     throw new Exception('El adicional no está pendiente de resolución.', 409);
                 }
-                $aprobado = $accion === ServiceOrderActionEnum::AUTORIZAR_ADICIONAL;
+                $aprobado = $accion === Srv_accionEnum::AUTORIZAR_ADICIONAL;
                 $this->persisted($this->alcanceModel->resolveExtra($idorden, $id, $aprobado, $userId));
                 return $aprobado ? $this->updateTotals($orden, $userId, false) : [];
-            case ServiceOrderActionEnum::ENVIAR_CALIDAD:
+            case Srv_accionEnum::ENVIAR_CALIDAD:
                 if ($pendientes) {
                     throw new Exception('Hay adicionales pendientes de autorización.', 409);
                 }
@@ -301,7 +301,7 @@ class ServiceOrderWorkflowService
                     }
                 }
                 return [];
-            case ServiceOrderActionEnum::CERRAR:
+            case Srv_accionEnum::CERRAR:
                 $materiales = $this->allRows('getMaterials', $idorden);
                 $autorizadas = [];
                 foreach ($actividades as $actividad) {

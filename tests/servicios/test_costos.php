@@ -3,9 +3,9 @@
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Autónomo: no carga bootstrap, configuración, modelos ni conexión de BD.
-require_once dirname(__DIR__, 2) . '/Services/ServiceOrderCostService.php';
+require_once dirname(__DIR__, 2) . '/Services/Srv_costosService.php';
 
-$service = new ServiceOrderCostService();
+$service = new Srv_costosService();
 $cases = [
     'original con materiales y costos reales' => [
         [['idactividad' => 1, 'origen' => 'original', 'horas_estimadas' => 2,

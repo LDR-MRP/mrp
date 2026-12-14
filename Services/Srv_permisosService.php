@@ -1,6 +1,6 @@
 <?php
 
-class ServiceOrderPolicy
+class Srv_permisosService
 {
     /** Permisos del módulo por rol, durante la vida de esta instancia. */
     private array $permisos = [];
@@ -44,12 +44,12 @@ class ServiceOrderPolicy
         if (!$this->canView($user, $orden)) {
             return [];
         }
-        $status = ServiceOrderStatusEnum::tryFrom((string)($orden['estatus'] ?? ''));
+        $status = Srv_estatusEnum::tryFrom((string)($orden['estatus'] ?? ''));
         if ($status === null) {
             return [];
         }
         $actions = [];
-        foreach (ServiceOrderActionEnum::allowedFor($status) as $action) {
+        foreach (Srv_accionEnum::allowedFor($status) as $action) {
             if ($this->can($user, $action->permission())) {
                 $actions[] = $action->value;
             }

@@ -8,8 +8,28 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 16:18 (America/Mexico_City) · A backend · D15: prefijo Srv_ por decisión del equipo
+- Renombrados archivo y clase de tres servicios y cuatro enums mediante `mv` normal; equivalencias históricas en la tabla siguiente.
+- Referencias actualizadas en los siete PHP renombrados, `Models/Srv_ordenModel.php`, ambas pruebas, `estados.md`, `contrato-api.md`, esta bitácora y `AGENTS.override.md`; D15 agregada a `README.md`.
+- `AGENTS.override.md` incorpora Nomenclatura por función, sin nombres anteriores, y reserva servicios de órdenes/evidencias/VIN, Requests y controlador API; URL `api/v1/service-orders` conservada.
+- Verificación Docker: `php -l` correcto en los 10 PHP afectados; enums 259 comprobaciones y costos 3 casos OK, sin BD.
+- Grep solicitado: nombres anteriores únicamente en la tabla histórica D15 de esta bitácora; ninguna coincidencia en los demás archivos. `git diff --check` correcto.
+- Pendientes del renombrado: ninguno. Nombres reservados sin implementar; sin cambios fuera del alcance, sin commit y sin modificar autoload preexistente.
+
+Tabla de equivalencias D15 (archivo y clase con el mismo nombre base):
+
+| Ruta anterior | Ruta nueva |
+| --- | --- |
+| `Services/ServiceOrderWorkflowService.php` | `Services/Srv_flujoService.php` |
+| `Services/ServiceOrderCostService.php` | `Services/Srv_costosService.php` |
+| `Services/ServiceOrderPolicy.php` | `Services/Srv_permisosService.php` |
+| `Enums/ServiceOrderStatusEnum.php` | `Enums/Srv_estatusEnum.php` |
+| `Enums/ServiceOrderActionEnum.php` | `Enums/Srv_accionEnum.php` |
+| `Enums/ServiceTypeEnum.php` | `Enums/Srv_tipoServicioEnum.php` |
+| `Enums/ServiceChecklistEnum.php` | `Enums/Srv_checklistEnum.php` |
+
 ## 2026-12-14 15:52 (America/Mexico_City) · A backend · Seguridad de callbacks y ubicación de pruebas
-- Modificado `Services/ServiceOrderWorkflowService.php`: `transition()` descarta callbacks ajenos a `Closure`; `saveFiles()` exige `Closure` antes de ejecutar.
+- Modificado `Services/Srv_flujoService.php`: `transition()` descarta callbacks ajenos a `Closure`; `saveFiles()` exige `Closure` antes de ejecutar.
 - Movidos con `mv` normal `test_enums.php` y `test_costos.php` a `tests/servicios/`; protección CLI como primera instrucción ejecutable y rutas de require ajustadas.
 - Actualizadas las referencias de esta bitácora a la ubicación actual de ambas pruebas.
 - Verificación Docker: `php tests/servicios/test_enums.php` OK (259 comprobaciones) y `php tests/servicios/test_costos.php` OK (3 casos); sin BD.
@@ -18,7 +38,7 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 - Pendientes de estas correcciones: ninguno. Sigue pendiente integrar Requests/API y archivos; sin commit.
 
 ## 2026-12-14 15:44 (America/Mexico_City) · A backend · Costos y workflow de OT
-- Creados `Services/ServiceOrderCostService.php`, `Services/ServiceOrderWorkflowService.php` y `tests/servicios/test_costos.php`.
+- Creados `Services/Srv_costosService.php`, `Services/Srv_flujoService.php` y `tests/servicios/test_costos.php`.
 - Modificados `Models/Srv_alcanceModel.php` (solo `resolveExtra`, con fecha SQL) y esta bitácora; enums y política reutilizados.
 - Workflow: conexión compartida, bloqueo de OT, alcance/permisos/transición, condiciones, historial y auditoría atómicos; costos recalculados al autorizar adicionales y cerrar.
 - Callback de inspección/calidad: `(int $idinspeccion, array &$rutas)` devuelve `['ids_evidencia' => int[], 'rutas' => string[]]`; anexa rutas nuevas al escribirlas para limpiar incluso si lanza una excepción.
@@ -27,17 +47,17 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 - Pendiente: integrar Requests/API y servicio de archivos siguiendo el callback; comprobar integración real posteriormente. Sin consultas de BD, cambios compartidos ni commit.
 
 ## 2026-12-14 15:30 (America/Mexico_City) · A backend · Corrección de firma autorizada
-- Modificados `Enums/ServiceOrderActionEnum.php`, `tests/servicios/test_enums.php` y esta bitácora.
+- Modificados `Enums/Srv_accionEnum.php`, `tests/servicios/test_enums.php` y esta bitácora.
 - Renombrado el método de orígenes a `fromStatuses(): array`, incluidos `allowedFor()` y todos sus usos; `from()`/`tryFrom()` permanecen nativos, sin sobrescribir ni envolver.
 - Verificación: `docker exec mrp-app php -l` correcto en ambos PHP modificados; `docker exec mrp-app php tests/servicios/test_enums.php` OK, 259 comprobaciones sin BD.
 - Confirmados 14 acciones, 10 estatus y 8 orígenes de cancelar; 3 transiciones válidas y 3 inválidas, matriz completa, checklists y conversiones nativas válidas e inválidas.
 - Resuelto el bloqueo de la entrada anterior. Pendiente únicamente el TODO VIN de marca/modelo/color ya registrado; sin cambios en RoleEnum ni commit.
 
 ## 2026-12-14 15:26 (America/Mexico_City) · A backend · Enums, política y modelos
-- Creados `Enums/ServiceOrderStatusEnum.php`, `ServiceOrderActionEnum.php`, `ServiceTypeEnum.php` y `ServiceChecklistEnum.php`.
-- Creados `Services/ServiceOrderPolicy.php`, `Models/Srv_{orden,alcance,inspeccion,evidencia,vinConsulta}Model.php` y `tests/servicios/test_enums.php`.
+- Creados `Enums/Srv_estatusEnum.php`, `Srv_accionEnum.php`, `Srv_tipoServicioEnum.php` y `Srv_checklistEnum.php`.
+- Creados `Services/Srv_permisosService.php`, `Models/Srv_{orden,alcance,inspeccion,evidencia,vinConsulta}Model.php` y `tests/servicios/test_enums.php`.
 - Verificación: `docker exec mrp-app php -l` correcto en los 11 archivos PHP nuevos.
-- Bloqueo de ejecución: PHP reserva `from()` en enums respaldados por string; la prueba falla al cargar `ServiceOrderActionEnum`. Pendiente decidir el cambio de firma solicitado a Cristian.
+- Bloqueo de ejecución: PHP reserva `from()` en enums respaldados por string; la prueba falla al cargar `Srv_accionEnum`. Pendiente decidir el cambio de firma solicitado a Cristian.
 - TODO VIN: confirmar la relación completa de marca/modelo/color con WMS y catálogos; por ahora `findByVin()` devuelve solo `numero_serie`, comparado contra un parámetro.
 - Sin consultas a BD ni cambios en RoleEnum; pendiente completar la prueba tras resolver la firma.
 

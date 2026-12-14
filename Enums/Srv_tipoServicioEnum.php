@@ -1,6 +1,6 @@
 <?php
 
-enum ServiceTypeEnum: string
+enum Srv_tipoServicioEnum: string
 {
     case PINTURA = 'pintura';
     case MECANICA = 'mecanica';
@@ -13,11 +13,11 @@ enum ServiceTypeEnum: string
         };
     }
 
-    public function qualityChecklist(): ServiceChecklistEnum
+    public function qualityChecklist(): Srv_checklistEnum
     {
         return match ($this) {
-            self::PINTURA => ServiceChecklistEnum::CALIDAD_PINTURA,
-            self::MECANICA => ServiceChecklistEnum::CALIDAD_MECANICA,
+            self::PINTURA => Srv_checklistEnum::CALIDAD_PINTURA,
+            self::MECANICA => Srv_checklistEnum::CALIDAD_MECANICA,
         };
     }
 }

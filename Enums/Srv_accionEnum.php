@@ -1,6 +1,6 @@
 <?php
 
-enum ServiceOrderActionEnum: string
+enum Srv_accionEnum: string
 {
     case ABRIR = 'abrir';
     case INSPECCIONAR = 'inspeccionar';
@@ -17,40 +17,40 @@ enum ServiceOrderActionEnum: string
     case CERRAR = 'cerrar';
     case CANCELAR = 'cancelar';
 
-    /** @return ServiceOrderStatusEnum[] */
+    /** @return Srv_estatusEnum[] */
     public function fromStatuses(): array
     {
         return match ($this) {
             self::ABRIR => [],
-            self::INSPECCIONAR => [ServiceOrderStatusEnum::REGISTRADA],
-            self::ENVIAR_AUTORIZACION => [ServiceOrderStatusEnum::INSPECCIONADA],
-            self::AUTORIZAR, self::NO_AUTORIZAR => [ServiceOrderStatusEnum::POR_AUTORIZAR],
-            self::INICIAR => [ServiceOrderStatusEnum::AUTORIZADA],
-            self::SOLICITAR_ADICIONAL, self::ENVIAR_CALIDAD => [ServiceOrderStatusEnum::EN_PROCESO],
-            self::AUTORIZAR_ADICIONAL, self::RECHAZAR_ADICIONAL => [ServiceOrderStatusEnum::ADICIONAL_POR_AUTORIZAR],
-            self::APROBAR_CALIDAD, self::RECHAZAR_CALIDAD => [ServiceOrderStatusEnum::EN_CALIDAD],
-            self::CERRAR => [ServiceOrderStatusEnum::LIBERADA],
+            self::INSPECCIONAR => [Srv_estatusEnum::REGISTRADA],
+            self::ENVIAR_AUTORIZACION => [Srv_estatusEnum::INSPECCIONADA],
+            self::AUTORIZAR, self::NO_AUTORIZAR => [Srv_estatusEnum::POR_AUTORIZAR],
+            self::INICIAR => [Srv_estatusEnum::AUTORIZADA],
+            self::SOLICITAR_ADICIONAL, self::ENVIAR_CALIDAD => [Srv_estatusEnum::EN_PROCESO],
+            self::AUTORIZAR_ADICIONAL, self::RECHAZAR_ADICIONAL => [Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR],
+            self::APROBAR_CALIDAD, self::RECHAZAR_CALIDAD => [Srv_estatusEnum::EN_CALIDAD],
+            self::CERRAR => [Srv_estatusEnum::LIBERADA],
             self::CANCELAR => array_values(array_filter(
-                ServiceOrderStatusEnum::cases(),
-                static fn(ServiceOrderStatusEnum $status): bool => !$status->isFinal()
+                Srv_estatusEnum::cases(),
+                static fn(Srv_estatusEnum $status): bool => !$status->isFinal()
             )),
         };
     }
 
-    public function to(): ServiceOrderStatusEnum
+    public function to(): Srv_estatusEnum
     {
         return match ($this) {
-            self::ABRIR => ServiceOrderStatusEnum::REGISTRADA,
-            self::INSPECCIONAR => ServiceOrderStatusEnum::INSPECCIONADA,
-            self::ENVIAR_AUTORIZACION => ServiceOrderStatusEnum::POR_AUTORIZAR,
-            self::AUTORIZAR => ServiceOrderStatusEnum::AUTORIZADA,
-            self::NO_AUTORIZAR, self::CANCELAR => ServiceOrderStatusEnum::CANCELADA,
+            self::ABRIR => Srv_estatusEnum::REGISTRADA,
+            self::INSPECCIONAR => Srv_estatusEnum::INSPECCIONADA,
+            self::ENVIAR_AUTORIZACION => Srv_estatusEnum::POR_AUTORIZAR,
+            self::AUTORIZAR => Srv_estatusEnum::AUTORIZADA,
+            self::NO_AUTORIZAR, self::CANCELAR => Srv_estatusEnum::CANCELADA,
             self::INICIAR, self::AUTORIZAR_ADICIONAL, self::RECHAZAR_ADICIONAL,
-            self::RECHAZAR_CALIDAD => ServiceOrderStatusEnum::EN_PROCESO,
-            self::SOLICITAR_ADICIONAL => ServiceOrderStatusEnum::ADICIONAL_POR_AUTORIZAR,
-            self::ENVIAR_CALIDAD => ServiceOrderStatusEnum::EN_CALIDAD,
-            self::APROBAR_CALIDAD => ServiceOrderStatusEnum::LIBERADA,
-            self::CERRAR => ServiceOrderStatusEnum::FINALIZADA,
+            self::RECHAZAR_CALIDAD => Srv_estatusEnum::EN_PROCESO,
+            self::SOLICITAR_ADICIONAL => Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR,
+            self::ENVIAR_CALIDAD => Srv_estatusEnum::EN_CALIDAD,
+            self::APROBAR_CALIDAD => Srv_estatusEnum::LIBERADA,
+            self::CERRAR => Srv_estatusEnum::FINALIZADA,
         };
     }
 
@@ -85,7 +85,7 @@ enum ServiceOrderActionEnum: string
     }
 
     /** @return self[] */
-    public static function allowedFor(ServiceOrderStatusEnum $s): array
+    public static function allowedFor(Srv_estatusEnum $s): array
     {
         return array_values(array_filter(
             self::cases(),

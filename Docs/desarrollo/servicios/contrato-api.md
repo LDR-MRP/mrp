@@ -76,7 +76,7 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
 - Tipos permitidos (validados con `finfo`, no por extensión): `image/jpeg`, `image/png`, `image/webp`, `application/pdf`. Máximo 10 MB por archivo, 10 por envío.
 - Se guardan en `storage/srv_evidencias/{idorden}/` con nombre aleatorio de 32 caracteres hexadecimales y sin extensión. Nunca se sirven por URL directa; solo por el endpoint 26. (Ubicación definitiva: P-05.) Agrega `storage/` a `.git/info/exclude`.
 
-## Checklists (`ServiceChecklistEnum`)
+## Checklists (`Srv_checklistEnum`)
 - `inspeccion_inicial` (opciones `ok`, `con_observacion`, `no_aplica`, más comentario): `carroceria`, `danos_visibles`, `pintura`, `cristales_faros_espejos`, `accesorios`, `fluidos`, `llaves`, `interior`. Además `combustible` con opciones `vacio`, `1/4`, `1/2`, `3/4`, `lleno`. Todos obligatorios.
 - `calidad_pintura` (opciones `aprobado`, `rechazado`): `color`, `acabado`, `uniformidad`, `sin_defectos`, `limpieza`.
 - `calidad_mecanica` (opciones `aprobado`, `rechazado`): `funcionamiento`, `reparaciones`, `pruebas`, `sin_fallas`.
