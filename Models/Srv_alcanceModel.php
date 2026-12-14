@@ -1,0 +1,113 @@
+<?php
+
+class Srv_alcanceModel extends Mysql
+{
+    protected string $activityTable = 'srv_tra_actividades';
+    protected string $materialTable = 'srv_tra_materiales';
+    private const ACTIVITY_FIELDS = [
+        'origen', 'descripcion', 'horas_estimadas', 'costo_estimado', 'tecnicoid',
+        'fecha_inicio', 'fecha_fin', 'horas_reales', 'costo_real', 'observaciones',
+        'estatus_autorizacion', 'resuelto_por', 'fecha_resolucion', 'estado',
+    ];
+    private const MATERIAL_FIELDS = [
+        'idactividad', 'descripcion', 'unidad', 'cantidad_estimada', 'cantidad_consumida',
+        'costo_unitario_estimado', 'costo_unitario_real', 'estado',
+    ];
+
+    public function __construct()
+    {
+        parent::__construct();
+    }
+
+    public function getActivities(int $orderId, int $limit = 100, int $offset = 0): array
+    {
+        $limit = max(1, min(500, (int)$limit));
+        $offset = max(0, (int)$offset);
+        $statement = $this->getConexion()->prepare(
+            "SELECT a.*, CONCAT(u.nombres, ' ', u.apellidos) AS tecnico FROM {$this->activityTable} a
+             LEFT JOIN usuarios u ON u.idusuario = a.tecnicoid
+             WHERE a.idorden = ? AND a.estado != 0 ORDER BY a.idactividad LIMIT {$limit} OFFSET {$offset}"
+        );
+        $statement->execute([(int)$orderId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function getActivity(int $orderId, int $activityId): array|false
+    {
+        $statement = $this->getConexion()->prepare(
+            "SELECT * FROM {$this->activityTable} WHERE idorden = ? AND idactividad = ? AND estado != 0 LIMIT 1"
+        );
+        $statement->execute([(int)$orderId, (int)$activityId]);
+        return $statement->fetch(PDO::FETCH_ASSOC);
+    }
+
+    public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array
+    {
+        $limit = max(1, min(500, (int)$limit));
+        $offset = max(0, (int)$offset);
+        $statement = $this->getConexion()->prepare(
+            "SELECT * FROM {$this->materialTable} WHERE idorden = ? AND estado != 0
+             ORDER BY idmaterial LIMIT {$limit} OFFSET {$offset}"
+        );
+        $statement->execute([(int)$orderId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function insertActivity(int $orderId, array $data, int $userId): int
+    {
+        return $this->insertRow($this->activityTable, self::ACTIVITY_FIELDS, $orderId, $data, $userId);
+    }
+
+    public function insertMaterial(int $orderId, array $data, int $userId): int
+    {
+        return $this->insertRow($this->materialTable, self::MATERIAL_FIELDS, $orderId, $data, $userId);
+    }
+
+    public function updateActivity(int $orderId, int $activityId, array $data, int $userId): bool
+    {
+        return $this->updateRow(
+            $this->activityTable, 'idactividad', self::ACTIVITY_FIELDS, $orderId, $activityId, $data, $userId
+        );
+    }
+
+    public function updateMaterial(int $orderId, int $materialId, array $data, int $userId): bool
+    {
+        return $this->updateRow(
+            $this->materialTable, 'idmaterial', self::MATERIAL_FIELDS, $orderId, $materialId, $data, $userId
+        );
+    }
+
+    /** Lista fija de columnas, compartida por inserción y actualización. */
+    private function rowData(array $fields, array $data): array
+    {
+        $values = array_intersect_key($data, array_flip($fields));
+        foreach (['tecnicoid', 'resuelto_por', 'idactividad', 'estado'] as $key) {
+            if (isset($values[$key])) {
+                $values[$key] = (int)$values[$key];
+            }
+        }
+        return $values;
+    }
+
+    private function insertRow(string $table, array $fields, int $orderId, array $data, int $userId): int
+    {
+        $values = $this->rowData($fields, $data);
+        $values['idorden'] = (int)$orderId;
+        $values['created_by'] = (int)$userId;
+        $columns = implode(', ', array_keys($values));
+        $placeholders = implode(', ', array_fill(0, count($values), '?'));
+        return (int)parent::insert("INSERT INTO {$table} ({$columns}) VALUES ({$placeholders})", array_values($values));
+    }
+
+    private function updateRow(
+        string $table, string $primaryKey, array $fields, int $orderId, int $id, array $data, int $userId
+    ): bool {
+        $values = $this->rowData($fields, $data);
+        $values['updated_by'] = (int)$userId;
+        $assignments = implode(', ', array_map(static fn(string $key): string => "{$key} = ?", array_keys($values)));
+        return (bool)$this->update(
+            "UPDATE {$table} SET {$assignments}, updated_at = NOW() WHERE idorden = ? AND {$primaryKey} = ? AND estado != 0",
+            array_merge(array_values($values), [(int)$orderId, (int)$id])
+        );
+    }
+}
