@@ -41,6 +41,8 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
 ```
 `vehiculo` se consulta en vivo al WMS (solo lectura); si no responde, `null`. `acciones_permitidas` la calcula el backend (ver `estados.md`): el frontend solo muestra los botones que vienen ahí.
 
+VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado), supuesto P-02. Marca, modelo, año y color pueden ser `null` tanto en la consulta VIN como en `vehiculo`; no bloquean la apertura. `vin_modelo` guarda el modelo consultado al abrir la OT y puede ser `null`.
+
 ## Endpoints (26)
 
 | # | Método | Ruta | Entrada | Salida (`data`) | Estatus resultante |

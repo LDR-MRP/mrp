@@ -17,6 +17,33 @@ class Srv_ordenModel extends Mysql
         return $this->table;
     }
 
+    public function users(int $plantId, int $limit = 500, int $offset = 0): array
+    {
+        $statement = $this->getConexion()->prepare(
+            "SELECT idusuario, CONCAT(nombres, ' ', apellidos) AS nombre FROM usuarios
+             WHERE plantaid = ? AND status = ? ORDER BY idusuario LIMIT ? OFFSET ?"
+        );
+        $statement->bindValue(1, $plantId, PDO::PARAM_INT);
+        $statement->bindValue(2, 1, PDO::PARAM_INT);
+        $statement->bindValue(3, $limit, PDO::PARAM_INT);
+        $statement->bindValue(4, $offset, PDO::PARAM_INT);
+        $statement->execute();
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function updateHeader(int $id, array $data, int $userId): bool
+    {
+        $values = array_intersect_key($data, array_flip([
+            'responsableid', 'ubicacion', 'kilometraje', 'descripcion_solicitud', 'fecha_compromiso',
+        ]));
+        $values['updated_by'] = $userId;
+        $assignments = implode(', ', array_map(static fn(string $key): string => "$key = ?", array_keys($values)));
+        return (bool)$this->update(
+            "UPDATE {$this->table} SET {$assignments}, updated_at = NOW() WHERE idorden = ? AND estado != 0",
+            array_merge(array_values($values), [$id])
+        );
+    }
+
     public function get(int $id): array|false
     {
         $statement = $this->getConexion()->prepare(

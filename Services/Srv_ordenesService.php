@@ -1,0 +1,506 @@
+<?php
+
+class Srv_ordenesService
+{
+    use Loggable;
+
+    private PDO $db;
+    private Srv_ordenModel $ordenModel;
+    private Srv_alcanceModel $alcanceModel;
+    private Srv_inspeccionModel $inspeccionModel;
+    private Srv_evidenciaModel $evidenciaModel;
+    private Srv_permisosService $policy;
+    private Srv_costosService $costService;
+    private Srv_vinService $vinService;
+
+    public function __construct(
+        ?Srv_ordenModel $ordenModel = null,
+        ?Srv_alcanceModel $alcanceModel = null,
+        ?Srv_inspeccionModel $inspeccionModel = null,
+        ?Srv_evidenciaModel $evidenciaModel = null,
+        ?Srv_permisosService $policy = null,
+        ?Srv_costosService $costService = null,
+        ?Srv_vinService $vinService = null
+    ) {
+        $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
+        $this->db = $this->ordenModel->getConexion();
+        $this->alcanceModel = $alcanceModel ?? new Srv_alcanceModel();
+        $this->inspeccionModel = $inspeccionModel ?? new Srv_inspeccionModel();
+        $this->evidenciaModel = $evidenciaModel ?? new Srv_evidenciaModel();
+        $this->policy = $policy ?? new Srv_permisosService();
+        $this->costService = $costService ?? new Srv_costosService();
+        $this->vinService = $vinService ?? new Srv_vinService();
+    }
+
+    public function index(array $filters, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($filters, $user): array {
+            $this->permission($user, 'r');
+            return $this->summaries($filters, $user);
+        });
+    }
+
+    public function kpis(array $user): ServiceResponse
+    {
+        return $this->run(function () use ($user): array {
+            $this->permission($user, 'r');
+            return $this->ordenModel->kpis($this->policy->scopeFilters($user));
+        });
+    }
+
+    public function catalogs(array $user): ServiceResponse
+    {
+        return $this->run(function () use ($user): array {
+            $this->permission($user, 'r');
+            $users = $this->pages(fn(int $offset): array =>
+                $this->ordenModel->users((int)$user['plantaid'], 500, $offset));
+            return [
+                'tipos_servicio' => array_map(static fn($e): array =>
+                    ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_tipoServicioEnum::cases()),
+                'estatus' => array_map(static fn($e): array =>
+                    ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_estatusEnum::cases()),
+                'usuarios' => array_map(static fn(array $u): array =>
+                    ['idusuario' => (int)$u['idusuario'], 'nombre' => $u['nombre']], $users),
+            ];
+        });
+    }
+
+    public function checklists(string $tipo, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($tipo, $user): array {
+            $this->permission($user, 'r');
+            if (Srv_checklistEnum::tryFrom($tipo) === null) {
+                $this->invalid(['tipo' => 'Tipo de checklist no válido.']);
+            }
+            return Srv_checklistEnum::items($tipo);
+        });
+    }
+
+    public function vinLookup(string $vin, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($vin, $user): array {
+            $this->permission($user, 'r');
+            $vehicle = $this->vinService->lookup($vin);
+            if ($vehicle === null) {
+                throw new Exception('VIN no encontrado en WMS.', 404);
+            }
+            return $this->fields($vehicle, 'vin marca modelo anio color') + [
+                'ot_abiertas' => array_values(array_filter($this->summaries(['vin' => $vin], $user),
+                    static fn(array $o): bool => !Srv_estatusEnum::from($o['estatus'])->isFinal())),
+            ];
+        });
+    }
+
+    public function byVin(string $vin, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($vin, $user): array {
+            $this->permission($user, 'r');
+            $vehicle = $this->vinService->lookup($vin);
+            return ['vin' => $vin, 'vehiculo' => $vehicle === null ? null :
+                $this->fields($vehicle, 'marca modelo anio color'),
+                'ordenes' => $this->summaries(['vin' => $vin], $user)];
+        });
+    }
+
+    public function show(int $idorden, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($idorden, $user): array {
+            $order = $this->order($idorden, $user);
+            $this->permission($user, 'r');
+            return $this->detail($order, $user);
+        });
+    }
+
+    /** Payload previamente validado por Requests/Srv_ordenes; defensas de negocio aquí. */
+    public function store(array $payload, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($payload, $user): array {
+            $this->permission($user, Srv_accionEnum::ABRIR->permission());
+            $this->validateHeader($payload, $user, true);
+            $vehicle = $this->vinService->lookup($payload['vin']);
+            if ($vehicle === null) {
+                $this->invalid(['vin' => 'El VIN no existe como unidad tatuada o facturada en WMS.']);
+            }
+            $uid = (int)$user['id'];
+            $id = (int)$this->ordenModel->insert([
+                ...$this->fields($payload, 'vin tipo_servicio responsableid ubicacion kilometraje descripcion_solicitud fecha_compromiso'),
+                'vin_modelo' => $vehicle['modelo'], 'estatus' => Srv_estatusEnum::REGISTRADA,
+                'plantaid' => (int)$user['plantaid'], 'usuarioid' => $uid, 'created_by' => $uid,
+            ]);
+            $this->persisted($id);
+            $folio = sprintf('OT-%s-%06d', date('Y'), $id);
+            $this->persisted($this->ordenModel->setFolio($id, $folio, $uid));
+            $this->persisted($this->ordenModel->addHistory($id, Srv_accionEnum::ABRIR,
+                null, Srv_estatusEnum::REGISTRADA, null, $uid));
+            $this->audit($id, $uid, AuditAction::CREATED, 'Apertura de OT.');
+            return ['idorden' => $id, 'folio' => $folio, 'estatus' => Srv_estatusEnum::REGISTRADA->value];
+        }, true, 201);
+    }
+
+    public function update(int $idorden, array $payload, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($idorden, $payload, $user): array {
+            $order = $this->editable($idorden, $user, [Srv_estatusEnum::REGISTRADA, Srv_estatusEnum::INSPECCIONADA]);
+            $this->validateHeader($payload, $user);
+            $this->persisted($this->ordenModel->updateHeader($idorden, $payload, (int)$user['id']));
+            $this->audit($idorden, (int)$user['id'], AuditAction::UPDATED, 'Actualización de datos generales.');
+            return $this->detail(array_replace($order, $this->fields($payload,
+                'responsableid ubicacion kilometraje descripcion_solicitud fecha_compromiso')), $user);
+        }, true);
+    }
+
+    public function saveScope(int $idorden, array $payload, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($idorden, $payload, $user): array {
+            $order = $this->editable($idorden, $user, [Srv_estatusEnum::INSPECCIONADA]);
+            $this->validateHeader($this->fields($payload, 'fecha_compromiso'), $user);
+            if (!is_array($payload['actividades'] ?? null) || !is_array($payload['materiales_generales'] ?? null)) {
+                $this->invalid(['alcance' => 'Se requieren actividades y materiales_generales como arreglos.']);
+            }
+            $uid = (int)$user['id'];
+            $activities = $this->activities($idorden);
+            $originals = array_filter($activities, static fn(array $a): bool => $a['origen'] === 'original');
+            $ids = array_column($originals, 'idactividad');
+            // Reemplazo lógico: conserva los registros previos para auditoría.
+            foreach ($this->materials($idorden) as $material) {
+                if ($material['idactividad'] === null || in_array($material['idactividad'], $ids)) {
+                    $this->persisted($this->alcanceModel->updateMaterial($idorden, (int)$material['idmaterial'], ['estado' => 0], $uid));
+                }
+            }
+            foreach ($originals as $activity) {
+                $this->persisted($this->alcanceModel->updateActivity($idorden, (int)$activity['idactividad'], ['estado' => 0], $uid));
+            }
+            foreach ($payload['actividades'] as $activity) {
+                $this->validateEstimate($activity, false);
+                $id = $this->alcanceModel->insertActivity($idorden,
+                    $this->fields($activity, 'descripcion horas_estimadas costo_estimado') + ['origen' => 'original'], $uid);
+                $this->persisted($id);
+                if (!is_array($activity['materiales'] ?? null)) {
+                    $this->invalid(['materiales' => 'Debe ser un arreglo.']);
+                }
+                foreach ($activity['materiales'] as $material) {
+                    $this->insertMaterial($idorden, $id, $material, $uid);
+                }
+            }
+            foreach ($payload['materiales_generales'] as $material) {
+                $this->insertMaterial($idorden, null, $material, $uid);
+            }
+            $this->persisted($this->ordenModel->updateHeader($idorden, $this->fields($payload, 'fecha_compromiso'), $uid));
+            $costs = $this->costs($idorden);
+            $this->persisted($this->ordenModel->updateTotals($idorden, $costs['estimado']['total'],
+                $order['total_real'] === null ? null : (float)$order['total_real'], $uid));
+            $this->audit($idorden, $uid, AuditAction::UPDATED, 'Reemplazo de alcance original.');
+            return ['total_estimado' => $costs['estimado']['total']];
+        }, true);
+    }
+
+    public function saveExecution(int $idorden, array $payload, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($idorden, $payload, $user): array {
+            $this->editable($idorden, $user, [Srv_estatusEnum::EN_PROCESO]);
+            if (!is_array($payload['actividades'] ?? null) || !is_array($payload['materiales'] ?? null)) {
+                $this->invalid(['ejecucion' => 'Se requieren actividades y materiales como arreglos.']);
+            }
+            $activities = array_column($this->activities($idorden), null, 'idactividad');
+            $materials = array_column($this->materials($idorden), null, 'idmaterial');
+            $uid = (int)$user['id'];
+            foreach ($payload['actividades'] as $activity) {
+                if (!is_array($activity)) {
+                    $this->invalid(['actividades' => 'Cada actividad debe ser un objeto.']);
+                }
+                $id = (int)($activity['idactividad'] ?? 0);
+                if (!isset($activities[$id]) || !$this->executable($activities[$id])) {
+                    $this->invalid(['idactividad' => 'La actividad no pertenece al alcance autorizado de la OT.']);
+                }
+                $values = $this->fields($activity, 'fecha_inicio fecha_fin horas_reales costo_real observaciones');
+                foreach (['horas_reales', 'costo_real'] as $key) {
+                    if (isset($values[$key])) {
+                        $this->nonnegative($values[$key], $key);
+                    }
+                }
+                $merged = array_replace($activities[$id], $values);
+                foreach (['fecha_inicio', 'fecha_fin'] as $key) {
+                    if (isset($merged[$key])) {
+                        $this->dateValue($merged[$key], 'Y-m-d H:i:s', $key);
+                    }
+                }
+                if (empty($merged['fecha_inicio']) || (!empty($merged['fecha_fin']) && $merged['fecha_fin'] < $merged['fecha_inicio'])) {
+                    $this->invalid(['fecha_inicio' => 'Se requiere inicio y el fin no puede ser anterior.']);
+                }
+                $this->persisted($this->alcanceModel->updateActivity($idorden, $id, $values, $uid));
+            }
+            foreach ($payload['materiales'] as $material) {
+                if (!is_array($material)) {
+                    $this->invalid(['materiales' => 'Cada material debe ser un objeto.']);
+                }
+                $id = (int)($material['idmaterial'] ?? 0);
+                $existing = $materials[$id] ?? null;
+                if (!$existing || ($existing['idactividad'] !== null &&
+                    (!isset($activities[$existing['idactividad']]) || !$this->executable($activities[$existing['idactividad']])))) {
+                    $this->invalid(['idmaterial' => 'El material no pertenece al alcance autorizado de la OT.']);
+                }
+                foreach (['cantidad_consumida', 'costo_unitario_real'] as $key) {
+                    $this->nonnegative($material[$key] ?? null, $key);
+                }
+                $this->persisted($this->alcanceModel->updateMaterial($idorden, $id,
+                    $this->fields($material, 'cantidad_consumida costo_unitario_real'), $uid));
+            }
+            $this->audit($idorden, $uid, AuditAction::UPDATED, 'Registro de ejecución.');
+            return ['costos' => $this->costs($idorden)];
+        }, true);
+    }
+
+    private function summaries(array $filters, array $user): array
+    {
+        $filters = $this->fields($filters, 'estatus tipo_servicio vin folio fecha_desde fecha_hasta');
+        $filters = array_replace($filters, $this->policy->scopeFilters($user));
+        $rows = $this->pages(fn(int $offset): array =>
+            $this->ordenModel->list($filters + ['limit' => 500, 'offset' => $offset]));
+        return array_map(fn(array $row): array => $this->summary($row), $rows);
+    }
+
+    private function summary(array $row): array
+    {
+        $data = $this->fields($row, 'idorden folio vin vin_modelo tipo_servicio estatus responsable fecha_compromiso total_estimado total_real created_at');
+        $data['idorden'] = (int)$row['idorden'];
+        $data['responsable'] = $row['responsable'] ?? null;
+        $data['estatus_label'] = Srv_estatusEnum::from($row['estatus'])->label();
+        $data['total_estimado'] = (float)$row['total_estimado'];
+        $data['total_real'] = $row['total_real'] === null ? null : (float)$row['total_real'];
+        return $data;
+    }
+
+    private function detail(array $order, array $user): array
+    {
+        $id = (int)$order['idorden'];
+        $header = $this->ordenModel->list(['idorden' => $id, 'limit' => 1])[0] ?? $order;
+        $data = $this->summary($header) + $this->fields($header,
+            'plantaid usuarioid solicitante responsableid ubicacion kilometraje descripcion_solicitud');
+        foreach (['plantaid', 'usuarioid', 'responsableid', 'kilometraje'] as $key) {
+            $data[$key] = isset($data[$key]) ? (int)$data[$key] : null;
+        }
+        try {
+            $vehicle = $this->vinService->lookup($order['vin']);
+            $data['vehiculo'] = $vehicle === null ? null : $this->fields($vehicle, 'marca modelo anio color');
+        } catch (PDOException $e) {
+            $this->logMessage($e, LogLevel::CRITICAL, ['accion' => 'consulta_vehiculo']);
+            $data['vehiculo'] = null;
+        }
+        $data['acciones_permitidas'] = $this->policy->allowedActions($user, $order);
+        $materials = $this->materials($id);
+        $data['actividades'] = [];
+        $data['materiales_generales'] = [];
+        $grouped = [];
+        foreach ($materials as $material) {
+            $item = $this->fields($material, 'idmaterial descripcion unidad cantidad_estimada cantidad_consumida costo_unitario_estimado costo_unitario_real');
+            $item = $this->numbers($item, ['idmaterial'], ['cantidad_estimada', 'cantidad_consumida', 'costo_unitario_estimado', 'costo_unitario_real']);
+            if ($material['idactividad'] === null) {
+                $data['materiales_generales'][] = $item;
+            } else {
+                $grouped[(int)$material['idactividad']][] = $item;
+            }
+        }
+        foreach ($this->activities($id) as $activity) {
+            $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion');
+            $item = $this->numbers($item, ['idactividad', 'tecnicoid'], ['horas_estimadas', 'costo_estimado', 'horas_reales', 'costo_real']);
+            $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
+            $data['actividades'][] = $item;
+        }
+        $data['inspecciones'] = array_map(function (array $i): array {
+            $item = $this->fields($i, 'idinspeccion tipo intento resultado respuestas observaciones usuario created_at');
+            $item['respuestas'] = json_decode($item['respuestas'], true, 512, JSON_THROW_ON_ERROR);
+            return $this->numbers($item, ['idinspeccion', 'intento']);
+        }, $this->pages(fn(int $offset): array => $this->inspeccionModel->list($id, 500, $offset)));
+        $data['evidencias'] = array_map(function (array $e): array {
+            $item = $this->fields($e, 'idevidencia etapa tipo_archivo idinspeccion nombre_original mime tamano created_at');
+            $item['url'] = 'api/v1/service-orders/evidences/' . (int)$e['idevidencia'] . '/file';
+            return $this->numbers($item, ['idevidencia', 'idinspeccion', 'tamano']);
+        }, $this->pages(fn(int $offset): array => $this->evidenciaModel->list($id, ['limit' => 500, 'offset' => $offset])));
+        $data['historial'] = array_map(fn(array $h): array => $this->fields($h,
+            'accion estatus_anterior estatus_nuevo comentario usuario created_at'),
+            $this->pages(fn(int $offset): array => $this->ordenModel->getHistory($id, 500, $offset)));
+        $data['costos'] = $this->costService->calculate($data['actividades'], $data['materiales_generales']);
+        return $data;
+    }
+
+    private function order(int $id, array $user, bool $lock = false): array
+    {
+        $order = $lock ? $this->ordenModel->getForUpdate($id) : $this->ordenModel->get($id);
+        if (!$order || !$this->policy->canView($user, $order)) {
+            throw new Exception('Orden no encontrada.', 404);
+        }
+        return $order;
+    }
+
+    private function editable(int $id, array $user, array $statuses): array
+    {
+        $order = $this->order($id, $user, true);
+        $this->permission($user, 'w');
+        if (!in_array(Srv_estatusEnum::from($order['estatus']), $statuses, true)) {
+            throw new Exception('La acción no está permitida en el estatus actual.', 409);
+        }
+        return $order;
+    }
+
+    private function permission(array $user, string $permission): void
+    {
+        if (!$this->policy->can($user, $permission)) {
+            throw new Exception('No tienes permiso para esta acción.', 403);
+        }
+    }
+
+    private function validateHeader(array $payload, array $user, bool $create = false): void
+    {
+        if ($create && (!is_string($payload['vin'] ?? null) || strlen($payload['vin']) !== 17)) {
+            $this->invalid(['vin' => 'Debe tener 17 caracteres.']);
+        }
+        if ($create && Srv_tipoServicioEnum::tryFrom((string)($payload['tipo_servicio'] ?? '')) === null) {
+            $this->invalid(['tipo_servicio' => 'Tipo de servicio no válido.']);
+        }
+        if (($create || array_key_exists('descripcion_solicitud', $payload)) &&
+            (!is_string($payload['descripcion_solicitud'] ?? null) || trim($payload['descripcion_solicitud']) === '')) {
+            $this->invalid(['descripcion_solicitud' => 'La descripción es obligatoria.']);
+        }
+        if (isset($payload['kilometraje']) && (filter_var($payload['kilometraje'], FILTER_VALIDATE_INT) === false || (int)$payload['kilometraje'] < 0)) {
+            $this->invalid(['kilometraje' => 'Debe ser un entero no negativo.']);
+        }
+        if (isset($payload['fecha_compromiso'])) {
+            $this->dateValue($payload['fecha_compromiso'], 'Y-m-d', 'fecha_compromiso');
+        }
+        if (isset($payload['responsableid'])) {
+            $users = $this->pages(fn(int $offset): array => $this->ordenModel->users((int)$user['plantaid'], 500, $offset));
+            if (filter_var($payload['responsableid'], FILTER_VALIDATE_INT) === false ||
+                !in_array((int)$payload['responsableid'], array_map('intval', array_column($users, 'idusuario')), true)) {
+                $this->invalid(['responsableid' => 'Debe ser un usuario activo de la planta.']);
+            }
+        }
+    }
+
+    private function validateEstimate(mixed $row, bool $material): void
+    {
+        if (!is_array($row) || !is_string($row['descripcion'] ?? null) || trim($row['descripcion']) === '') {
+            $this->invalid(['descripcion' => 'La descripción es obligatoria.']);
+        }
+        if ($material && (!is_string($row['unidad'] ?? null) || trim($row['unidad']) === '')) {
+            $this->invalid(['unidad' => 'La unidad es obligatoria.']);
+        }
+        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ['horas_estimadas', 'costo_estimado'] as $key) {
+            $this->nonnegative($row[$key] ?? null, $key);
+        }
+    }
+
+    private function insertMaterial(int $id, ?int $activityId, mixed $material, int $uid): void
+    {
+        $this->validateEstimate($material, true);
+        $this->persisted($this->alcanceModel->insertMaterial($id,
+            $this->fields($material, 'descripcion unidad cantidad_estimada costo_unitario_estimado') + ['idactividad' => $activityId], $uid));
+    }
+
+    private function nonnegative(mixed $value, string $field): void
+    {
+        if (!is_numeric($value) || !is_finite((float)$value) || (float)$value < 0) {
+            $this->invalid([$field => 'Debe ser un número no negativo.']);
+        }
+    }
+
+    private function dateValue(mixed $value, string $format, string $field): void
+    {
+        $date = is_string($value) ? DateTimeImmutable::createFromFormat('!' . $format, $value) : false;
+        if (!$date || $date->format($format) !== $value) {
+            $this->invalid([$field => 'Fecha no válida.']);
+        }
+    }
+
+    private function executable(array $activity): bool
+    {
+        return $activity['origen'] === 'original' || $activity['estatus_autorizacion'] === 'autorizada';
+    }
+
+    private function activities(int $id): array
+    {
+        return $this->pages(fn(int $offset): array => $this->alcanceModel->getActivities($id, 500, $offset));
+    }
+
+    private function materials(int $id): array
+    {
+        return $this->pages(fn(int $offset): array => $this->alcanceModel->getMaterials($id, 500, $offset));
+    }
+
+    private function costs(int $id): array
+    {
+        return $this->costService->calculate($this->activities($id), $this->materials($id));
+    }
+
+    private function pages(Closure $fetch): array
+    {
+        $rows = [];
+        $offset = 0;
+        do {
+            $page = $fetch($offset);
+            array_push($rows, ...$page);
+            $offset += 500;
+        } while (count($page) === 500);
+        return $rows;
+    }
+
+    private function fields(array $row, string $keys): array
+    {
+        return array_intersect_key($row, array_flip(explode(' ', $keys)));
+    }
+
+    private function numbers(array $row, array $integers, array $decimals = []): array
+    {
+        foreach ($integers as $key) {
+            $row[$key] = isset($row[$key]) ? (int)$row[$key] : null;
+        }
+        foreach ($decimals as $key) {
+            $row[$key] = isset($row[$key]) ? (float)$row[$key] : null;
+        }
+        return $row;
+    }
+
+    private function invalid(array $errors): never
+    {
+        throw new InvalidArgumentException(json_encode($errors, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    private function persisted(mixed $result): void
+    {
+        if (!$result) {
+            throw new RuntimeException('No se pudo persistir la operación.');
+        }
+    }
+
+    private function audit(int $id, int $uid, AuditAction $action, string $comment): void
+    {
+        $this->persisted($this->ordenModel->logAudit($id, $action, $comment, $uid));
+    }
+
+    private function run(Closure $operation, bool $write = false, int $code = 200): ServiceResponse
+    {
+        $started = false;
+        try {
+            if ($write) {
+                $this->persisted($this->db->beginTransaction());
+                $started = true;
+            }
+            $data = $operation();
+            if ($write) {
+                $this->persisted($this->db->commit());
+                $started = false;
+            }
+            return ServiceResponse::success($data, 'Operación exitosa', $code);
+        } catch (Throwable $e) {
+            if ($started && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            if ($e instanceof InvalidArgumentException) {
+                return ServiceResponse::validation($e->getMessage());
+            }
+            $business = !($e instanceof PDOException) && $e->getCode() >= 400 && $e->getCode() <= 409;
+            $this->logMessage($e, $business ? LogLevel::WARNING : LogLevel::CRITICAL, ['accion' => 'ordenes_servicio']);
+            return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la operación.',
+                $business ? (int)$e->getCode() : 500);
+        }
+    }
+}
