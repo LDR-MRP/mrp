@@ -77,6 +77,18 @@ class Srv_alcanceModel extends Mysql
         );
     }
 
+    public function resolveExtra(int $orderId, int $activityId, bool $approved, int $userId): bool
+    {
+        return (bool)$this->update(
+            "UPDATE {$this->activityTable}
+             SET estatus_autorizacion = ?, resuelto_por = ?, fecha_resolucion = NOW(),
+                 updated_by = ?, updated_at = NOW()
+             WHERE idorden = ? AND idactividad = ? AND origen = 'adicional'
+                 AND estatus_autorizacion = 'pendiente' AND estado != 0",
+            [$approved ? 'autorizada' : 'no_autorizada', $userId, $userId, $orderId, $activityId]
+        );
+    }
+
     /** Lista fija de columnas, compartida por inserción y actualización. */
     private function rowData(array $fields, array $data): array
     {

@@ -8,16 +8,34 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 15:52 (America/Mexico_City) · A backend · Seguridad de callbacks y ubicación de pruebas
+- Modificado `Services/ServiceOrderWorkflowService.php`: `transition()` descarta callbacks ajenos a `Closure`; `saveFiles()` exige `Closure` antes de ejecutar.
+- Movidos con `mv` normal `test_enums.php` y `test_costos.php` a `tests/servicios/`; protección CLI como primera instrucción ejecutable y rutas de require ajustadas.
+- Actualizadas las referencias de esta bitácora a la ubicación actual de ambas pruebas.
+- Verificación Docker: `php tests/servicios/test_enums.php` OK (259 comprobaciones) y `php tests/servicios/test_costos.php` OK (3 casos); sin BD.
+- Verificación Docker: `php -l` correcto en el workflow y ambas pruebas; `git diff --check` correcto.
+- Verificación adicional con PHP local y dobles: 64 comprobaciones del workflow y 8 de seguridad de callbacks en `/tmp/mrp_test_callback_security.php`, sin BD.
+- Pendientes de estas correcciones: ninguno. Sigue pendiente integrar Requests/API y archivos; sin commit.
+
+## 2026-12-14 15:44 (America/Mexico_City) · A backend · Costos y workflow de OT
+- Creados `Services/ServiceOrderCostService.php`, `Services/ServiceOrderWorkflowService.php` y `tests/servicios/test_costos.php`.
+- Modificados `Models/Srv_alcanceModel.php` (solo `resolveExtra`, con fecha SQL) y esta bitácora; enums y política reutilizados.
+- Workflow: conexión compartida, bloqueo de OT, alcance/permisos/transición, condiciones, historial y auditoría atómicos; costos recalculados al autorizar adicionales y cerrar.
+- Callback de inspección/calidad: `(int $idinspeccion, array &$rutas)` devuelve `['ids_evidencia' => int[], 'rutas' => string[]]`; anexa rutas nuevas al escribirlas para limpiar incluso si lanza una excepción.
+- Verificación: lint Docker de los 4 PHP modificados correcto; `docker exec mrp-app php tests/servicios/test_costos.php`: 3 casos OK, sin BD.
+- Verificación adicional: 64 comprobaciones con dobles en memoria en `/tmp/mrp_test_workflow.php`, ejecutadas con PHP local; incluyen rollback, limpieza, PDI del dictamen y paginación de 501 actividades; sin BD.
+- Pendiente: integrar Requests/API y servicio de archivos siguiendo el callback; comprobar integración real posteriormente. Sin consultas de BD, cambios compartidos ni commit.
+
 ## 2026-12-14 15:30 (America/Mexico_City) · A backend · Corrección de firma autorizada
-- Modificados `Enums/ServiceOrderActionEnum.php`, `pruebas/test_enums.php` y esta bitácora.
+- Modificados `Enums/ServiceOrderActionEnum.php`, `tests/servicios/test_enums.php` y esta bitácora.
 - Renombrado el método de orígenes a `fromStatuses(): array`, incluidos `allowedFor()` y todos sus usos; `from()`/`tryFrom()` permanecen nativos, sin sobrescribir ni envolver.
-- Verificación: `docker exec mrp-app php -l` correcto en ambos PHP modificados; `docker exec mrp-app php Docs/desarrollo/servicios/pruebas/test_enums.php` OK, 259 comprobaciones sin BD.
+- Verificación: `docker exec mrp-app php -l` correcto en ambos PHP modificados; `docker exec mrp-app php tests/servicios/test_enums.php` OK, 259 comprobaciones sin BD.
 - Confirmados 14 acciones, 10 estatus y 8 orígenes de cancelar; 3 transiciones válidas y 3 inválidas, matriz completa, checklists y conversiones nativas válidas e inválidas.
 - Resuelto el bloqueo de la entrada anterior. Pendiente únicamente el TODO VIN de marca/modelo/color ya registrado; sin cambios en RoleEnum ni commit.
 
 ## 2026-12-14 15:26 (America/Mexico_City) · A backend · Enums, política y modelos
 - Creados `Enums/ServiceOrderStatusEnum.php`, `ServiceOrderActionEnum.php`, `ServiceTypeEnum.php` y `ServiceChecklistEnum.php`.
-- Creados `Services/ServiceOrderPolicy.php`, `Models/Srv_{orden,alcance,inspeccion,evidencia,vinConsulta}Model.php` y `pruebas/test_enums.php`.
+- Creados `Services/ServiceOrderPolicy.php`, `Models/Srv_{orden,alcance,inspeccion,evidencia,vinConsulta}Model.php` y `tests/servicios/test_enums.php`.
 - Verificación: `docker exec mrp-app php -l` correcto en los 11 archivos PHP nuevos.
 - Bloqueo de ejecución: PHP reserva `from()` en enums respaldados por string; la prueba falla al cargar `ServiceOrderActionEnum`. Pendiente decidir el cambio de firma solicitado a Cristian.
 - TODO VIN: confirmar la relación completa de marca/modelo/color con WMS y catálogos; por ahora `findByVin()` devuelve solo `numero_serie`, comparado contra un parámetro.

@@ -1,7 +1,9 @@
 <?php
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
 // Prueba autónoma: no carga bootstrap, configuración, modelos ni conexión de BD.
-$root = dirname(__DIR__, 4);
+$root = dirname(__DIR__, 2);
 foreach (['AuditAction', 'ServiceOrderStatusEnum', 'ServiceOrderActionEnum', 'ServiceChecklistEnum', 'ServiceTypeEnum'] as $enum) {
     require_once $root . '/Enums/' . $enum . '.php';
 }
