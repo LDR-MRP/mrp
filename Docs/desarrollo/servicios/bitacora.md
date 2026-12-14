@@ -8,6 +8,29 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 16:59 (America/Mexico_City) · B frontend · MVP-09a: correcciones de integración
+- Modificados `Controllers/Srv_ordenes.php` y `Assets/js/modulos/servicios/ordenes/{index,create}.js`.
+- `page_functions_js` ahora es arreglo; enlaces de detalle y redirección usan `/srv_ordenes/show/{id}`.
+- Eliminados bandera `saving` y callback `onComplete` del POST; Sys_Core administra el botón para permitir reintentos tras error.
+- Verificación: `node --check` correcto en ambos JS; `php -l` Docker correcto en el controlador; `git diff --check` correcto.
+- Pendiente: prueba integrada en navegador. Sin commit.
+
+## 2026-12-14 16:44 (America/Mexico_City) · B frontend · MVP-09a
+- Creados `Controllers/Srv_ordenes.php`, `Views/Srv_ordenes/{index,create}.php` y `Assets/js/modulos/servicios/ordenes/{index,create}.js`.
+- Bandeja con KPIs, filtros y DataTable; alta con catálogos, búsqueda VIN, vehículo de solo lectura, aviso de OT abiertas y redirección a show.
+- Modificado `Views/Template/nav_admin.php`: bloque Servicios aprobado entre Compras y Logística; permisos SRV_SERVICIOS/r y SRV_ORDENES/r; Nueva OT con SRV_ORDENES/w.
+- Verificación: `php -l` Docker correcto en controlador, ambas vistas y menú; `node --check` correcto en ambos JS; `git diff --check` correcto en archivos del alcance.
+- Pendiente: prueba integrada en navegador con API/sesión; show y vin se implementarán con sus vistas en B2/B3. Sin Composer, vendor, backend ni commit.
+
+## 2026-12-14 16:43 (America/Mexico_City) · A backend · MVP-07: apertura, consulta y VIN
+- Creados `Services/Srv_vinService.php` y `Services/Srv_ordenesService.php`: listados/KPIs con alcance, catálogos, VIN, checklist, detalle completo, apertura, edición, alcance y ejecución.
+- Modificados `Models/Srv_vinConsultaModel.php` (consulta WMS autorizada), `Models/Srv_ordenModel.php` (usuarios activos por planta y actualización de cabecera), `contrato-api.md` (nulabilidad/P-02) y esta bitácora.
+- Apertura: transacción, folio, historial abrir y auditoría; escrituras existentes bloquean OT y validan alcance/permisos/estatus; reemplazo lógico del alcance original y recálculo, sin cambiar estatus fuera del workflow.
+- VIN válido = estado 2 o 3 (supuesto, P-02). Marca/modelo/año/color nulos no bloquean apertura; `vin_modelo` conserva el modelo consultado.
+- Metadatos locales autorizados: 16 columnas presentes, consulta con LIMIT 30; salida en `/tmp/srv-vin-columnas.txt`. `Inv_unidadesModel.php` no existe en este checkout; se aplicó el SQL indicado por Cristian y año confirmado como `cat_anio_vin.anio`.
+- Verificación: `php -l` Docker correcto en los cuatro PHP creados/modificados; `git diff --check` correcto. Sin consultas a registros de negocio ni pruebas de escritura en BD.
+- Pendiente: integración Requests/controlador/rutas y pruebas funcionales API/BD; confirmar P-02. Sin commit; autoload preexistente sin modificar.
+
 ## 2026-12-14 16:18 (America/Mexico_City) · A backend · D15: prefijo Srv_ por decisión del equipo
 - Renombrados archivo y clase de tres servicios y cuatro enums mediante `mv` normal; equivalencias históricas en la tabla siguiente.
 - Referencias actualizadas en los siete PHP renombrados, `Models/Srv_ordenModel.php`, ambas pruebas, `estados.md`, `contrato-api.md`, esta bitácora y `AGENTS.override.md`; D15 agregada a `README.md`.
