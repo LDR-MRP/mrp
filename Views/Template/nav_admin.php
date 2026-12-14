@@ -466,6 +466,24 @@
                       </li>
 
                       <!-- ==============================================================================
+                        CATEGORÍA: SERVICIOS (OPERATIVO)
+                        ============================================================================== -->
+                      <li class="nav-item" data-permiso="SRV_SERVICIOS|r">
+                          <a class="nav-link menu-link" href="#sidebarServicios" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="sidebarServicios">
+                              <i class="ri-tools-line icon-dual"></i> <span data-key="t-servicios">Servicios</span>
+                          </a>
+                          <div class="collapse menu-dropdown" id="sidebarServicios">
+                              <ul class="nav nav-sm flex-column">
+                                  <li class="nav-item" data-permiso="SRV_ORDENES|r">
+                                      <a href="<?= base_url(); ?>/srv_ordenes" class="nav-link" data-key="t-srv-ordenes">
+                                          <i class="ri-file-list-3-line align-bottom me-1"></i> Órdenes de servicio
+                                      </a>
+                                  </li>
+                              </ul>
+                          </div>
+                      </li>
+
+                      <!-- ==============================================================================
                         CATEGORÍA: LOGÍSTICA (TRASLADISTAS, MADRINAS, CHOFERES)
                         ============================================================================== -->
                       <li class="nav-item">
