@@ -122,12 +122,25 @@ class EvidenciasServiceFixture extends Srv_evidenciasService
 {
     public array $uploads = [];
     public bool $failMove = false;
+    private array $downloadHeaders = [];
+    private ?int $bufferLevelAtHeaders = null;
     public function __construct(private string $root, EvidenciasPDO $db)
     { parent::__construct(new Srv_ordenModel($db), new Srv_evidenciaModel($db), new Srv_inspeccionModel($db), new Srv_permisosService()); }
     protected function projectRoot(): string { return $this->root; }
     protected function isUploadedFile(string $path): bool { return in_array($path, $this->uploads, true) && is_file($path); }
     protected function moveUploadedFile(string $source, string $destination): bool
     { return !$this->failMove && rename($source, $destination); }
+    protected function sendDownloadHeader(string $header): void
+    {
+        if ($this->downloadHeaders === []) {
+            $this->bufferLevelAtHeaders = ob_get_level();
+            // La captura del binario comienza después de la limpieza real del servicio.
+            ob_start();
+        }
+        $this->downloadHeaders[] = $header;
+    }
+    public function downloadHeaders(): array { return $this->downloadHeaders; }
+    public function bufferLevelAtHeaders(): ?int { return $this->bufferLevelAtHeaders; }
 }
 
 $root = sys_get_temp_dir() . '/srv-evidencias-' . bin2hex(random_bytes(8));
@@ -210,8 +223,22 @@ try {
     $list = $service->list(1, $user);
     $assert(count($list) === 2 && !isset($list[0]['ruta']) && isset($list[0]['url']), 'listado omite rutas internas');
     ob_start();
+    echo 'bytes previos del bootstrap';
+    ob_start();
+    echo 'bytes de una dependencia cargada';
     $service->download($row['idevidencia'], $user);
     $assert(ob_get_clean() === $png, 'descarga reproduce el contenido');
+    $assert($service->bufferLevelAtHeaders() === 0, 'descarga limpia todos los búferes antes de las cabeceras');
+    $headers = $service->downloadHeaders();
+    $assert(count($headers) === 5, 'descarga emite las cinco cabeceras');
+    $assert(in_array('Content-Type: ' . $row['mime'], $headers, true), 'Content-Type usa el MIME de BD');
+    $assert(in_array('X-Content-Type-Options: nosniff', $headers, true), 'descarga incluye nosniff');
+    $assert(in_array('Content-Length: ' . strlen($png), $headers, true), 'Content-Length coincide con el binario');
+    $assert(in_array('Cache-Control: private, no-store', $headers, true), 'descarga impide caché compartida y almacenamiento');
+    $disposition = array_values(array_filter($headers, static fn(string $header): bool => str_starts_with($header, 'Content-Disposition:')))[0] ?? '';
+    $assert(str_starts_with($disposition, 'Content-Disposition: inline; filename="')
+        && str_contains($disposition, 'filename*=UTF-8\'\'' . rawurlencode($row['nombre_original']))
+        && !preg_match('/[\r\n]/', $disposition), 'disposición inline con filename saneado y filename* UTF-8');
     $notFound(fn() => $service->download($row['idevidencia'], array_replace($user, ['plantaid' => 2])));
     $notFound(fn() => $service->download(999, $user));
     $db->evidences[99] = $row;

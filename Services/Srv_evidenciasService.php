@@ -2,6 +2,8 @@
 
 class Srv_evidenciasService
 {
+    use Loggable;
+
     private const MAX_BYTES = 10 * 1024 * 1024;
     private const EXTENSIONS = [
         'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf',
@@ -148,10 +150,22 @@ class Srv_evidenciasService
         try {
             $name = $this->safeName((string)$row['nombre_original']);
             $fallback = preg_replace('/[^A-Za-z0-9._ -]/', '_', $name);
-            header('Content-Type: ' . $row['mime']);
-            header('X-Content-Type-Options: nosniff');
-            header('Content-Disposition: inline; filename="' . $fallback . '"; filename*=UTF-8\'\'' . rawurlencode($name));
-            header('Content-Length: ' . (string)fstat($stream)['size']);
+            $stat = fstat($stream);
+            if ($stat === false) {
+                throw new RuntimeException('No se pudo determinar el tamaño de la evidencia.', 500);
+            }
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            if (headers_sent($f, $l)) {
+                $this->logMessage('Cabeceras de descarga ya enviadas en ' . $f . ':' . $l, LogLevel::CRITICAL);
+                throw new RuntimeException('No se pudo iniciar la descarga de la evidencia.', 500);
+            }
+            $this->sendDownloadHeader('Content-Type: ' . $row['mime']);
+            $this->sendDownloadHeader('X-Content-Type-Options: nosniff');
+            $this->sendDownloadHeader('Content-Length: ' . (string)$stat['size']);
+            $this->sendDownloadHeader('Content-Disposition: inline; filename="' . $fallback . '"; filename*=UTF-8\'\'' . rawurlencode($name));
+            $this->sendDownloadHeader('Cache-Control: private, no-store');
             fpassthru($stream);
         } finally {
             fclose($stream);
@@ -317,6 +331,12 @@ class Srv_evidenciasService
     protected function projectRoot(): string
     {
         return dirname(__DIR__);
+    }
+
+    /** Punto de sustitución para comprobar las cabeceras en CLI. */
+    protected function sendDownloadHeader(string $header): void
+    {
+        header($header);
     }
 
     // Puntos de sustitución para pruebas CLI; producción siempre usa la carga HTTP nativa.

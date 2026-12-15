@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 20:14 (America/Mexico_City) · A backend · MVP-08: corrección X de descarga
+- Modificados `Controllers/Api/V1/Srv_ordenesController.php`, `Services/Srv_evidenciasService.php` y `tests/servicios/test_evidencias.php`; controlador sin limpieza ni cabeceras, exit tras stream.
+- Servicio limpia todos los búferes después de validar y abrir el archivo; si headers_sent, registra CRITICAL con archivo:línea y lanza RuntimeException 500 antes de emitir el binario; stream cerrado en finally.
+- Cinco cabeceras: MIME de BD, nosniff, longitud, disposición inline con filename saneado/filename* UTF-8 y Cache-Control private, no-store; punto de sustitución protected sendDownloadHeader para CLI.
+- Revisados 27 PHP del módulo: ninguno con BOM UTF-8 ni cierre ?> final; no hubo archivos que corregir por estas causas.
+- H-05 (causa confirmada por Cristian, sin abrir ni modificar esos archivos): `Libraries/Core/Mysql.php` tiene espacio tras ?>; `Cli_gruposModel`, `Cli_regionalesModel`, `Cli_tipos_clientesModel` y `Com_requisicionCotizacionModel` no inician con <?php.
+- Verificación: php -l Docker correcto en los tres PHP modificados; test_evidencias.php OK, 55 comprobaciones, incluidas cinco cabeceras y descarte de dos búferes con bytes previos; sin BD ni HTTP. Pendiente integración HTTP por Cristian y revisión separada de H-05; sin commit.
+
 ## 2026-12-14 18:20 (America/Mexico_City) · A backend · MVP-08: Requests y API
 - Creados los 10 Requests de `Requests/Srv_ordenes/` y `BaseOrdenRequest.php` para validaciones compartidas, campos permitidos y errores por campo.
 - VIN normalizado con strtoupper(trim()) antes de validar 17 caracteres; comentarios según Srv_accionEnum, respuestas multipart decodificadas y validaciones de estructura, fechas, números y cargas.

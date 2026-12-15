@@ -212,10 +212,6 @@ class Srv_ordenesController
     public function downloadEvidence(int $evId)
     {
         try {
-            while (ob_get_level() > 0) {
-                ob_end_clean();
-            }
-            header('Cache-Control: private, no-store');
             $this->evidences()->download($evId, $this->request['auth_user']);
             exit;
         } catch (\Throwable $e) {
