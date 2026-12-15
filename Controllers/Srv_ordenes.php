@@ -19,7 +19,7 @@ class Srv_ordenes extends Controllers
             'page_tag' => 'Órdenes de servicio',
             'page_title' => 'Órdenes de servicio',
             'page_name' => 'Órdenes de servicio',
-            'page_functions_js' => ['modulos/servicios/ordenes/index.js'],
+            'page_functions_js' => 'servicios/ordenes/index.js',
         ]);
     }
 
@@ -29,7 +29,7 @@ class Srv_ordenes extends Controllers
             'page_tag' => 'Nueva OT',
             'page_title' => 'Nueva OT',
             'page_name' => 'Nueva OT',
-            'page_functions_js' => ['modulos/servicios/ordenes/create.js'],
+            'page_functions_js' => 'servicios/ordenes/create.js',
         ]);
     }
 
@@ -46,7 +46,7 @@ class Srv_ordenes extends Controllers
             'page_title' => 'Consulta por VIN',
             'page_name' => 'Consulta por VIN',
             'vin' => $vin,
-            'page_functions_js' => ['modulos/servicios/ordenes/vin.js'],
+            'page_functions_js' => 'servicios/ordenes/vin.js',
         ]);
     }
 
@@ -63,7 +63,7 @@ class Srv_ordenes extends Controllers
             'page_title' => 'Detalle de OT',
             'page_name' => 'Detalle de OT',
             'idorden' => $id,
-            'page_functions_js' => ['modulos/servicios/ordenes/show.js'],
+            'page_functions_js' => 'servicios/ordenes/show.js',
         ];
         $this->views->getView($this, '../Srv_ordenes/show', $data);
     }
