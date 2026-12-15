@@ -121,6 +121,8 @@ Route::get('api/v1/sourcing/events', [SourcingController::class, 'index'])->midd
 Route::get('api/v1/sourcing/pending-items', [SourcingController::class, 'getPendingItems'])->middleware([AuthMiddleware::class]);
 // Crear evento
 Route::post('api/v1/sourcing/events', [SourcingController::class, 'createEvent'])->middleware([AuthMiddleware::class]);
+// Subir o reemplazar el PDF de referencia del evento
+Route::post('api/v1/sourcing/events/{id}/document', [SourcingController::class, 'updateEventDocument'])->middleware([AuthMiddleware::class]);
 // Obtener el Workspace completo del evento (Para la carga inicial de la pantalla de detalle)
 Route::get('api/v1/sourcing/events/{id}/workspace', [SourcingController::class, 'showWorkspace'])->middleware([AuthMiddleware::class]);
 // Obtener tabla comparativa

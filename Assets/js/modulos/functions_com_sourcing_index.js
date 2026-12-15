@@ -79,7 +79,7 @@ const SourcingIndex = {
         Sys_Core.Net.get({
             url: this.config.endpoints.pending,
             onSuccess: function (res) {
-                Sys_Core.UI.Dashboard.animateCounter(self.dom.$kpiPendientes, res.data.length);
+                Sys_Core.UI.Dashboard.animateCounter(self.dom.$kpiPendientes, (res.data.items || res.data).length);
             }
         });
     },

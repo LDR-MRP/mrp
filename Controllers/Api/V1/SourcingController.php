@@ -133,4 +133,14 @@ class SourcingController
         $response = $this->sourcingService->createEvent($this->request['auth_user']);
         return $this->apiResponse($response);
     }
+
+    /**
+     * Sube o reemplaza el PDF de referencia del evento de negociación.
+     * POST /api/v1/sourcing/events/{id}/document
+     */
+    public function updateEventDocument(int $id): string
+    {
+        $response = $this->sourcingService->updateEventDocument($id, $this->request['auth_user']);
+        return $this->apiResponse($response);
+    }
 }

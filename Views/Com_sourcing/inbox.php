@@ -43,12 +43,18 @@
                                         <i class="ri-search-2-line search-icon"></i>
                                     </div>
                                 </div>
-                                <div class="col-md-4">
+                                <div class="col-md-3">
                                     <select class="form-select border-light shadow-sm" id="filter-category">
                                         <option value="">Todas las categorías</option>
                                         <option value="COMPONENTE">Componentes</option>
                                         <option value="SERVICIO">Servicios</option>
                                         <option value="TI">Tecnología / IT</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <select class="form-select border-light shadow-sm" id="sel-view-currency">
+                                        <option value="MXN">Ver en MXN</option>
+                                        <option value="USD">Ver en USD</option>
                                     </select>
                                 </div>
                             </div>
@@ -89,9 +95,16 @@
                             
                             <div class="mb-3">
                                 <label class="form-label fs-12 text-uppercase fw-bold text-muted">Título de la Negociación</label>
-                                <input type="text" class="form-control border-light shadow-sm bg-light-subtle" 
+                                <input type="text" class="form-control border-light shadow-sm bg-light-subtle"
                                        id="txtEventTitle" placeholder="Ej: Licitación de Llantas Q3">
                                 <small class="text-muted">Este nombre identificará al grupo en el Hub.</small>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fs-12 text-uppercase fw-bold text-muted">Dibujo Técnico (Opcional)</label>
+                                <input type="file" class="form-control border-light shadow-sm bg-light-subtle"
+                                       id="fileEventDoc" accept="application/pdf">
+                                <small class="text-muted">Plano o ficha técnica de lo solicitado para la negociación.</small>
                             </div>
 
                             <hr class="border-light opacity-50">
