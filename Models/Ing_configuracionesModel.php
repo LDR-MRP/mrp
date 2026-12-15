@@ -477,7 +477,17 @@ class Ing_configuracionesModel extends Mysql
     public function actualizarSkuInventario(int $idInventario, string $cveArticulo, ?string $descripcion = null, ?string $notas = null)
     {
         $sql = "UPDATE wms_inventario SET cve_articulo = ?, descripcion = COALESCE(?, descripcion), notas = COALESCE(?, notas) WHERE idinventario = ?";
-        return $this->update($sql, [$cveArticulo, $descripcion, $notas, $idInventario]);
+        $ok = $this->update($sql, [$cveArticulo, $descripcion, $notas, $idInventario]);
+
+        // cat_modelos_vin.modelo guarda una copia del texto de la descripción
+        // (Captura de VIN / VIN base); se mantiene igual al inventario. [11-dic-2026]
+        if ($ok && $descripcion !== null) {
+            $this->update(
+                "UPDATE cat_modelos_vin SET modelo = LEFT(?, 250) WHERE id_inventario = ?",
+                [$descripcion, $idInventario]
+            );
+        }
+        return $ok;
     }
 
     public function vincularInventarioConfiguracion(int $idConfiguracion, int $idInventario)
