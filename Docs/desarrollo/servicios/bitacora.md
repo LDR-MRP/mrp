@@ -8,6 +8,15 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 18:20 (America/Mexico_City) · A backend · MVP-08: Requests y API
+- Creados los 10 Requests de `Requests/Srv_ordenes/` y `BaseOrdenRequest.php` para validaciones compartidas, campos permitidos y errores por campo.
+- VIN normalizado con strtoupper(trim()) antes de validar 17 caracteres; comentarios según Srv_accionEnum, respuestas multipart decodificadas y validaciones de estructura, fechas, números y cargas.
+- Creado `Controllers/Api/V1/Srv_ordenesController.php`: 26 endpoints delegados a servicios; excepciones de evidencias a 422/403/404/409 o 500 genérico con log CRITICAL; descarga privada sin JSON y exit tras stream.
+- Modificado `Routes/api.php` con el diff aprobado: bloque Servicios al final, 26 rutas con AuthMiddleware y fijas antes de {id}.
+- Ajustes posteriores: Routes conserva ?> sin salto final (tail/od confirmado); downloadEvidence limpia todos los búferes con ob_end_clean antes del stream y mantiene exit; php -l correcto en ambos PHP.
+- Verificación exclusiva: docker exec mrp-app php -l correcto en los 13 PHP creados/modificados. Sin pruebas HTTP, credenciales, consultas BD, Composer, infraestructura ni commit.
+- Pendiente: Cristian ejecutará las pruebas HTTP de integración, incluidos ambos GET solicitados, multipart, descargas y permisos.
+
 ## 2026-12-14 18:15 (America/Mexico_City) · B frontend · MVP-09c: consulta por VIN
 - Creados `Views/Srv_ordenes/vin.php` y `Assets/js/modulos/servicios/ordenes/vin.js`; modificado `Controllers/Srv_ordenes.php` con vin($params), strtoupper(trim), validación alfanumérica de 17 caracteres y redirección inválida a bandeja.
 - VIN en data-vin y page_functions_js en arreglo; búsqueda por ruta, datos del vehículo y DataTable de OT mediante endpoint 5 (by-vin), con enlaces /srv_ordenes/show/{id}; endpoint 4 revisado, reservado a consulta de apertura.

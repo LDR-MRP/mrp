@@ -1,0 +1,36 @@
+<?php
+namespace Requests\Srv_ordenes;
+
+class StoreExecutionRequest extends BaseOrdenRequest
+{
+    protected array $fields = ['actividades', 'materiales'];
+
+    public function rules(): void
+    {
+        foreach ($this->rows($this->input('actividades'), 'actividades') as $i => $row) {
+            $path = 'actividades.' . $i;
+            $this->integer($row['idactividad'] ?? null, $path . '.idactividad');
+            $this->dateValue($row['fecha_inicio'] ?? null, $path . '.fecha_inicio', 'Y-m-d H:i:s');
+            if (isset($row['fecha_fin'])) {
+                $this->dateValue($row['fecha_fin'], $path . '.fecha_fin', 'Y-m-d H:i:s');
+                if (is_string($row['fecha_inicio'] ?? null) && is_string($row['fecha_fin'])
+                    && $row['fecha_fin'] < $row['fecha_inicio']) {
+                    $this->addError($path . '.fecha_fin', 'No puede ser anterior al inicio.');
+                }
+            }
+            foreach (['horas_reales', 'costo_real'] as $key) {
+                if (isset($row[$key])) {
+                    $this->number($row[$key], $path . '.' . $key);
+                }
+            }
+            $this->text($row, 'observaciones', $path . '.observaciones');
+        }
+        foreach ($this->rows($this->input('materiales'), 'materiales') as $i => $row) {
+            $path = 'materiales.' . $i;
+            $this->integer($row['idmaterial'] ?? null, $path . '.idmaterial');
+            foreach (['cantidad_consumida', 'costo_unitario_real'] as $key) {
+                $this->number($row[$key] ?? null, $path . '.' . $key);
+            }
+        }
+    }
+}
