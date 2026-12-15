@@ -8,6 +8,22 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 17:55 (America/Mexico_City) · B frontend · MVP-09b: detalle de OT
+- Modificado `Controllers/Srv_ordenes.php`: show con ID validado, redirección y JS en arreglo; creado `Views/Srv_ordenes/show.php` con data-idorden.
+- Creados `Views/Srv_ordenes/partials/{tab_inspeccion,tab_alcance,tab_ejecucion,tab_calidad,tab_cierre,tab_historial,modales}.php` y `Assets/js/modulos/servicios/ordenes/show.js`.
+- Detalle completo, datos generales, alcance, asignaciones/ejecución, adicionales, checklists API, dictámenes multipart con PDI requerido al aprobar, evidencias por endpoint 26 e historial.
+- Transiciones solo desde acciones_permitidas; refuerzo data-permiso, edición según estatus, PUT mediante method, FormData, onDone y recarga; mensajes remotos como texto mediante filtro AJAX limitado a esta API.
+- Verificación local: php -l correcto en controlador y ocho vistas; node --check correcto; comprobaciones aisladas JS de permisos, PUT/multipart, recarga y 409/422; render PHP de seis pestañas/cinco modales e IDs únicos; git diff --check correcto.
+- Pendiente: integración en navegador con sesión/API real, cargas/descargas y permisos por perfil. Sin Docker, BD, servicios externos, infraestructura, Composer ni commit.
+
+## 2026-12-14 17:54 (America/Mexico_City) · A backend · MVP-07: evidencias y PDI
+- Creados `Services/Srv_evidenciasService.php` y `tests/servicios/test_evidencias.php`; actualizados contrato API (Archivos) y esta bitácora.
+- Cargas HTTP, MIME real con finfo, errores 422 indexados, máximo 10 MB/10 archivos; nombre de 32 hex y extensión MIME, carpetas 0750 y archivos 0640; nombre original saneado a 255 solo en BD.
+- `inspect` y `qualityVerdict` construyen el Closure del Workflow vigente: rutas por referencia antes de insertar, PDI ligado al dictamen y una transacción con limpieza ante fallo; `Srv_flujoService` intacto.
+- Descarga con alcance 404, realpath contra almacenamiento privado, MIME de BD, nosniff y disposición inline con filename/filename*; listado sin rutas internas y store independiente transaccional.
+- Verificación Docker: php -l correcto en ambos PHP; prueba CLI OK, 48 comprobaciones (MIME, límites, nombres/permisos, alcance/rutas, inspección/PDI y rollback); git diff --check correcto, incluidos archivos nuevos. Sin BD/HTTP; cargas y persistencia con dobles, archivos reales temporales limpiados.
+- Pendiente: conectar Requests/controlador/rutas API y verificar multipart/cabeceras HTTP con BD. La plantilla `Services/Lgs_uploadService.php` no existe en este checkout. Sin commit ni cambios de infraestructura/autoload.
+
 ## 2026-12-14 16:59 (America/Mexico_City) · B frontend · MVP-09a: correcciones de integración
 - Modificados `Controllers/Srv_ordenes.php` y `Assets/js/modulos/servicios/ordenes/{index,create}.js`.
 - `page_functions_js` ahora es arreglo; enlaces de detalle y redirección usan `/srv_ordenes/show/{id}`.

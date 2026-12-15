@@ -32,4 +32,22 @@ class Srv_ordenes extends Controllers
             'page_functions_js' => ['modulos/servicios/ordenes/create.js'],
         ]);
     }
+
+    public function show($params)
+    {
+        $id = (int) $params;
+        if ($id < 1) {
+            header('Location: ' . base_url() . '/srv_ordenes');
+            exit;
+        }
+
+        $data = [
+            'page_tag' => 'Detalle de OT',
+            'page_title' => 'Detalle de OT',
+            'page_name' => 'Detalle de OT',
+            'idorden' => $id,
+            'page_functions_js' => ['modulos/servicios/ordenes/show.js'],
+        ];
+        $this->views->getView($this, '../Srv_ordenes/show', $data);
+    }
 }
