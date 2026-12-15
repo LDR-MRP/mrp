@@ -8,6 +8,13 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-14 18:15 (America/Mexico_City) · B frontend · MVP-09c: consulta por VIN
+- Creados `Views/Srv_ordenes/vin.php` y `Assets/js/modulos/servicios/ordenes/vin.js`; modificado `Controllers/Srv_ordenes.php` con vin($params), strtoupper(trim), validación alfanumérica de 17 caracteres y redirección inválida a bandeja.
+- VIN en data-vin y page_functions_js en arreglo; búsqueda por ruta, datos del vehículo y DataTable de OT mediante endpoint 5 (by-vin), con enlaces /srv_ordenes/show/{id}; endpoint 4 revisado, reservado a consulta de apertura.
+- Datos insertados con .text(), incluidos mensajes de error; estados de carga, error, vehículo sin datos y lista vacía; estilo de bandeja conservado.
+- Verificación local: php -l correcto en vista y controlador; node --check correcto en vin.js; git diff --check correcto en archivos del alcance.
+- Pendiente: integración en navegador con sesión/API real y permisos por perfil. Sin Docker, Composer, BD, servicios externos ni commit.
+
 ## 2026-12-14 17:55 (America/Mexico_City) · B frontend · MVP-09b: detalle de OT
 - Modificado `Controllers/Srv_ordenes.php`: show con ID validado, redirección y JS en arreglo; creado `Views/Srv_ordenes/show.php` con data-idorden.
 - Creados `Views/Srv_ordenes/partials/{tab_inspeccion,tab_alcance,tab_ejecucion,tab_calidad,tab_cierre,tab_historial,modales}.php` y `Assets/js/modulos/servicios/ordenes/show.js`.

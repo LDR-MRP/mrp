@@ -33,6 +33,23 @@ class Srv_ordenes extends Controllers
         ]);
     }
 
+    public function vin($params)
+    {
+        $vin = strtoupper(trim((string) $params));
+        if (!preg_match('/^[A-Z0-9]{17}$/D', $vin)) {
+            header('Location: ' . base_url() . '/srv_ordenes');
+            exit;
+        }
+
+        $this->views->getView($this, '../Srv_ordenes/vin', [
+            'page_tag' => 'Consulta por VIN',
+            'page_title' => 'Consulta por VIN',
+            'page_name' => 'Consulta por VIN',
+            'vin' => $vin,
+            'page_functions_js' => ['modulos/servicios/ordenes/vin.js'],
+        ]);
+    }
+
     public function show($params)
     {
         $id = (int) $params;
