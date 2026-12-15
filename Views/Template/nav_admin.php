@@ -449,6 +449,25 @@
                     </li> <!-- end plan maestro Menu -->
                 <?php } ?>
 
+                <?php if (!empty($_SESSION['permisos'][89]['r'])) { ?>
+                    <li class="nav-item">
+                        <a class="nav-link menu-link" href="#sidebarImportaciones" data-bs-toggle="collapse" role="button"
+                            aria-expanded="false" aria-controls="sidebarImportaciones">
+                            <i class="ri-ship-2-line icon-dual"></i> <span data-key="t-importaciones">Importaciones</span>
+                        </a>
+                        <div class="collapse menu-dropdown" id="sidebarImportaciones">
+                            <ul class="nav nav-sm flex-column">
+                                <?php if (!empty($_SESSION['permisos'][89]['r'])) { ?>
+                                    <li class="nav-item">
+                                        <a href="<?= base_url(); ?>/imp_contenedores" class="nav-link"
+                                            data-key="t-detached">Recepción de contenedores</a>
+                                    </li>
+                                <?php } ?>
+                            </ul>
+                        </div>
+                    </li> <!-- end Importaciones Menu -->
+                <?php } ?>
+
                 <?php if (!empty($_SESSION['permisos'][65]['r']) || !empty($_SESSION['permisos'][71]['r'])) { ?>
                     <li class="nav-item">
                         <a class="nav-link menu-link" href="#sidebarVIN" data-bs-toggle="collapse" role="button"

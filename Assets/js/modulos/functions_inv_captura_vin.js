@@ -133,6 +133,10 @@ function abrirHistorialModelo(id, modelo) {
 
 document.addEventListener("DOMContentLoaded", function () {
   const form = document.getElementById("formVinModelo");
+  // Permisos del rol (los pone la vista; el backend vuelve a validarlos en store)
+  const PUEDE_CREAR = form.dataset.w === "1";
+  const PUEDE_EDITAR = form.dataset.u === "1";
+  const puedeGuardar = () => (document.getElementById("id").value ? PUEDE_EDITAR : PUEDE_CREAR);
   let vinAnterior = "";
   let vinGuardado = ""; // vin_base guardado del registro que se edita
   let ingDatos = null; // datos de Ingeniería del producto seleccionado
@@ -142,6 +146,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const CAMPOS_ING = ["peso_bruto_kg", "potencia_hp", "distancia_ejes"];
 
   cargarInicial();
+  setModo(false); // aplica "Solo consulta" si el rol no puede crear
   actualizarPreview();
 
   // Modelo: reflejar su descripción en el campo oculto "modelo"
@@ -541,7 +546,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const completos = items.filter((i) => i.ok).length;
     document.getElementById("nivProgreso").style.width = (completos / items.length) * 100 + "%";
     document.getElementById("nivProgresoTxt").textContent = `${completos} de ${items.length}`;
-    document.getElementById("btnGuardar").disabled = completos !== items.length;
+    document.getElementById("btnGuardar").disabled = completos !== items.length || !puedeGuardar();
   }
 
   function renderAnatomia(vin, anterior) {
@@ -572,6 +577,13 @@ document.addEventListener("DOMContentLoaded", function () {
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
+
+    if (!puedeGuardar()) {
+      Swal.fire({ icon: "error", title: "Sin permiso", text: document.getElementById("id").value
+        ? "No tiene permiso para editar modelos NIV."
+        : "No tiene permiso para crear modelos NIV." });
+      return;
+    }
 
     // Al editar, si el VIN base que se va a guardar no es el que ya tiene el
     // registro, se confirma: los VIN ya generados se quedan con el anterior.
@@ -647,6 +659,13 @@ document.addEventListener("DOMContentLoaded", function () {
       : '<i class="ri-add-line align-bottom"></i> Nuevo';
 
     document.getElementById("btnCancelar").classList.toggle("d-none", !editando);
+
+    // Sin permiso para crear: el formulario queda en solo consulta
+    if (!editando && !PUEDE_CREAR) {
+      badge.className = "badge bg-secondary-subtle text-secondary fs-12";
+      badge.innerHTML = '<i class="ri-lock-line align-bottom"></i> Solo consulta';
+      btn.innerHTML = '<i class="ri-lock-line align-bottom me-1"></i> Sin permiso para crear';
+    }
   }
 
   function limpiarFormulario() {
@@ -668,6 +687,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   function editarRegistro(item) {
+    if (!PUEDE_EDITAR) return;
     setModo(true);
     limpiarIngenieria();
 
@@ -788,9 +808,9 @@ document.addEventListener("DOMContentLoaded", function () {
               <button type="button" class="btn btn-sm btn-soft-dark" data-historial="${item.id_cat_modelo_vin}" title="Historial de cambios">
                 <i class="ri-history-line align-bottom"></i>
               </button>
-              <button type="button" class="btn btn-sm btn-soft-primary" data-editar="${item.id_cat_modelo_vin}" title="Editar">
+              ${PUEDE_EDITAR ? `<button type="button" class="btn btn-sm btn-soft-primary" data-editar="${item.id_cat_modelo_vin}" title="Editar">
                 <i class="ri-pencil-line align-bottom"></i> Editar
-              </button>
+              </button>` : ""}
             </td>
           </tr>`;
       })

@@ -1,5 +1,6 @@
 /* ==========================================================
-   RECEPCIÓN DE CONTENEDORES (pestaña "Contenedores" de Inv_recepcion)
+   IMPORTACIONES > RECEPCIÓN DE CONTENEDORES (módulo Imp_contenedores)
+   El contenedor se elige de un AVISO DE LLEGADA ya registrado (functions_imp_avisos.js).
    Sin OC. Un contenedor trae CABINA o CHASIS (nunca ambos), con su VIN origen.
    Etapa 1 - Recepción del contenedor (una sola pantalla):
              alta + inspección exterior (sello) + apertura (cómo viene la carga)
@@ -27,6 +28,8 @@
     dirty: false,
     auto: [],
     vines: [],
+    porRecibir: [], // contenedores de avisos de llegada sin recepción
+    selloElegido: false, // en un alta nueva, el estado del sello se elige explícitamente
   };
 
   const SELLO = {
@@ -99,14 +102,14 @@
 
     const params = new URLSearchParams(window.location.search);
     const idInicial = parseInt(params.get("contenedor") || "0", 10);
-    if (params.get("tab") === "contenedores" || idInicial) {
+    if (idInicial || params.get("tab") === "recepcion") {
       bootstrap.Tab.getOrCreateInstance($("btnTabRecepCont")).show();
     }
     cargarLista(idInicial || null);
 
     $("ctBuscar").addEventListener("input", renderLista);
     $("ctBtnRefrescar").addEventListener("click", () => cargarLista(CT.id));
-    $("ctBtnNuevo").addEventListener("click", nuevoContenedor);
+    $("ctBtnNuevo").addEventListener("click", () => nuevoContenedor());
     $("ctBtnCancelarNuevo").addEventListener("click", async () => {
       if (!(await confirmarDescartar())) return;
       CT.dirty = false;
@@ -144,11 +147,31 @@
     document.querySelectorAll('input[name="tipo_carga"]').forEach((r) => r.addEventListener("change", actualizarTipo));
     $("ctFEstadoSello").addEventListener("change", () => {
       $("ctFSello").disabled = $("ctFEstadoSello").value === "sin_sello" || !abierta();
+      pintarSello();
     });
     $("ctFApertura").addEventListener("change", () => {
       $("ctAperturaWrap").classList.toggle("d-none", !$("ctFApertura").checked);
     });
     $("ctBtnEtapa1").addEventListener("click", guardarEtapa1);
+    $("ctFAvisoCont").addEventListener("change", aplicarContenedorAviso);
+    // Estado del sello con botones grandes
+    document.querySelectorAll("#ctEtapaRecepcion [data-sello]").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (b.disabled) return;
+        $("ctFEstadoSello").value = b.dataset.sello;
+        CT.selloElegido = true;
+        $("ctFEstadoSello").dispatchEvent(new Event("change", { bubbles: true }));
+      })
+    );
+    form.addEventListener("input", renderGuia);
+    form.addEventListener("change", renderGuia);
+    $("ctFSello").addEventListener("input", compararSello);
+    $("ctGuia").addEventListener("click", (e) => {
+      const c = e.target.closest("[data-ir]");
+      if (!c) return;
+      const paso = document.querySelector(`#ctEtapaRecepcion .ct-paso[data-paso="${c.dataset.ir}"]`);
+      if (paso) paso.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
     initAutoProducto();
     initVinOrigen();
 
@@ -232,7 +255,7 @@
      LISTADO
   ========================================================== */
   function cargarLista(seleccionarId = null) {
-    return getJSON(base_url + "/Inv_recepcion/getContenedores")
+    return getJSON(base_url + "/Imp_contenedores/getContenedores")
       .then((data) => {
         CT.lista = Array.isArray(data) ? data : [];
         renderKpis();
@@ -262,9 +285,6 @@
     $("ctTabAbierta").textContent = ab;
     $("ctTabCerrada").textContent = cuenta("cerrada");
     $("ctTabNoConforme").textContent = cuenta("no_conforme");
-    const badge = $("badgeTabCont");
-    badge.textContent = ab;
-    badge.classList.toggle("d-none", ab === 0);
   }
 
   function renderLista() {
@@ -272,7 +292,7 @@
     const items = CT.lista.filter((c) => {
       if (CT.grupo === "banderas" ? !(parseInt(c.banderas, 10) > 0) : c.estatus !== CT.grupo) return false;
       if (!q) return true;
-      return [c.numero_contenedor, c.vin_origen, c.folio, c.almacen, c.almacen_final, c.tipo_carga]
+      return [c.numero_contenedor, c.vin_origen, c.folio, c.almacen, c.almacen_final, c.tipo_carga, c.embarque]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -296,13 +316,13 @@
         return `
       <div class="rc-oc-item ct-item g-${h(c.estatus)} ${parseInt(c.idcontenedor, 10) === CT.id ? "active" : ""}" data-ct-id="${h(c.idcontenedor)}">
         <div class="d-flex justify-content-between align-items-center mb-1">
-          <span class="ct-numero">${h(c.vin_origen || "Sin VIN origen")}</span>
+          <span class="ct-numero">${h(c.numero_contenedor)}</span>
           <span>${ban ? `<span class="badge bg-warning text-dark" title="Detalles abiertos"><i class="ri-flag-2-fill"></i> ${ban}</span> ` : ""}${
-          c.tipo_carga ? `<span class="badge bg-primary-subtle text-primary">${h(CARGA[c.tipo_carga])}</span>` : ""
+          c.tipo_carga ? `<span class="ct-pill-carga ${h(c.tipo_carga)} py-0 px-2 small">${h(CARGA[c.tipo_carga])}</span>` : ""
         }</span>
         </div>
         <div class="small text-muted d-flex justify-content-between">
-          <span>${h(c.numero_contenedor)} · ${h(c.folio)}</span>
+          <span>${h(c.folio)} · ${c.vin_origen ? "VIN " + h(c.vin_origen) : "VIN pendiente"}${c.embarque ? " · " + h(c.embarque) : ""}</span>
           <span>${h(c.fecha_llegada)}</span>
         </div>
         <div class="small mt-1 d-flex justify-content-between align-items-center">
@@ -322,12 +342,27 @@
   /* ==========================================================
      NUEVO / SELECCIÓN
   ========================================================== */
-  async function nuevoContenedor() {
-    if (!(await confirmarDescartar("Hay captura sin guardar. ¿Descartarla y recibir otro contenedor?"))) return;
+  async function nuevoContenedor(idAvisoCont = null) {
+    if (!(await confirmarDescartar("Hay captura sin guardar. ¿Descartarla y recibir otro contenedor?"))) return false;
     try {
       await cargarCatalogos();
+      await cargarPorRecibir();
     } catch (e) {
-      return aviso("error", "Error", "No se pudieron cargar los almacenes.");
+      aviso("error", "Error", "No se pudieron cargar los catálogos.");
+      return false;
+    }
+    if (!CT.porRecibir.length) {
+      const r = await Swal.fire({
+        icon: "info",
+        title: "Sin contenedores por recibir",
+        text: "Primero registra el aviso de llegada con sus contenedores.",
+        showCancelButton: true,
+        confirmButtonText: "Ir a avisos de llegada",
+        cancelButtonText: "Cerrar",
+        confirmButtonColor: "#405189",
+      });
+      if (r.isConfirmed) bootstrap.Tab.getOrCreateInstance($("btnTabAvisos")).show();
+      return false;
     }
     CT.id = null;
     CT.nuevo = true;
@@ -344,16 +379,233 @@
     llenarFormulario();
     cambiarEtapa("recepcion");
     renderFinal();
+    if (idAvisoCont) {
+      $("ctFAvisoCont").value = String(idAvisoCont);
+      aplicarContenedorAviso();
+    }
     CT.dirty = false;
-    $("ctFNumero").focus();
+    $("ctFAvisoCont").focus();
+    return true;
   }
+
+  /* ---------- Contenedor tomado del aviso de llegada ---------- */
+  async function cargarPorRecibir() {
+    const data = await getJSON(base_url + "/Imp_contenedores/getContenedoresPorRecibir");
+    CT.porRecibir = Array.isArray(data) ? data : [];
+    return CT.porRecibir;
+  }
+
+  function opcionesAviso() {
+    const grupos = {};
+    CT.porRecibir.forEach((c) => {
+      (grupos[c.embarque] = grupos[c.embarque] || []).push(c);
+    });
+    return (
+      `<option value="">Selecciona el contenedor...</option>` +
+      Object.keys(grupos)
+        .map(
+          (emb) =>
+            `<optgroup label="Aviso ${h(emb)}">` +
+            grupos[emb]
+              .map(
+                (c) =>
+                  `<option value="${h(c.idavisocont)}">${h(c.numero_contenedor)}${c.carga ? " · " + h(CARGA[c.carga] || c.carga) : ""}${c.sello ? " · sello " + h(c.sello) : ""}${
+                    c.tipo ? " · " + h(c.tipo) : ""
+                  }</option>`
+              )
+              .join("") +
+            `</optgroup>`
+        )
+        .join("")
+    );
+  }
+
+  function aplicarContenedorAviso() {
+    const id = parseInt($("ctFAvisoCont").value || "0", 10);
+    const c = CT.porRecibir.find((x) => parseInt(x.idavisocont, 10) === id);
+    $("ctFNumero").value = c ? c.numero_contenedor : "";
+    CT.cargaAviso = c && c.carga ? c.carga : null;
+    if (CT.cargaAviso) {
+      $("ctFTipoCabina").checked = CT.cargaAviso === "cabina";
+      $("ctFTipoChasis").checked = CT.cargaAviso === "chasis";
+      actualizarTipo();
+    }
+    bloquearCarga();
+    $("ctAvisoCard").classList.toggle("d-none", !c);
+    if (c) $("ctAvisoCard").innerHTML = tarjetaAviso(c);
+    if (!c) {
+      $("ctFAvisoInfo").textContent = "Si no aparece, primero registra su aviso de llegada.";
+      renderGuia();
+      return;
+    }
+    $("ctFAvisoInfo").innerHTML = `Aviso <strong>${h(c.embarque)}</strong>${c.consolidado ? " · " + h(c.consolidado) : ""} · ${h(
+      [c.tipo, c.peso ? fmtNum(c.peso) + " kg" : "", c.volumen ? fmtNum(c.volumen) + " m³" : "", c.bultos].filter(Boolean).join(" · ")
+    )}`;
+    // Sello y referencia del aviso como punto de partida (el sello se verifica en la inspección)
+    if (c.sello) {
+      $("ctFSello").value = c.sello;
+      if ($("ctFEstadoSello").value === "sin_sello") $("ctFEstadoSello").value = "integro";
+      $("ctFSello").disabled = false;
+    }
+    if (!$("ctFReferencia").value.trim()) {
+      $("ctFReferencia").value = [c.embarque, c.numeros_referencia].filter(Boolean).join(" / ").slice(0, 100);
+    }
+    $("ctFAvisoInfo").textContent = "Datos tomados del aviso de llegada.";
+    compararSello();
+    renderGuia();
+  }
+
+  function tarjetaAviso(c) {
+    const dato = (lbl, v) => (v ? `<div class="col-6 ct-dato"><small>${lbl}</small><strong>${h(v)}</strong></div>` : "");
+    return `<div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="fw-semibold"><i class="ri-mail-send-line text-primary"></i> Aviso ${h(c.embarque)}</span>
+        ${c.carga ? `<span class="ct-pill-carga ${h(c.carga)}"><i class="ri-${c.carga === "chasis" ? "road-map" : "truck"}-line"></i> ${h(CARGA[c.carga])}</span>` : ""}
+      </div>
+      <div class="row g-2">
+        ${dato("Sello esperado", c.sello)}${dato("Tipo", c.tipo)}
+        ${dato("Peso", c.peso ? fmtNum(c.peso) + " kg" : "")}${dato("Volumen", c.volumen ? fmtNum(c.volumen) + " m³" : "")}
+        ${dato("Bultos", c.bultos)}${dato("Consolidado", c.consolidado)}
+      </div>`;
+  }
+
+  /* ---------- Sello: botones y comparación con el aviso ---------- */
+  function pintarSello() {
+    const v = $("ctFEstadoSello").value;
+    document.querySelectorAll("#ctEtapaRecepcion [data-sello]").forEach((b) =>
+      b.classList.toggle("active", CT.selloElegido && b.dataset.sello === v)
+    );
+    $("ctSelloWrap").classList.toggle("d-none", v === "sin_sello");
+    $("ctEvidReq").classList.toggle("d-none", !CT.selloElegido || v === "integro");
+    compararSello();
+  }
+
+  function selloAviso() {
+    if (CT.nuevo) {
+      const id = parseInt($("ctFAvisoCont").value || "0", 10);
+      const c = CT.porRecibir.find((x) => parseInt(x.idavisocont, 10) === id);
+      return c ? c.sello || "" : "";
+    }
+    return (CT.header && CT.header.sello_aviso) || "";
+  }
+
+  function compararSello() {
+    const esperado = selloAviso().trim().toUpperCase();
+    const capturado = $("ctFSello").value.trim().toUpperCase();
+    const el = $("ctSelloComp");
+    if (!esperado || !capturado || $("ctFEstadoSello").value === "sin_sello") {
+      el.innerHTML = esperado ? `<span class="text-muted">Sello del aviso: <strong>${h(esperado)}</strong></span>` : "";
+      return;
+    }
+    el.innerHTML =
+      esperado === capturado
+        ? `<span class="text-success"><i class="ri-checkbox-circle-fill"></i> Coincide con el aviso</span>`
+        : `<span class="text-danger"><i class="ri-error-warning-fill"></i> No coincide con el aviso (${h(esperado)}). Marca "Violado / dañado" y toma evidencias.</span>`;
+  }
+
+  /* ---------- Guía: qué falta por llenar ---------- */
+  const evidExterior = () =>
+    CT.fotos.exterior.length + CT.archivos.filter((a) => a.tipo !== "documento" && ["exterior", "recepcion"].includes(a.etapa)).length;
+
+  function estadoPasos() {
+    const conCont = !CT.nuevo || !!$("ctFAvisoCont").value;
+    const sello = $("ctFEstadoSello").value;
+    const selloOk = CT.selloElegido && (sello === "sin_sello" || $("ctFSello").value.trim() !== "");
+    const evidOk = sello === "integro" || evidExterior() > 0;
+    const esperado = selloAviso().trim().toUpperCase();
+    const noCoincide = sello === "integro" && esperado && $("ctFSello").value.trim() && $("ctFSello").value.trim().toUpperCase() !== esperado;
+    return {
+      contenedor: { ok: conCont, falta: "Elegir el contenedor" },
+      destino: { ok: !!$("ctFAlmacen").value, falta: "Almacén destino" },
+      exterior: {
+        ok: selloOk && evidOk && !noCoincide,
+        falta: !CT.selloElegido
+          ? "Estado del sello"
+          : !selloOk
+          ? "Número de sello"
+          : noCoincide
+          ? "El sello no coincide: márcalo como violado"
+          : "Evidencias del sello",
+      },
+      apertura: { ok: $("ctFApertura").checked, falta: "Apertura (puede ser después)", opcional: true },
+      documentos: { ok: true },
+    };
+  }
+
+  function renderGuia() {
+    const ro = !abierta();
+    const st = estadoPasos();
+    const conCont = st.contenedor.ok;
+    let actual = null;
+    document.querySelectorAll("#ctEtapaRecepcion .ct-paso").forEach((p) => {
+      const k = p.dataset.paso;
+      const e = st[k];
+      const ok = k === "documentos" ? false : e.ok;
+      p.classList.toggle("ok", ok);
+      p.classList.toggle("bloqueado", !ro && !conCont && k !== "contenedor");
+      const esActual = !ro && !actual && !ok && k !== "documentos";
+      if (esActual) actual = k;
+      p.classList.toggle("actual", esActual);
+      const est = p.querySelector("[data-estado]");
+      if (est) {
+        est.innerHTML = ro
+          ? ""
+          : ok
+          ? `<span class="badge bg-success-subtle text-success">Listo</span>`
+          : e.opcional
+          ? `<span class="badge bg-light text-muted">Pendiente</span>`
+          : `<span class="badge bg-danger-subtle text-danger">Falta</span>`;
+      }
+    });
+
+    const guia = $("ctGuia");
+    guia.classList.toggle("d-none", ro);
+    if (ro) return;
+    const req = ["contenedor", "destino", "exterior"];
+    const faltan = req.filter((k) => !st[k].ok);
+    guia.innerHTML =
+      `<span class="ct-guia-tit">${faltan.length ? '<i class="ri-list-check-2 text-primary"></i> Para guardar te falta:' : '<i class="ri-checkbox-circle-fill text-success"></i> Listo para guardar'}</span>` +
+      req
+        .map(
+          (k) =>
+            `<span class="ct-chk ${st[k].ok ? "ok" : "falta"}" data-ir="${k}"><i class="ri-${st[k].ok ? "check" : "close"}-line"></i> ${
+              st[k].ok ? { contenedor: "Contenedor", destino: "Almacén", exterior: "Sello y evidencias" }[k] : st[k].falta
+            }</span>`
+        )
+        .join("") +
+      `<span class="ct-chk ${st.apertura.ok ? "ok" : ""}" data-ir="apertura"><i class="ri-${st.apertura.ok ? "check" : "time"}-line"></i> ${
+        st.apertura.ok ? "Apertura" : "Apertura (puede ser después)"
+      }</span>`;
+    const pie = $("ctE1Pie");
+    pie.className = "small me-auto " + (faltan.length ? "text-danger" : "text-success");
+    pie.textContent = faltan.length
+      ? `Falta: ${faltan.map((k) => st[k].falta.toLowerCase()).join(", ")}.`
+      : st.apertura.ok
+      ? "Todo listo. Al guardar podrás pasar a la revisión de la pieza."
+      : "Listo para guardar. Registra la apertura para pasar a la revisión.";
+  }
+
+  /** La carga (cabina / chasis) la define el aviso de llegada: no se cambia en la recepción */
+  function bloquearCarga() {
+    const fija = !!CT.cargaAviso;
+    const ro = !abierta();
+    $("ctFTipoCabina").disabled = ro || fija;
+    $("ctFTipoChasis").disabled = ro || fija;
+  }
+
+  const fmtNum = (n) => Number(n).toLocaleString("es-MX", { maximumFractionDigits: 3 });
+
+  // Desde la pestaña de avisos: "Recibir" un contenedor
+  window.CTRecibirAviso = async (idAvisoCont) => {
+    bootstrap.Tab.getOrCreateInstance($("btnTabRecepCont")).show();
+    await nuevoContenedor(idAvisoCont);
+  };
 
   async function seleccionar(id, forzar = false, etapaForzada = null) {
     if (!forzar && id === CT.id && !CT.nuevo) return;
     if (!forzar && !(await confirmarDescartar())) return;
 
     const [data] = await Promise.all([
-      getJSON(base_url + "/Inv_recepcion/getContenedor/" + id).catch(() => null),
+      getJSON(base_url + "/Imp_contenedores/getContenedor/" + id).catch(() => null),
       cargarCatalogos().catch(() => null),
     ]);
     if (!data || !data.status) {
@@ -388,8 +640,8 @@
 
   function renderHeader() {
     const c = CT.header;
-    $("ctHdrVin").textContent = c.vin_origen || "Sin VIN origen";
     $("ctHdrNumero").textContent = c.numero_contenedor;
+    $("ctHdrVin").textContent = c.vin_origen || "pendiente (se captura en la revisión)";
     $("ctHdrFolio").textContent = c.folio || "";
     $("ctHdrProveedor").textContent = c.proveedor ? "· " + c.proveedor : "";
     $("ctHdrEstatus").innerHTML = chip(ESTATUS, c.estatus);
@@ -397,8 +649,10 @@
     $("ctHdrBandera").innerHTML = abiertos
       ? `<span class="badge bg-warning text-dark"><i class="ri-flag-2-fill"></i> ${abiertos} detalle(s)</span>`
       : "";
-    $("ctHdrCarga").textContent = c.tipo_carga
-      ? `${CARGA[c.tipo_carga]}${CT.comp ? " · " + (CT.comp.cve_articulo || CT.comp.codigo) : ""}`
+    $("ctHdrCarga").innerHTML = c.tipo_carga
+      ? `<span class="ct-pill-carga ${h(c.tipo_carga)}">${h(CARGA[c.tipo_carga])}</span>${
+          CT.comp ? ` <small class="text-muted">${h(CT.comp.cve_articulo || CT.comp.codigo)}</small>` : ""
+        }`
       : "Sin definir";
     $("ctHdrSello").innerHTML = `${h(c.sello || "—")} ${chip(SELLO, c.estado_sello)}`;
     $("ctHdrAlmacen").textContent = c.almacen || "-";
@@ -407,6 +661,13 @@
     $("ctHdrMotor").textContent = c.numero_motor || "—";
     $("ctHdrReferencia").textContent = c.referencia || "—";
     $("ctHdrProveedor2").textContent = c.proveedor || "—";
+    $("ctHdrAviso").textContent = c.embarque ? c.embarque + (c.consolidado ? " · " + c.consolidado : "") : "—";
+    $("ctHdrTipoCont").textContent = c.tipo_contenedor || "—";
+    $("ctHdrPesoVol").textContent =
+      c.peso_aviso || c.volumen_aviso
+        ? [c.peso_aviso ? fmtNum(c.peso_aviso) + " kg" : "", c.volumen_aviso ? fmtNum(c.volumen_aviso) + " m³" : ""].filter(Boolean).join(" · ")
+        : "—";
+    $("ctHdrBultos").textContent = c.bultos_aviso || "—";
   }
 
   function renderSteps() {
@@ -467,6 +728,15 @@
     const nuevo = CT.nuevo;
     $("ctFId").value = nuevo ? 0 : c.idcontenedor;
     $("ctFNumero").value = c.numero_contenedor || "";
+    if (nuevo) {
+      $("ctFAvisoCont").innerHTML = opcionesAviso();
+      $("ctFAvisoInfo").textContent = "Si no aparece, primero registra su aviso de llegada.";
+    } else {
+      $("ctFAvisoCont").innerHTML = `<option value="">${h(c.numero_contenedor)}${c.embarque ? " · aviso " + h(c.embarque) : ""}</option>`;
+      $("ctFAvisoInfo").innerHTML = c.embarque
+        ? `Aviso <strong>${h(c.embarque)}</strong>${c.consolidado ? " · " + h(c.consolidado) : ""}. El contenedor ya no se cambia.`
+        : `<span class="text-warning">Recepción registrada antes de los avisos de llegada.</span>`;
+    }
     elegirVin(
       c.id_asociacion
         ? { id_asociacion: c.id_asociacion, vin_origen: c.vin_origen, vin_nacional: c.vin_nacional, numero_motor: c.numero_motor }
@@ -475,6 +745,7 @@
     if (!c.id_asociacion && c.vin_origen) {
       $("ctFVinInfo").innerHTML = `<span class="text-danger">El VIN ${h(c.vin_origen)} no está ligado al módulo de VIN. Selecciónalo de la lista.</span>`;
     }
+    CT.cargaAviso = nuevo ? null : c.carga_aviso || null;
     $("ctFTipoCabina").checked = c.tipo_carga === "cabina";
     $("ctFTipoChasis").checked = c.tipo_carga === "chasis";
     $("ctFProductoId").value = CT.comp ? CT.comp.inventarioid : "";
@@ -493,14 +764,18 @@
       : "";
     $("ctDocumentos").value = "";
 
-    const ahora = new Date();
-    ahora.setMinutes(ahora.getMinutes() - ahora.getTimezoneOffset());
-    $("ctFFecha").value = nuevo ? ahora.toISOString().slice(0, 16) : c.fecha_llegada_input || "";
+    CT.selloElegido = !nuevo;
+    $("ctAvisoCard").classList.toggle("d-none", nuevo || !c.embarque);
+    if (!nuevo && c.embarque) $("ctAvisoCard").innerHTML = tarjetaAviso({
+      embarque: c.embarque, consolidado: c.consolidado, carga: c.tipo_carga, sello: c.sello_aviso,
+      tipo: c.tipo_contenedor, peso: c.peso_aviso, volumen: c.volumen_aviso, bultos: c.bultos_aviso,
+    });
 
     $("ctE1Info").textContent = !nuevo && c.etapa1_fecha_fmt ? `Registró ${c.etapa1_usuario_nombre || "-"} · ${c.etapa1_fecha_fmt}` : "";
     $("ctBtnEtapa1").querySelector("span").textContent = nuevo ? "Registrar contenedor" : "Guardar recepción";
     $("ctBtnCancelarNuevo").classList.toggle("d-none", !nuevo);
     actualizarTipo();
+    pintarSello();
 
     const docs = CT.archivos.filter((a) => a.tipo === "documento");
     $("ctListaDocumentos").innerHTML = docs.length
@@ -531,7 +806,7 @@
       const q = input.value.trim();
       if (q.length < 2) return box.classList.add("d-none");
       t = setTimeout(async () => {
-        const data = await getJSON(base_url + "/Inv_recepcion/buscarProductos?q=" + encodeURIComponent(q)).catch(() => []);
+        const data = await getJSON(base_url + "/Imp_contenedores/buscarProductos?q=" + encodeURIComponent(q)).catch(() => []);
         CT.auto = Array.isArray(data) ? data : [];
         box.innerHTML = CT.auto.length
           ? CT.auto
@@ -581,7 +856,7 @@
       const q = input.value.trim();
       if (q.length < 3) return box.classList.add("d-none");
       t = setTimeout(async () => {
-        const url = `${base_url}/Inv_recepcion/buscarVinOrigen?q=${encodeURIComponent(q)}&contenedor=${CT.id || 0}`;
+        const url = `${base_url}/Imp_contenedores/buscarVinOrigen?q=${encodeURIComponent(q)}&contenedor=${CT.id || 0}`;
         const data = await getJSON(url).catch(() => []);
         CT.vines = Array.isArray(data) ? data : [];
         box.innerHTML = CT.vines.length
@@ -604,7 +879,7 @@
       const v = CT.vines[parseInt(r.dataset.res, 10)];
       elegirVin(v);
       // Si ya llegó una de las dos piezas, propone la que falta
-      if (v.recibido === "cabina" || v.recibido === "chasis") {
+      if (!CT.cargaAviso && (v.recibido === "cabina" || v.recibido === "chasis")) {
         const falta = v.recibido === "cabina" ? "ctFTipoChasis" : "ctFTipoCabina";
         $(falta).checked = true;
         actualizarTipo();
@@ -622,17 +897,17 @@
 
   async function guardarEtapa1() {
     if (!abierta()) return;
-    const num = $("ctFNumero").value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-    $("ctFNumero").value = num;
     const tipo = tipoForm();
 
-    if (!/^[A-Z]{4}[0-9]{7}$/.test(num)) return aviso("warning", "Número de contenedor", "Debe tener 4 letras y 7 dígitos (ej. MSCU1234567).");
-    if (!$("ctFVinId").value) return aviso("warning", "VIN origen", "Busca y selecciona el VIN origen de la lista.");
-    if (!tipo) return aviso("warning", "Carga", "Indica si el contenedor trae cabina o chasis.");
-    if (!$("ctFProductoId").value) return aviso("warning", "Producto", `Busca y selecciona el producto ${DE_LA[tipo]}.`);
-    if (!$("ctFAlmacen").value) return aviso("warning", "Almacén", "Selecciona el almacén destino.");
-    if ($("ctFEstadoSello").value !== "sin_sello" && !$("ctFSello").value.trim()) {
-      return aviso("warning", "Sello", 'Captura el número de sello o marca "Llegó sin sello".');
+    if (CT.nuevo && !$("ctFAvisoCont").value) {
+      return aviso("warning", "Contenedor", "Selecciona el contenedor del aviso de llegada. Si no aparece, primero registra el aviso.");
+    }
+    if (!tipo) return aviso("warning", "Cabina o chasis", "El aviso de llegada no indica si el contenedor trae cabina o chasis. Corrígelo en el aviso.");
+    const st = estadoPasos();
+    const pend = ["contenedor", "destino", "exterior"].find((k) => !st[k].ok);
+    if (pend) {
+      document.querySelector(`#ctEtapaRecepcion .ct-paso[data-paso="${pend}"]`).scrollIntoView({ behavior: "smooth", block: "center" });
+      return tostada("warning", "Falta: " + st[pend].falta.toLowerCase());
     }
     if (CT.header && CT.header.tipo_carga && CT.header.tipo_carga !== tipo && revisionLista()) {
       const r = await Swal.fire({
@@ -656,8 +931,9 @@
     Array.from($("ctDocumentos").files).forEach((f) => fd.append("documentos[]", f));
 
     const eraNuevo = CT.nuevo;
-    const res = await enviar("/Inv_recepcion/guardarRecepcionContenedor", fd, $("ctBtnEtapa1"));
+    const res = await enviar("/Imp_contenedores/guardarRecepcionContenedor", fd, $("ctBtnEtapa1"));
     if (!res) return;
+    document.dispatchEvent(new CustomEvent("imp:recepcion"));
     await cargarLista();
     // Si ya se abrió, pasa a la revisión; si no, se queda en la etapa 1
     await seleccionar(res.idcontenedor, true, aperturaListaTras(res) ? "revision" : "recepcion");
@@ -675,8 +951,6 @@
     $("ctRevTitulo").innerHTML = `<i class="ri-${tipo === "chasis" ? "road-map" : "truck"}-line me-1"></i> 2. Revisión ${
       tipo ? DE_LA[tipo] : "de la carga"
     }`;
-    $("ctRevProducto").textContent = d ? `${d.cve_articulo || d.codigo} — ${d.descripcion || ""}` : "Sin producto";
-    $("ctRevVin").textContent = (CT.header && CT.header.vin_origen) || "-";
     $("ctRevInfo").textContent = d && d.fecha_revision ? `Revisó ${d.revisor || "-"} · ${d.fecha_revision}` : "";
     $("ctRevObs").value = (d && d.observaciones) || "";
     $("ctBtnRevision").querySelector("span").textContent = tipo ? `Guardar revisión ${DE_LA[tipo]}` : "Guardar revisión";
@@ -716,6 +990,14 @@
   async function guardarRevision() {
     if (!abierta() || CT.nuevo) return;
     if (!aperturaLista()) return aviso("warning", "Falta la apertura", "Primero registra la apertura del contenedor en la etapa 1.");
+    if (!$("ctFVinId").value) {
+      $("ctFVin").focus();
+      return aviso("warning", "VIN origen", "Busca y selecciona el VIN origen de la pieza.");
+    }
+    if (!$("ctFProductoId").value) {
+      $("ctFProducto").focus();
+      return aviso("warning", "Producto", `Busca y selecciona el producto ${DE_LA[CT.header.tipo_carga] || ""}.`);
+    }
     const res = $("ctResOk").checked ? "ok" : $("ctResDet").checked ? "con_detalle" : "";
     if (!res) return aviso("warning", "Resultado", "Indica si la pieza está sin detalles o con detalles.");
     const hz = CT.hzEdit.filter((x) => (x.descripcion || "").trim());
@@ -726,10 +1008,12 @@
     const fd = new FormData();
     fd.append("idcontenedor", CT.id);
     fd.append("resultado", res);
+    fd.append("id_asociacion", $("ctFVinId").value);
+    fd.append("inventarioid", $("ctFProductoId").value);
     fd.append("observaciones", $("ctRevObs").value);
     fd.append("hallazgos", JSON.stringify(res === "con_detalle" ? hz : []));
     CT.fotos.rev.forEach((x) => fd.append("evid_revision[]", x.file));
-    const r = await enviar("/Inv_recepcion/guardarRevisionComponente", fd, $("ctBtnRevision"));
+    const r = await enviar("/Imp_contenedores/guardarRevisionComponente", fd, $("ctBtnRevision"));
     if (!r) return;
     await cargarLista();
     await seleccionar(CT.id, true, "revision");
@@ -764,6 +1048,7 @@
       ];
       g.innerHTML = html.length ? html.join("") : `<div class="text-muted small">Sin evidencias.</div>`;
     });
+    if (CT.header || CT.nuevo) renderGuia();
   }
 
   function verEvidencia(src, video, titulo) {
@@ -786,11 +1071,19 @@
       .forEach((el) => {
         if (el.type !== "hidden") el.disabled = ro;
       });
+    $("ctFAvisoCont").disabled = !CT.nuevo;
+    bloquearCarga();
     if (!ro) {
       $("ctFSello").disabled = $("ctFEstadoSello").value === "sin_sello";
       $("ctFApertura").disabled = aperturaLista(); // una vez abierto ya no se "cierra"
     }
-    $("ctFVinQuitar").classList.toggle("d-none", ro || !$("ctFVinId").value);
+    // Etapa 2: VIN y producto se capturan después de la apertura
+    const bloqueoPieza = ro || sinApertura;
+    $("ctFVin").disabled = bloqueoPieza;
+    $("ctFProducto").disabled = bloqueoPieza;
+    $("ctFVinQuitar").classList.toggle("d-none", bloqueoPieza || !$("ctFVinId").value);
+    document.querySelectorAll("#ctEtapaRecepcion [data-sello]").forEach((b) => (b.disabled = ro));
+    renderGuia();
     $("ctRevObs").readOnly = ro || sinApertura;
     $("ctResOk").disabled = ro || sinApertura;
     $("ctResDet").disabled = ro || sinApertura;
@@ -854,7 +1147,8 @@
     const fd = new FormData();
     fd.append("idcontenedor", CT.id);
     CT.dirty = false;
-    const res = await enviar("/Inv_recepcion/cerrarContenedor", fd, $("ctBtnCerrar"));
+    const res = await enviar("/Imp_contenedores/cerrarContenedor", fd, $("ctBtnCerrar"));
+    if (res) document.dispatchEvent(new CustomEvent("imp:recepcion"));
     if (!res) return;
     await cargarLista();
     await seleccionar(CT.id, true);
@@ -874,7 +1168,7 @@
       (CT.catalogos.almacenes || [])
         .map((a) => `<option value="${h(a.idalmacen)}">${h(a.cve_almacen)} - ${h(a.descripcion)}</option>`)
         .join("");
-    $("ctNCVin").textContent = CT.header.vin_origen || "";
+    $("ctNCVin").textContent = CT.header.vin_origen || CT.header.numero_contenedor || "";
     $("ctNCCarga").textContent = (CARGA[CT.header.tipo_carga] || "carga").toLowerCase();
     $("ctNCMotivo").value = "";
     $("ctNCFotos").value = "";
@@ -892,7 +1186,8 @@
     fd.append("motivo", motivo);
     Array.from($("ctNCFotos").files).forEach((f) => fd.append("evid_nc[]", f));
     CT.dirty = false;
-    const res = await enviar("/Inv_recepcion/enviarNoConforme", fd, $("ctNCConfirmar"));
+    const res = await enviar("/Imp_contenedores/enviarNoConforme", fd, $("ctNCConfirmar"));
+    if (res) document.dispatchEvent(new CustomEvent("imp:recepcion"));
     if (!res) return;
     bootstrap.Modal.getOrCreateInstance($("ctModalNC")).hide();
     await cargarLista();
@@ -928,7 +1223,7 @@
 
   async function cargarCatalogos() {
     if (CT.catalogos) return CT.catalogos;
-    const data = await getJSON(base_url + "/Inv_recepcion/getCatalogosContenedor");
+    const data = await getJSON(base_url + "/Imp_contenedores/getCatalogosContenedor");
     CT.catalogos = data;
     $("ctFAlmacen").innerHTML =
       `<option value="">Selecciona...</option>` +

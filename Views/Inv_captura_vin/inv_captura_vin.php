@@ -261,7 +261,8 @@
             </div>
             <!-- end page title -->
 
-            <form id="formVinModelo" novalidate>
+            <form id="formVinModelo" novalidate
+                data-w="<?= !empty($data['permisos']['w']) ? 1 : 0 ?>" data-u="<?= !empty($data['permisos']['u']) ? 1 : 0 ?>">
                 <input type="hidden" name="id" id="id">
                 <input type="hidden" name="modelo" id="modelo">
                 <input type="hidden" name="vin_base" id="vin_base">

@@ -24,8 +24,14 @@ class Inv_captura_vin extends Controllers
 	{
 		if (empty($_SESSION['permisosMod']['r'])) {
 			header("Location:" . base_url() . '/dashboard');
+			exit;
 		}
 		$data['page_tag'] = "Captura de vin";
+		// Permisos del módulo para la pantalla (crear = w, editar = u)
+		$data['permisos'] = [
+			'w' => !empty($_SESSION['permisosMod']['w']),
+			'u' => !empty($_SESSION['permisosMod']['u']),
+		];
 		$data['page_title'] = "Captura de vin";
 		$data['page_name'] = "Captura de vin";
 		// Parámetros del glosario: permiso propio (módulo MIGLOSARIOVIN)
@@ -41,6 +47,19 @@ class Inv_captura_vin extends Controllers
 	{
 		try {
 			$data = $_POST;
+
+			// Permisos: alta (sin id) requiere 'w'; edición (con id) requiere 'u'
+			$esEdicion = !empty($data['id']);
+			$permiso = $esEdicion ? 'u' : 'w';
+			if (empty($_SESSION['permisosMod'][$permiso])) {
+				echo json_encode([
+					"status" => false,
+					"success" => false,
+					"msg" => $esEdicion ? "No tiene permiso para editar modelos NIV" : "No tiene permiso para crear modelos NIV",
+					"message" => $esEdicion ? "No tiene permiso para editar modelos NIV" : "No tiene permiso para crear modelos NIV",
+				], JSON_UNESCAPED_UNICODE);
+				die();
+			}
 
 			$request = $this->service->store($data);
 
