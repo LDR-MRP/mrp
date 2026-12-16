@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-16 16:34 (America/Mexico_City) · B frontend · MVP2: pantalla de administración de catálogos
+- Creados `Controllers/Srv_catalogos.php`, `Views/Srv_catalogos/{index,partials/modales}.php` y `Assets/js/modulos/servicios/catalogos/index.js`. Sin cambios de backend, rutas ni archivos compartidos.
+- Tipos, campos con opciones y checklist: alta (w), edición (u), inactivar y reactivar (d). Tipo inactivo en solo lectura. Aviso mientras falte el reactivo obligatorio.
+- **Para el procedimiento de habilitación:** la pantalla requiere haber corrido srv_004 y definir la constante `SRV_CATALOGOS` en la configuración con el idmodulo de ese ambiente; después, asignar el permiso al rol.
+- Sin permiso `r`: ni este controlador ni `Srv_ordenes` redirigen; la pantalla debe abrir sin datos y la API responder 403 (por lectura del código; se confirma con un rol de prueba).
+- Verificación: php -l (3) y node --check correctos; test_catalogos (248) OK; 22 comprobaciones y 5 combinaciones de permisos en Chromium local con API simulada, fuera del repo.
+- Pendiente: pruebas manuales de Cristian (catálogos, OT de Herrería con foto, permisos), menú, documentación. Sin commit.
+
 ## 2026-12-16 15:37 (America/Mexico_City) · B frontend · MVP2: integración de los catálogos con la OT
 - Modificados `ordenes/{show,create,index,vin}.js`, `Views/Srv_ordenes/index.php` y `partials/modales.php`.
 - Alcance y adicional dibujan los campos de `config_servicio`; el dictamen usa su checklist y, al rechazar, pide foto en cada reactivo rechazado que la requiera. Un opcional sin contestar no se envía.
