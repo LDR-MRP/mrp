@@ -591,6 +591,13 @@
                                 </a>
                             </li>
 
+                            <!-- Catálogos -->
+                            <li class="nav-item" data-permiso="SRV_CATALOGOS|r">
+                                <a href="<?= base_url(); ?>/srv_catalogos" class="nav-link" data-key="t-srv-catalogos">
+                                    <i class="ri-list-settings-line align-bottom me-1"></i> Catálogos
+                                </a>
+                            </li>
+
                         </ul>
                     </div>
                 </li>
