@@ -1,4 +1,4 @@
-# Guion de pruebas del MVP (MVP-10)
+# Guion de pruebas (MVP1 y MVP2)
 
 Entorno: `http://localhost:8080/mrp`, usuario de prueba local, base `db_mrp` local. Cada caso se puede probar en pantalla o por API.
 
@@ -26,6 +26,26 @@ Si el comando de `VIN` no funciona con tu configuración de MySQL, búscalo en p
 | 4 | Rechazo de calidad con dos PDI | Dictamen `rechazada` con observaciones → corregir → enviar a calidad → dictamen `aprobada` con PDI | Dos inspecciones de calidad (intento 1 y 2), cada una con su evidencia; termina en `liberada` |
 | 5 | Cancelación | Desde `autorizada`: cancelar sin motivo, y luego con motivo | Primero 422; después `cancelada`, con el motivo en el historial; ninguna acción posterior es posible (409) |
 | 6 | Validaciones y seguridad | a) Abrir con un VIN inexistente. b) Aprobar calidad sin PDI. c) `start` desde `registrada`. d) Consultar una OT de otra planta. e) Subir un `.php` renombrado a `.jpg` | a) 422 o 404. b) 422. c) 409. d) 404. e) 422 (rechazado por `finfo`) |
+
+## Casos del MVP2 (catálogos)
+Requieren permisos de `SRV_CATALOGOS` y `SRV_ORDENES`. Los escenarios CAT están en `contrato-catalogos.md`.
+
+| # | Caso | Pasos | Resultado esperado |
+| --- | --- | --- | --- |
+| 7 | Tipo nuevo | En Catálogos, crear Herrería. Agregar "Tipo de soldadura" (lista MIG, TIG, Electrodo; obligatorio) y "Metros lineales" (número). Agregar los reactivos "Limpieza" (opcional), "Medidas correctas" (obligatorio) y "Soldadura uniforme" (obligatorio, con foto) | `Falta checklist` hasta el primer reactivo obligatorio; después `Disponible` y aparece en "Nueva OT" |
+| 8 | Duplicados y último obligatorio | Crear "herreria"; repetir el nombre de un campo inactivo; inactivar los dos reactivos obligatorios | 409 en los tres; el segundo sugiere reactivar. Reactivar lo inactivado antes de seguir |
+| 9 | Campos técnicos | Abrir una OT de Herrería, inspeccionarla y guardar el alcance sin "Tipo de soldadura"; completarlo y guardar dos veces con valores distintos | No deja guardar sin el obligatorio; después, cada campo aparece una vez con el último valor |
+| 10 | Adicional con campos | Solicitar un adicional en la OT de Herrería | Pide los mismos campos; quien autoriza los ve |
+| 11 | Foto por reactivo | Rechazar calidad con "Soldadura uniforme" en `rechazado`, sin foto y con foto | Sin foto no se envía; con foto regresa a `en_proceso` y la evidencia indica el reactivo |
+| 12 | Configuración congelada | Con la OT abierta, renombrar "Soldadura uniforme", inactivar "Metros lineales" y quitar TIG | La OT conserva todo; una OT nueva usa lo nuevo |
+| 13 | Aprobación | Aprobar con un reactivo en `rechazado`; después, todo en `aprobado`, con PDI y sin fotos | 422 que indica el reactivo; después `liberada`. Cerrar la OT |
+| 14 | Permisos y tipo inactivo | Con un rol de prueba: solo Ver, Ver + Crear, Ver + Actualizar, Ver + Eliminar y ninguno. Luego inactivar Herrería | Cada rol ve solo sus botones; sin Ver, "Acceso restringido". Herrería sale de "Nueva OT", sigue en el filtro y su OT se consulta |
+| 15 | OT sin configuración (**pendiente, solo staging**) | Entre migrar y publicar el código, abrir una OT con el código anterior y dejarla `en_proceso`. Publicar, enviarla a calidad e intentar el dictamen. Correr `srv_003` otra vez y continuar | La pantalla avisa que falta el checklist y bloquea el envío; por API, 409. Después de `srv_003` llega hasta el cierre |
+
+**Pruebas automáticas**, sin base de datos:
+```bash
+for t in enums costos catalogos evidencias integracion; do docker exec mrp-app php tests/servicios/test_$t.php | tail -1; done
+```
 
 ## Comandos de ejemplo
 ```bash

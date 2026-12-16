@@ -8,6 +8,21 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-16 17:41 (America/Mexico_City) · MVP2: revisión previa al PR (checklist-precommit)
+- Alcance: `feature/servicios-catalogos` contra main (d2893c14), 8 commits más lo que está sin commit. Solo lectura, sin cambios de código.
+- Sin causas de rechazo: capas, ServiceResponse, transacciones, IDOR, SQL parametrizado, archivos y secretos revisados.
+- Verificación: php -l en 33 archivos sin errores ni avisos, node --check y git diff --check correctos; enums (235), costos (3 casos), catálogos (248), evidencias (78) e integración (146) OK.
+- Por decidir: rama destino del PR (el checklist pide staging; la rama salió de main y el MVP1 entró por main en el PR #277).
+- Pendiente: caso 15 en staging (409 y reparación), CAT-14 sin prueba de concurrencia y preguntas para Carlos.
+
+## 2026-12-16 17:31 (America/Mexico_City) · MVP2: documentación y procedimiento de habilitación
+- Creados `habilitacion.md` (procedimiento único por ambiente) y `contrato-catalogos.md` (11 endpoints y CAT-01 a CAT-17). Actualizados `contrato-api.md`, `estados.md`, `README.md` y `guion-pruebas.md` (casos 7 a 15).
+- `Views/Srv_ordenes/index.php`: los filtros dicen "Creada desde" y "Creada hasta".
+- **Pregunta para Carlos:** ¿qué zona horaria usan MySQL y PHP en staging y producción? Confirmado en local: MySQL guarda en UTC (OT 3 creada cerca de las 15:45 de México, `created_at` 21:45). Es de todo el MRP y depende del ambiente; no se corrige en el MVP2.
+- También para Carlos: si staging se despliega automáticamente al integrar el PR y quién corre las migraciones en cada ambiente. Decisiones nuevas en el README: D18 a D21.
+- Verificación: php -l correcto; contratos contrastados con rutas, Requests y servicios. CAT-14 (concurrencia) no tiene prueba.
+- Pendiente: `/checklist-precommit`; en staging, el caso 15 (OT sin configuración). Sin commit.
+
 ## 2026-12-16 17:27 (America/Mexico_City) · B frontend · MVP2: fecha compromiso y menú
 - `ordenes/{create,index,vin}.js`: nueva `localDate()`; agrega T00:00:00 solo a AAAA-MM-DD. Causa: `new Date('AAAA-MM-DD')` es medianoche UTC y en México mostraba el día anterior.
 - `Views/Template/nav_admin.php`: opción Catálogos (`SRV_CATALOGOS|r`) en el bloque de Servicios. El rol necesita además Ver en "Servicios - Menú" (`SRV_SERVICIOS`); incluirlo en el procedimiento de habilitación.
