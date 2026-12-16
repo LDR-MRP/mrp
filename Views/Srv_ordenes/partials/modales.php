@@ -14,6 +14,7 @@
             <label for="adicional-descripcion" class="form-label">Descripción</label><textarea id="adicional-descripcion" name="descripcion" class="form-control mb-3" required></textarea>
             <label for="adicional-horas" class="form-label">Horas estimadas</label><input id="adicional-horas" name="horas_estimadas" type="number" min="0" step="0.01" required class="form-control mb-3">
             <label for="adicional-costo" class="form-label">Costo estimado de mano de obra</label><input id="adicional-costo" name="costo_estimado" type="number" min="0" step="0.01" required class="form-control mb-3">
+            <div id="adicional-campos"></div>
             <h6>Materiales</h6><div id="adicional-materiales"></div><button type="button" id="agregar-material-adicional" class="btn btn-outline-secondary mb-3">Agregar material</button>
             <label for="adicional-comentario" class="form-label">Comentario</label><textarea id="adicional-comentario" name="comentario" class="form-control"></textarea>
         </div>

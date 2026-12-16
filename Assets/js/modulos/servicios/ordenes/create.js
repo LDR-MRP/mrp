@@ -12,7 +12,7 @@ const SrvOrdenesCreate = {
         $('#buscar-vin').on('click', () => this.lookup());
         $('#formOrden').on('submit', e => { e.preventDefault(); this.save(); });
         Sys_Core.Net.get({url: `${this.api}/catalogs`, onSuccess: res => {
-            (res.data.tipos_servicio || []).forEach(item => $('#tipo_servicio').append($('<option>', {value: item.valor, text: item.etiqueta})));
+            (res.data.tipos_servicio || []).filter(item => item.disponible).forEach(item => $('#tipo_servicio').append($('<option>', {value: item.valor, text: item.etiqueta})));
             (res.data.usuarios || []).forEach(item => $('#responsableid').append($('<option>', {value: item.idusuario, text: item.nombre})));
             this.catalogsReady = true;
             this.updateSave();

@@ -11,7 +11,7 @@ const SrvOrdenesVin = {
         this.table = $('#tblOrdenesVin').DataTable({
             data: [], responsive: true, autoWidth: false, order: [[0, 'desc']],
             columns: [
-                ...['folio', 'tipo_servicio', 'estatus_label', 'responsable'].map(key => column(key)),
+                ...['folio', 'tipo_servicio_label', 'estatus_label', 'responsable'].map(key => column(key)),
                 column('fecha_compromiso', value => Sys_Core.Format.toDate(value)),
                 ...['total_estimado', 'total_real'].map(key => column(key, value => Sys_Core.Format.toCurrency(value))),
                 {data: 'idorden', orderable: false, defaultContent: '', render: () => '',

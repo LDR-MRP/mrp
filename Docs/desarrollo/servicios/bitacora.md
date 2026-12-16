@@ -8,13 +8,23 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-16 15:37 (America/Mexico_City) · B frontend · MVP2: integración de los catálogos con la OT
+- Modificados `ordenes/{show,create,index,vin}.js`, `Views/Srv_ordenes/index.php` y `partials/modales.php`.
+- Alcance y adicional dibujan los campos de `config_servicio`; el dictamen usa su checklist y, al rechazar, pide foto en cada reactivo rechazado que la requiera. Un opcional sin contestar no se envía.
+- El alta ofrece solo tipos disponibles; tablas, encabezado, dictámenes y evidencias muestran etiquetas. OT sin configuración: el modal de calidad avisa y bloquea el envío.
+- Verificación: node --check y php -l correctos; 21 comprobaciones de `show.js` en Chromium local con las vistas reales y API simulada. `create`, `index` y `vin` solo con node --check.
+- Pruebas manuales en local (Cristian), OK: bandeja con etiquetas; campos de mecánica; CAT-17 revisado en base; adicional con campos; rechazo sin fotos (sin el 422 del MVP1); 422 al aprobar con un reactivo rechazado; aprobación con PDI hasta el cierre.
+- Ajuste visual posterior en los dictámenes: separador solo si hay comentario; tipo y resultado con etiqueta.
+- Pendiente: probar la foto por reactivo con datos reales (al tener la pantalla de administración), pantalla de administración, menú y documentación. Sin commit.
+
 ## 2026-12-16 15:06 (America/Mexico_City) · A backend · MVP2: integración de los catálogos con la OT
 - Creados `Services/Srv_camposService.php` y `tests/servicios/test_integracion.php`; borrado `Enums/Srv_tipoServicioEnum.php` (autorizado, sin referencias en PHP ni JS).
 - Modificados `Srv_checklistEnum`; modelos de orden, alcance y evidencia; servicios de órdenes, flujo, evidencias y catálogos; Requests Base, StoreScope, StoreExtraWork y QualityVerdict; `test_enums` y `test_evidencias`.
 - La OT congela `config_servicio` al abrir; alcance y adicional piden campos; el dictamen usa el checklist congelado. CAT-16: aprobar con un reactivo rechazado da 422. CAT-11: foto solo en reactivo rechazado que la requiera. OT sin configuración: dictamen 409.
 - Corregido del MVP1: dictaminar con el campo `fotos[]` vacío daba 422.
 - Verificación: php -l Docker correcto; enums (235), costos (3 casos), catálogos (248), evidencias (78) e integración (146) OK, sin BD ni HTTP. El SQL nuevo no se ha ejecutado contra MySQL.
-- Pendiente: comparación de la API, prueba del 409 y segunda corrida de srv_003 (Cristian); frontend de la OT: mientras tanto `show.js` pide `checklists/calidad_*`, que ya da 422. Sin commit.
+- Prueba real en local (Cristian): `comparar.php` con 0 fallas y 0 avisos, solo las 8 claves nuevas esperadas.
+- **Prueba pendiente para staging:** una OT sin `config_servicio` da 409 al dictaminar y, al volver a correr srv_003, queda reparada y continúa su flujo. No se probó con MySQL real; en local la cubre `test_evidencias` con dobles.
 
 ## 2026-12-16 13:56 (America/Mexico_City) · A backend · MVP2: uso de lo que se retira (para la descripción del PR)
 - Búsqueda en los 12,254 archivos versionados y en los nuevos sin commit, incluido `vendor/`: `calidad_pintura`, `calidad_mecanica`, `checklists/` y `Srv_tipoServicioEnum`. Excluidos sin abrir: `Config/`, `Helpers/` y `Docs/db historicos/`.

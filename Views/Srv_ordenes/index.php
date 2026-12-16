@@ -3,7 +3,7 @@
 <div class="page-title-box d-sm-flex align-items-center justify-content-between shadow-sm rounded px-3 py-2 mb-4">
 <h4 class="mb-0">Órdenes de servicio</h4><a href="<?= base_url(); ?>/srv_ordenes">Órdenes de servicio</a></div>
 <div class="d-flex justify-content-between align-items-center mb-4">
-<p class="text-muted mb-0">Seguimiento de órdenes de pintura y mecánica.</p>
+<p class="text-muted mb-0">Seguimiento de órdenes de servicio.</p>
 <a class="btn btn-primary btn-lg shadow-sm" href="<?= base_url(); ?>/srv_ordenes/create" data-permiso="SRV_ORDENES|w"><i class="ri-add-line me-1"></i>Nueva OT</a></div>
 <div class="row">
 <div class="col-xl-3 col-md-6"><div class="card card-animate border-0 shadow-sm rounded-3"><div class="card-body"><i class="ri-folder-open-line float-end fs-3 text-primary"></i><p class="text-uppercase fw-bold text-muted fs-11">Abiertas</p><h4 id="kpi-abiertas">—</h4></div></div></div>
