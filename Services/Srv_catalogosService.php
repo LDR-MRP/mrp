@@ -40,9 +40,20 @@ class Srv_catalogosService
             return array_map(fn(array $row): array => $this->typeData($row) + [
                 'campos_activos' => (int)$row['campos_activos'],
                 'reactivos_activos' => (int)$row['reactivos_activos'],
-                'disponible' => $this->active($row) && (int)$row['reactivos_obligatorios'] > 0,
+                'disponible' => $this->available($row),
             ], $this->model->types());
         });
+    }
+
+    /**
+     * Tipos para las pantallas de la OT. Incluye los no disponibles, que siguen sirviendo como
+     * filtro. Uso interno: quien llama valida el permiso de operar OT.
+     */
+    public function typeOptions(): array
+    {
+        return array_map(fn(array $row): array => [
+            'valor' => $row['clave'], 'etiqueta' => $row['nombre'], 'disponible' => $this->available($row),
+        ], $this->model->types());
     }
 
     public function show(int $id, array $user): ServiceResponse
@@ -455,6 +466,12 @@ class Srv_catalogosService
     private function active(array $row): bool
     {
         return (int)$row['estado'] === self::ACTIVO;
+    }
+
+    /** Fila de types(): activo y con al menos un reactivo obligatorio. */
+    private function available(array $row): bool
+    {
+        return $this->active($row) && (int)$row['reactivos_obligatorios'] > 0;
     }
 
     private function mandatory(array $item): bool

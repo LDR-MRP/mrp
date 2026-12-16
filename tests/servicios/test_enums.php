@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Prueba autónoma: no carga bootstrap, configuración, modelos ni conexión de BD.
 $root = dirname(__DIR__, 2);
-foreach (['AuditAction', 'Srv_estatusEnum', 'Srv_accionEnum', 'Srv_checklistEnum', 'Srv_tipoServicioEnum'] as $enum) {
+foreach (['AuditAction', 'Srv_estatusEnum', 'Srv_accionEnum', 'Srv_checklistEnum'] as $enum) {
     require_once $root . '/Enums/' . $enum . '.php';
 }
 
@@ -92,20 +92,17 @@ try {
             'Estatus final incorrecto.');
     }
 
-    verify(count(Srv_checklistEnum::cases()) === 3, 'Deben existir tres checklists.');
+    verify(count(Srv_checklistEnum::cases()) === 1, 'Solo la inspección inicial vive en código.');
     $expectedKeys = [
         Srv_checklistEnum::INSPECCION_INICIAL->value => ['carroceria', 'danos_visibles', 'pintura', 'cristales_faros_espejos', 'accesorios', 'fluidos', 'llaves', 'interior', 'combustible'],
-        Srv_checklistEnum::CALIDAD_PINTURA->value => ['color', 'acabado', 'uniformidad', 'sin_defectos', 'limpieza'],
-        Srv_checklistEnum::CALIDAD_MECANICA->value => ['funcionamiento', 'reparaciones', 'pruebas', 'sin_fallas'],
     ];
     foreach (Srv_checklistEnum::cases() as $checklist) {
         $items = Srv_checklistEnum::items($checklist->value);
         verify(array_column($items, 'clave') === $expectedKeys[$checklist->value], 'Reactivos distintos al contrato.');
         $answers = [];
         foreach ($items as $item) {
-            $options = $checklist === Srv_checklistEnum::INSPECCION_INICIAL
-                ? ($item['clave'] === 'combustible' ? ['vacio', '1/4', '1/2', '3/4', 'lleno'] : ['ok', 'con_observacion', 'no_aplica'])
-                : ['aprobado', 'rechazado'];
+            $options = $item['clave'] === 'combustible'
+                ? ['vacio', '1/4', '1/2', '3/4', 'lleno'] : ['ok', 'con_observacion', 'no_aplica'];
             verify($item['obligatorio'] === true && $item['opciones'] === $options && $item['descripcion'] !== '',
                 'Metadatos incorrectos del reactivo.');
             $answers[] = ['clave' => $item['clave'], 'valor' => $item['opciones'][0], 'comentario' => ''];
@@ -129,14 +126,17 @@ try {
         verify(isset(Srv_checklistEnum::validate($checklist->value, $bad)['respuestas.0']), 'Aceptó una respuesta mal formada.');
     }
     verify(isset(Srv_checklistEnum::validate('desconocido', [])['tipo']), 'Aceptó un checklist desconocido.');
-    verify(Srv_tipoServicioEnum::PINTURA->qualityChecklist() === Srv_checklistEnum::CALIDAD_PINTURA, 'Checklist de pintura incorrecto.');
-    verify(Srv_tipoServicioEnum::MECANICA->qualityChecklist() === Srv_checklistEnum::CALIDAD_MECANICA, 'Checklist de mecánica incorrecto.');
-    foreach (Srv_tipoServicioEnum::cases() as $type) {
-        verify($type->label() !== '', 'Falta etiqueta del tipo de servicio.');
-    }
+    verify(Srv_checklistEnum::tryFrom('calidad_pintura') === null, 'El checklist de calidad ya no vive en código.');
+    $quality = Srv_checklistEnum::qualityItems([
+        ['clave' => 'color', 'descripcion' => 'Color', 'obligatorio' => true, 'requiere_foto' => false],
+        ['clave' => 'brillo', 'descripcion' => 'Brillo', 'obligatorio' => false, 'requiere_foto' => false],
+    ]);
+    verify(Srv_checklistEnum::validateItems($quality, [['clave' => 'color', 'valor' => 'aprobado']]) === [], 'Opcional sin contestar rechazado.');
+    verify(array_keys(Srv_checklistEnum::validateItems($quality, [['clave' => 'brillo', 'valor' => 'ok']])) === ['brillo', 'color'],
+        'Reactivos de calidad mal validados.');
 
     echo "OK: 14 acciones, 10 estatus, cancelar con 8 orígenes; from()/tryFrom() nativos.\n";
-    echo "3 transiciones válidas, 3 inválidas; matriz de 14 acciones y 3 checklists. {$checks} comprobaciones; sin BD.\n";
+    echo "3 transiciones válidas, 3 inválidas; matriz de 14 acciones y checklist inicial. {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, 'ERROR: ' . $exception->getMessage() . PHP_EOL);
     exit(1);

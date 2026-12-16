@@ -4,6 +4,7 @@ class Srv_alcanceModel extends Mysql
 {
     protected string $activityTable = 'srv_tra_actividades';
     protected string $materialTable = 'srv_tra_materiales';
+    protected string $fieldTable = 'srv_tra_actividad_campos';
     private const ACTIVITY_FIELDS = [
         'origen', 'descripcion', 'horas_estimadas', 'costo_estimado', 'tecnicoid',
         'fecha_inicio', 'fecha_fin', 'horas_reales', 'costo_real', 'observaciones',
@@ -51,6 +52,33 @@ class Srv_alcanceModel extends Mysql
         );
         $statement->execute([(int)$orderId]);
         return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Solo de actividades vigentes: las reemplazadas por otro alcance conservan los suyos como historial. */
+    public function getFieldValues(int $orderId, int $limit = 100, int $offset = 0): array
+    {
+        $limit = max(1, min(500, (int)$limit));
+        $offset = max(0, (int)$offset);
+        $statement = $this->getConexion()->prepare(
+            "SELECT v.idactividad, v.clave, v.etiqueta, v.tipo_dato, v.valor, v.idopcion FROM {$this->fieldTable} v
+             INNER JOIN {$this->activityTable} a ON a.idactividad = v.idactividad
+             WHERE a.idorden = ? AND a.estado != 0 AND v.estado != 0
+             ORDER BY v.idvalor LIMIT {$limit} OFFSET {$offset}"
+        );
+        $statement->execute([(int)$orderId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** $row proviene de Srv_camposService::rows(). */
+    public function insertFieldValue(int $activityId, array $row, int $userId): int
+    {
+        return (int)parent::insert(
+            "INSERT INTO {$this->fieldTable}
+                (idactividad, idcampo, idopcion, clave, etiqueta, tipo_dato, valor, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(int)$activityId, (int)$row['idcampo'], isset($row['idopcion']) ? (int)$row['idopcion'] : null,
+                $row['clave'], $row['etiqueta'], $row['tipo_dato'], $row['valor'], (int)$userId]
+        );
     }
 
     public function insertActivity(int $orderId, array $data, int $userId): int

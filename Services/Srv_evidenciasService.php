@@ -98,6 +98,15 @@ class Srv_evidenciasService
                 && ($files['pdi']['error'] ?? null) !== UPLOAD_ERR_NO_FILE) {
                 $entries = array_merge($entries, $this->entries($files['pdi'], 'pdi', 'pdi'));
             }
+            // foto_reactivo[clave]: el Workflow comprueba que la clave sea del checklist de la OT.
+            if ($etapa === 'calidad' && isset($files['foto_reactivo'])) {
+                foreach ($this->entries($files['foto_reactivo'], 'foto', 'foto_reactivo') as $entry) {
+                    if (strlen($entry['indice']) > 60) {
+                        $this->invalid(['foto_reactivo' => 'El reactivo no pertenece al checklist.']);
+                    }
+                    $entries[] = $entry + ['reactivo' => $entry['indice']];
+                }
+            }
             // Rechazar calidad puede no incluir archivos; el Workflow exige el PDI al aprobar.
             $validated = $this->validateFiles($entries, $etapa === 'calidad');
             return $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas);
@@ -115,7 +124,7 @@ class Srv_evidenciasService
             $page = $this->evidenciaModel->list($idorden, ['limit' => 500, 'offset' => $offset]);
             foreach ($page as $row) {
                 $item = array_intersect_key($row, array_flip([
-                    'idevidencia', 'etapa', 'tipo_archivo', 'idinspeccion', 'nombre_original', 'mime', 'tamano', 'created_at',
+                    'idevidencia', 'etapa', 'tipo_archivo', 'idinspeccion', 'reactivo_clave', 'nombre_original', 'mime', 'tamano', 'created_at',
                 ]));
                 foreach (['idevidencia', 'tamano', 'idinspeccion'] as $key) {
                     $item[$key] = isset($item[$key]) ? (int)$item[$key] : null;
@@ -192,7 +201,11 @@ class Srv_evidenciasService
         }
         $entries = [];
         foreach ($files as $i => $file) {
-            $entries[] = ['file' => $file, 'tipo' => $tipo, 'field' => $field . '.' . $i];
+            // El navegador envía los campos de archivo vacíos con este código: no son una carga.
+            if (is_array($file) && ($file['error'] ?? null) === UPLOAD_ERR_NO_FILE) {
+                continue;
+            }
+            $entries[] = ['file' => $file, 'tipo' => $tipo, 'field' => $field . '.' . $i, 'indice' => (string)$i];
         }
         return $entries;
     }
@@ -264,6 +277,7 @@ class Srv_evidenciasService
             }
             $id = $this->evidenciaModel->create($idorden, [
                 'etapa' => $etapa, 'tipo_archivo' => $entry['tipo'], 'idinspeccion' => $idinspeccion,
+                'reactivo_clave' => $entry['reactivo'] ?? null,
                 'ruta' => $relative . '/' . $name, 'nombre_original' => $entry['nombre_original'],
                 'mime' => $entry['mime'], 'tamano' => $entry['tamano'],
             ], (int)$user['id']);

@@ -8,6 +8,29 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-16 15:06 (America/Mexico_City) · A backend · MVP2: integración de los catálogos con la OT
+- Creados `Services/Srv_camposService.php` y `tests/servicios/test_integracion.php`; borrado `Enums/Srv_tipoServicioEnum.php` (autorizado, sin referencias en PHP ni JS).
+- Modificados `Srv_checklistEnum`; modelos de orden, alcance y evidencia; servicios de órdenes, flujo, evidencias y catálogos; Requests Base, StoreScope, StoreExtraWork y QualityVerdict; `test_enums` y `test_evidencias`.
+- La OT congela `config_servicio` al abrir; alcance y adicional piden campos; el dictamen usa el checklist congelado. CAT-16: aprobar con un reactivo rechazado da 422. CAT-11: foto solo en reactivo rechazado que la requiera. OT sin configuración: dictamen 409.
+- Corregido del MVP1: dictaminar con el campo `fotos[]` vacío daba 422.
+- Verificación: php -l Docker correcto; enums (235), costos (3 casos), catálogos (248), evidencias (78) e integración (146) OK, sin BD ni HTTP. El SQL nuevo no se ha ejecutado contra MySQL.
+- Pendiente: comparación de la API, prueba del 409 y segunda corrida de srv_003 (Cristian); frontend de la OT: mientras tanto `show.js` pide `checklists/calidad_*`, que ya da 422. Sin commit.
+
+## 2026-12-16 13:56 (America/Mexico_City) · A backend · MVP2: uso de lo que se retira (para la descripción del PR)
+- Búsqueda en los 12,254 archivos versionados y en los nuevos sin commit, incluido `vendor/`: `calidad_pintura`, `calidad_mecanica`, `checklists/` y `Srv_tipoServicioEnum`. Excluidos sin abrir: `Config/`, `Helpers/` y `Docs/db historicos/`.
+- Resultado: ningún uso fuera del módulo de Servicios. El único consumidor de `GET service-orders/checklists/calidad_*` es `ordenes/show.js` (líneas 177 y 182). No cubre clientes externos al repositorio.
+- `Srv_tipoServicioEnum` se usa en `Srv_ordenModel`, `BaseOrdenRequest`, `Srv_flujoService`, `Srv_ordenesService`, `test_enums` y `test_evidencias`; se borra cuando la búsqueda en código dé cero.
+- Cambio incompatible para el PR: `checklists/{tipo}` aceptará solo `inspeccion_inicial`; los de calidad darán 422 y su checklist vendrá en `config_servicio` del detalle. Backend y frontend van en dos commits del mismo PR y se publican juntos.
+- Sin cambios de código en esta entrada. Pendiente: captura previa de la API y segunda corrida de srv_003 (CAT-15), a cargo de Cristian.
+
+## 2026-12-16 13:25 (America/Mexico_City) · A backend · MVP2: migraciones y backend de catálogos
+- Creadas `migrations/srv_003_catalogos.sql`, `srv_004_modulo_catalogos.sql` y `srv_003_rollback_local.sql` (esta no se sube); Cristian corrió srv_003 y srv_004 en local sin errores.
+- Creados `Enums/Srv_tipoDatoEnum.php`, `Models/Srv_catalogoModel.php`, `Services/Srv_catalogosService.php`, `Requests/Srv_catalogos/` (5), `Controllers/Api/V1/Srv_catalogosController.php` y `tests/servicios/test_catalogos.php`.
+- Modificado `Services/Srv_permisosService.php`: can() acepta un módulo opcional; por defecto sigue evaluando SRV_ORDENES.
+- Auditoría: cada cambio de tipo, campo, reactivo y opción (alta, renombre, inactivación, reactivación) queda en log_audit con la tabla afectada.
+- Verificación: php -l Docker correcto en los 11 PHP; pruebas catálogos (248), enums (259), costos (3 casos) y evidencias (55) OK, sin BD ni HTTP. El SQL del modelo no se ha ejecutado contra MySQL.
+- Aplicadas en `Routes/api.php` las 11 rutas aprobadas de `service-catalogs`. Pendiente: prueba HTTP, integración con la OT, pantalla, menú, contrato-catalogos.md y procedimiento de habilitación. Sin commit.
+
 ## 2026-12-14 20:14 (America/Mexico_City) · A backend · MVP-08: corrección X de descarga
 - Modificados `Controllers/Api/V1/Srv_ordenesController.php`, `Services/Srv_evidenciasService.php` y `tests/servicios/test_evidencias.php`; controlador sin limpieza ni cabeceras, exit tras stream.
 - Servicio limpia todos los búferes después de validar y abrir el archivo; si headers_sent, registra CRITICAL con archivo:línea y lanza RuntimeException 500 antes de emitir el binario; stream cerrado en finally.

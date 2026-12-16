@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Autónomo: archivos temporales y dobles; nunca carga bootstrap, Config, Helpers ni BD.
 $project = dirname(__DIR__, 2);
-foreach (['LogLevel', 'AuditAction', 'Srv_estatusEnum', 'Srv_accionEnum', 'Srv_checklistEnum', 'Srv_tipoServicioEnum'] as $enum) {
+foreach (['LogLevel', 'AuditAction', 'Srv_estatusEnum', 'Srv_accionEnum', 'Srv_checklistEnum', 'Srv_tipoDatoEnum'] as $enum) {
     require_once $project . '/Enums/' . $enum . '.php';
 }
 require_once $project . '/Libraries/Core/ServiceResponse.php';
@@ -14,9 +14,15 @@ trait Loggable
     protected function logMessage(mixed $message, mixed $level = null, array $context = []): void {}
 }
 
+const CONFIG_PINTURA = '{"version":1,"clave":"pintura","nombre":"Pintura","campos":[],"checklist":['
+    . '{"clave":"color","descripcion":"Color","obligatorio":true,"requiere_foto":false},'
+    . '{"clave":"acabado","descripcion":"Acabado","obligatorio":true,"requiere_foto":true},'
+    . '{"clave":"limpieza","descripcion":"Limpieza","obligatorio":false,"requiere_foto":true}]}';
+
 class EvidenciasPDO extends PDO
 {
-    public array $orders = [1 => ['idorden' => 1, 'plantaid' => 1, 'estatus' => 'registrada', 'tipo_servicio' => 'pintura']];
+    public array $orders = [1 => ['idorden' => 1, 'plantaid' => 1, 'estatus' => 'registrada', 'tipo_servicio' => 'pintura',
+        'config_servicio' => CONFIG_PINTURA]];
     public array $inspections = [];
     public array $evidences = [];
     public array $history = [];
@@ -115,6 +121,7 @@ class Srv_permisosService
 }
 
 require_once $project . '/Services/Srv_costosService.php';
+require_once $project . '/Services/Srv_camposService.php';
 require_once $project . '/Services/Srv_flujoService.php';
 require_once $project . '/Services/Srv_evidenciasService.php';
 
@@ -174,6 +181,8 @@ $notFound = function (Closure $call) use ($assert): void {
 };
 $answers = static fn(string $tipo): array => array_map(static fn(array $i): array =>
     ['clave' => $i['clave'], 'valor' => $i['opciones'][0]], Srv_checklistEnum::items($tipo));
+$verdict = static fn(string $color, string $acabado): array =>
+    [['clave' => 'color', 'valor' => $color], ['clave' => 'acabado', 'valor' => $acabado, 'comentario' => 'Nota', 'etiqueta' => 'Falsa']];
 $diskFiles = static fn(): array => glob($root . '/storage/srv_evidencias/1/*') ?: [];
 $removeTemporary = function (string $path) use (&$removeTemporary): void {
     if (is_link($path) || is_file($path)) { unlink($path); return; }
@@ -279,7 +288,7 @@ try {
 
     $db->orders[1]['estatus'] = 'en_calidad';
     $qualityUser = array_replace($user, ['permissions' => ['r', 'u']]);
-    $quality = ['resultado' => 'aprobada', 'respuestas' => $answers('calidad_pintura')];
+    $quality = ['resultado' => 'aprobada', 'respuestas' => $verdict('aprobado', 'aprobado')];
     $before = count($diskFiles());
     $missing = $service->qualityVerdict(1, $qualityUser, $quality, ['fotos' => [$upload($png)]]);
     $assert($missing->code === 422 && count($diskFiles()) === $before, 'sin PDI revierte también fotos');
@@ -295,9 +304,61 @@ try {
     $db->orders[1]['estatus'] = 'en_calidad';
     $malformed = $service->qualityVerdict(1, $qualityUser, $quality, ['pdi' => 'inválido']);
     $assert($malformed->code === 422 && isset($malformed->data->{'pdi.0'}), 'carga mal formada devuelve 422 indexado');
-    $reject = ['resultado' => 'rechazada', 'respuestas' => $answers('calidad_pintura'), 'observaciones' => 'Requiere corregir acabado'];
+    $reject = ['resultado' => 'rechazada', 'respuestas' => $verdict('rechazado', 'aprobado'), 'observaciones' => 'Requiere corregir acabado'];
     $rejected = $service->qualityVerdict(1, $qualityUser, $reject, []);
     $assert($rejected->success && $rejected->data['estatus'] === 'en_proceso', 'rechazo sin archivos permitido');
+
+    // Campos de archivo vacíos del navegador: no son una carga, pero la inspección sigue exigiendo foto.
+    $empty = ['name' => [''], 'tmp_name' => [''], 'error' => [UPLOAD_ERR_NO_FILE], 'size' => [0], 'type' => ['']];
+    $emptyItem = ['name' => ['acabado' => ''], 'tmp_name' => ['acabado' => ''], 'error' => ['acabado' => UPLOAD_ERR_NO_FILE], 'size' => ['acabado' => 0]];
+    $db->orders[1]['estatus'] = 'en_calidad';
+    $r = $service->qualityVerdict(1, $qualityUser, $quality,
+        ['pdi' => $upload("%PDF-1.4\n%%EOF\n", 'PDI.pdf'), 'fotos' => $empty, 'foto_reactivo' => $emptyItem]);
+    $assert($r->success && $r->data['estatus'] === 'liberada', 'aprobar con fotos vacías');
+    $saved = json_decode(end($db->inspections)['respuestas'], true);
+    $assert($saved === [['clave' => 'color', 'etiqueta' => 'Color', 'valor' => 'aprobado'],
+        ['clave' => 'acabado', 'etiqueta' => 'Acabado', 'valor' => 'aprobado', 'comentario' => 'Nota']],
+        'dictamen guarda la etiqueta de la OT y no la del cliente');
+    $db->orders[1]['estatus'] = 'registrada';
+    $r = $service->inspect(1, $user, $payload, ['fotos' => $empty]);
+    $assert($r->code === 422 && !$db->inTransaction(), 'inspección inicial exige foto aunque el campo llegue vacío');
+
+    // Ejecuta un dictamen que debe fallar sin dejar rastro.
+    $db->orders[1]['estatus'] = 'en_calidad';
+    $fails = function (int $code, array $payload, array $files, string $field, string $reason) use ($service, $qualityUser, $db, $diskFiles, $assert): void {
+        $before = [$db->orders, $db->inspections, $db->evidences, count($db->history), count($diskFiles())];
+        $r = $service->qualityVerdict(1, $qualityUser, $payload, $files);
+        $assert($r->code === $code && ($field === '' || isset($r->data->{$field})), $reason . ' (' . $r->code . ')');
+        $assert([$db->orders, $db->inspections, $db->evidences, count($db->history), count($diskFiles())] === $before, $reason . ': sin rastro');
+    };
+    $pdiFile = fn(): array => $upload("%PDF-1.4\n%%EOF\n", 'PDI.pdf');
+    $item = fn(string $clave, ?string $content = null): array =>
+        array_map(static fn(mixed $v): array => [$clave => $v], $upload($content ?? $png));
+
+    // CAT-16: aprobar con reactivos rechazados, aun con PDI y foto.
+    $fails(422, ['resultado' => 'aprobada', 'respuestas' => $verdict('rechazado', 'aprobado')], ['pdi' => $pdiFile()], 'color', 'CAT-16 obligatorio rechazado');
+    $optional = [...$verdict('aprobado', 'aprobado'), ['clave' => 'limpieza', 'valor' => 'rechazado']];
+    $fails(422, ['resultado' => 'aprobada', 'respuestas' => $optional],
+        ['pdi' => $pdiFile(), 'foto_reactivo' => $item('limpieza')], 'limpieza', 'CAT-16 opcional rechazado');
+
+    // CAT-11: foto por reactivo rechazado.
+    $reject['respuestas'] = $verdict('rechazado', 'rechazado');
+    $fails(422, $reject, [], 'foto_reactivo.acabado', 'CAT-11 sin foto');
+    $fails(422, $reject, ['fotos' => [$upload($png)]], 'foto_reactivo.acabado', 'CAT-11 foto general no cuenta');
+    $fails(422, $reject, ['foto_reactivo' => $item('color')], 'foto_reactivo.acabado', 'CAT-11 foto de otro reactivo');
+    $fails(422, $reject, ['foto_reactivo' => $item('ajeno')], 'foto_reactivo.ajeno', 'CAT-11 reactivo ajeno');
+    $fails(422, $reject, ['foto_reactivo' => $item(str_repeat('x', 61))], 'foto_reactivo', 'CAT-11 clave demasiado larga');
+    $fails(422, $reject, ['foto_reactivo' => $item('acabado', '<?php')], 'foto_reactivo.acabado', 'CAT-11 archivo que no es imagen');
+    $r = $service->qualityVerdict(1, $qualityUser, $reject, ['foto_reactivo' => $item('acabado')]);
+    $last = end($db->evidences);
+    $assert($r->success && $r->data['estatus'] === 'en_proceso' && $last['reactivo_clave'] === 'acabado'
+        && $last['idinspeccion'] === $r->data['idinspeccion'], 'CAT-11 foto ligada al reactivo y al dictamen');
+
+    // OT abierta con el código anterior: 409 hasta completar su configuración.
+    $db->orders[1] = array_replace($db->orders[1], ['estatus' => 'en_calidad', 'config_servicio' => null]);
+    $fails(409, $quality, ['pdi' => $pdiFile()], '', 'OT sin configuración');
+    $db->orders[1]['config_servicio'] = CONFIG_PINTURA;
+    $assert($service->qualityVerdict(1, $qualityUser, $quality, ['pdi' => $pdiFile()])->success, 'continúa al completar su configuración');
 
     $boundary = $upload($png);
     $handle = fopen($boundary['tmp_name'], 'ab');

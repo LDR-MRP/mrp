@@ -11,7 +11,7 @@ class QualityVerdictRequest extends BaseOrdenRequest
         if (!in_array($result, ['aprobada', 'rechazada'], true)) {
             $this->addError('resultado', 'Debe ser aprobada o rechazada.');
         }
-        // El servicio valida el checklist concreto según el tipo de la OT bloqueada.
+        // El servicio valida el checklist concreto congelado en la OT bloqueada.
         foreach ($this->answers() as $i => $row) {
             $this->text($row, 'clave', 'respuestas.' . $i . '.clave', true);
             if (!in_array($row['valor'] ?? null, ['aprobado', 'rechazado'], true)) {
@@ -25,8 +25,9 @@ class QualityVerdictRequest extends BaseOrdenRequest
             $this->addError('pdi', 'Debe ser un único archivo.');
         }
         $count += $this->uploads('fotos');
+        $count += $this->uploads('foto_reactivo');
         if ($count > 10) {
-            $this->addError('fotos', 'Máximo 10 archivos por petición, incluyendo el PDI.');
+            $this->addError('fotos', 'Máximo 10 archivos por petición, incluyendo el PDI y las fotos por reactivo.');
         }
     }
 }
