@@ -3,6 +3,10 @@ const SrvOrdenesCreate = {
     verifiedVin: null,
     lookupVersion: 0,
     catalogsReady: false,
+    // Solo fecha (AAAA-MM-DD): new Date() la toma como UTC y en México muestra el día anterior.
+    localDate(value) {
+        return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value;
+    },
     init() {
         Sys_Core.Auth.validateSession();
         $('#vin').on('input', () => {
@@ -47,7 +51,7 @@ const SrvOrdenesCreate = {
                 if ((vehicle.ot_abiertas || []).length) {
                     $('#ot-abiertas').append($('<p>', {class: 'text-warning fw-bold', text: 'Este VIN tiene órdenes abiertas:'}));
                     vehicle.ot_abiertas.forEach(order => {
-                        const date = order.fecha_compromiso ? Sys_Core.Format.toDate(order.fecha_compromiso) : 'Sin fecha compromiso';
+                        const date = order.fecha_compromiso ? Sys_Core.Format.toDate(this.localDate(order.fecha_compromiso)) : 'Sin fecha compromiso';
                         $('#ot-abiertas').append($('<div>').append($('<a>', {
                             href: `${Sys_Core.Config.baseUrl}/srv_ordenes/show/${encodeURIComponent(order.idorden)}`,
                             text: `${order.folio} · ${order.estatus_label} · ${date}`

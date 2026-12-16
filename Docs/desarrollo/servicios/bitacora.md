@@ -8,13 +8,21 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-16 17:27 (America/Mexico_City) · B frontend · MVP2: fecha compromiso y menú
+- `ordenes/{create,index,vin}.js`: nueva `localDate()`; agrega T00:00:00 solo a AAAA-MM-DD. Causa: `new Date('AAAA-MM-DD')` es medianoche UTC y en México mostraba el día anterior.
+- `Views/Template/nav_admin.php`: opción Catálogos (`SRV_CATALOGOS|r`) en el bloque de Servicios. El rol necesita además Ver en "Servicios - Menú" (`SRV_SERVICIOS`); incluirlo en el procedimiento de habilitación.
+- **Aviso al equipo:** `Sys_Core.Format.toDate()` tiene ese desfase con fechas sin hora. Revisar Requisiciones (`fecha_requerida`) y Cuentas por pagar (`fecha_vencimiento`); no se comprobó y no se tocó `sys_core.js`.
+- Filtros Desde/Hasta: sin ese desfase (mandan AAAA-MM-DD y comparan en SQL contra `created_at`). Por confirmar: si MySQL guarda `created_at` en UTC, una OT creada después de las 18:00 de México cae en el día siguiente.
+- Verificación: node --check y php -l correctos; `localDate()` probada en los tres archivos con zona de México (fecha, fecha con hora, vacío, null). Sin commit.
+
 ## 2026-12-16 16:34 (America/Mexico_City) · B frontend · MVP2: pantalla de administración de catálogos
 - Creados `Controllers/Srv_catalogos.php`, `Views/Srv_catalogos/{index,partials/modales}.php` y `Assets/js/modulos/servicios/catalogos/index.js`. Sin cambios de backend, rutas ni archivos compartidos.
 - Tipos, campos con opciones y checklist: alta (w), edición (u), inactivar y reactivar (d). Tipo inactivo en solo lectura. Aviso mientras falte el reactivo obligatorio.
 - **Para el procedimiento de habilitación:** la pantalla requiere haber corrido srv_004 y definir la constante `SRV_CATALOGOS` en la configuración con el idmodulo de ese ambiente; después, asignar el permiso al rol.
 - Sin permiso `r`: ni este controlador ni `Srv_ordenes` redirigen; la pantalla debe abrir sin datos y la API responder 403 (por lectura del código; se confirma con un rol de prueba).
 - Verificación: php -l (3) y node --check correctos; test_catalogos (248) OK; 22 comprobaciones y 5 combinaciones de permisos en Chromium local con API simulada, fuera del repo.
-- Pendiente: pruebas manuales de Cristian (catálogos, OT de Herrería con foto, permisos), menú, documentación. Sin commit.
+- Pruebas manuales en local (Cristian), todas OK: A catálogos, B OT de Herrería de punta a punta con foto por reactivo, C configuración congelada, D permisos con rol de prueba (ya retirado) y E tipo inactivo.
+- Pendiente: menú y documentación.
 
 ## 2026-12-16 15:37 (America/Mexico_City) · B frontend · MVP2: integración de los catálogos con la OT
 - Modificados `ordenes/{show,create,index,vin}.js`, `Views/Srv_ordenes/index.php` y `partials/modales.php`.
