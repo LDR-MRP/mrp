@@ -15,8 +15,8 @@
 <div class="col-md-4 col-xl-2"><label class="form-label" for="tipo_servicio">Tipo de servicio</label><select id="tipo_servicio" name="tipo_servicio" class="form-select"><option value="">Todos</option></select></div>
 <div class="col-md-4 col-xl-2"><label class="form-label" for="vin">VIN</label><input id="vin" name="vin" type="text" class="form-control"></div>
 <div class="col-md-4 col-xl-2"><label class="form-label" for="folio">Folio</label><input id="folio" name="folio" type="text" class="form-control"></div>
-<div class="col-md-4 col-xl-2"><label class="form-label" for="fecha_desde">Desde</label><input id="fecha_desde" name="fecha_desde" type="date" class="form-control"></div>
-<div class="col-md-4 col-xl-2"><label class="form-label" for="fecha_hasta">Hasta</label><input id="fecha_hasta" name="fecha_hasta" type="date" class="form-control"></div>
+<div class="col-md-4 col-xl-2"><label class="form-label" for="fecha_desde">Creada desde</label><input id="fecha_desde" name="fecha_desde" type="date" class="form-control"></div>
+<div class="col-md-4 col-xl-2"><label class="form-label" for="fecha_hasta">Creada hasta</label><input id="fecha_hasta" name="fecha_hasta" type="date" class="form-control"></div>
 <div class="col-12"><button class="btn btn-primary" type="submit">Filtrar</button> <button class="btn btn-light" type="reset">Limpiar</button></div></form>
 <div class="table-responsive"><table id="tblOrdenes" class="table table-bordered table-striped align-middle w-100"><thead><tr><th>Folio</th><th>VIN</th><th>Modelo</th><th>Tipo</th><th>Estatus</th><th>Responsable</th><th>Compromiso</th><th>Estimado</th><th>Real</th><th>Acciones</th></tr></thead><tbody></tbody></table></div></div></div>
 </div></div></div>
