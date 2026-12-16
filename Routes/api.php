@@ -10,6 +10,7 @@ use Controllers\Api\V1\DashboardController;
 use Controllers\Api\V1\InventoryReceptionController;
 use Controllers\Api\V1\SupplierController;
 use Controllers\Api\V1\RequisitionController;
+use Controllers\Api\V1\Srv_ordenesController;
 use Controllers\Api\V1\PurchaseOrderController;
 use Controllers\Api\V1\SourcingController;
 use Controllers\Api\V1\SrmController;
@@ -229,4 +230,31 @@ Route::post('api/v1/srm/invoices/upload', [SrmInvoiceController::class, 'uploadI
 // 5. GESTIÓN BANCARIA AUTOGESTIONABLE
 Route::get('api/v1/srm/bank-accounts', [SrmController::class, 'getBankAccounts'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/srm/bank-accounts', [SrmController::class, 'storeBankAccount'])->middleware([AuthMiddleware::class]);
+// Servicios
+Route::get('api/v1/service-orders', [Srv_ordenesController::class, 'index'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/kpis', [Srv_ordenesController::class, 'kpis'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/catalogs', [Srv_ordenesController::class, 'catalogs'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/vin-lookup/{vin}', [Srv_ordenesController::class, 'vinLookup'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/by-vin/{vin}', [Srv_ordenesController::class, 'byVin'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/checklists/{tipo}', [Srv_ordenesController::class, 'checklists'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/evidences/{evId}/file', [Srv_ordenesController::class, 'downloadEvidence'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders', [Srv_ordenesController::class, 'store'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/{id}', [Srv_ordenesController::class, 'show'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-orders/{id}', [Srv_ordenesController::class, 'update'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/inspection', [Srv_ordenesController::class, 'inspect'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-orders/{id}/scope', [Srv_ordenesController::class, 'saveScope'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/submit', [Srv_ordenesController::class, 'submit'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/approve', [Srv_ordenesController::class, 'approve'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/reject', [Srv_ordenesController::class, 'reject'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/start', [Srv_ordenesController::class, 'start'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-orders/{id}/execution', [Srv_ordenesController::class, 'saveExecution'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/extras', [Srv_ordenesController::class, 'requestExtra'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/extras/{extraId}/approve', [Srv_ordenesController::class, 'approveExtra'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/extras/{extraId}/reject', [Srv_ordenesController::class, 'rejectExtra'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/send-to-quality', [Srv_ordenesController::class, 'sendToQuality'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/quality', [Srv_ordenesController::class, 'qualityVerdict'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/close', [Srv_ordenesController::class, 'close'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/cancel', [Srv_ordenesController::class, 'cancel'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-orders/{id}/evidences', [Srv_ordenesController::class, 'storeEvidence'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/{id}/evidences', [Srv_ordenesController::class, 'listEvidence'])->middleware([AuthMiddleware::class]);
 ?>

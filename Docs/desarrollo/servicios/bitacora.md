@@ -1,0 +1,133 @@
+# Bitácora de sesiones — Módulo de Servicios
+
+Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máximo 8 líneas:
+- Fecha y hora · sesión (A backend o B frontend) · tareas (IDs del backlog)
+- Archivos creados o modificados
+- Cómo se verificó (`php -l`, curl, pantalla)
+- Pendientes o dudas para la siguiente sesión
+
+---
+
+## 2026-12-14 20:14 (America/Mexico_City) · A backend · MVP-08: corrección X de descarga
+- Modificados `Controllers/Api/V1/Srv_ordenesController.php`, `Services/Srv_evidenciasService.php` y `tests/servicios/test_evidencias.php`; controlador sin limpieza ni cabeceras, exit tras stream.
+- Servicio limpia todos los búferes después de validar y abrir el archivo; si headers_sent, registra CRITICAL con archivo:línea y lanza RuntimeException 500 antes de emitir el binario; stream cerrado en finally.
+- Cinco cabeceras: MIME de BD, nosniff, longitud, disposición inline con filename saneado/filename* UTF-8 y Cache-Control private, no-store; punto de sustitución protected sendDownloadHeader para CLI.
+- Revisados 27 PHP del módulo: ninguno con BOM UTF-8 ni cierre ?> final; no hubo archivos que corregir por estas causas.
+- H-05 (causa confirmada por Cristian, sin abrir ni modificar esos archivos): `Libraries/Core/Mysql.php` tiene espacio tras ?>; `Cli_gruposModel`, `Cli_regionalesModel`, `Cli_tipos_clientesModel` y `Com_requisicionCotizacionModel` no inician con <?php.
+- Verificación: php -l Docker correcto en los tres PHP modificados; test_evidencias.php OK, 55 comprobaciones, incluidas cinco cabeceras y descarte de dos búferes con bytes previos; sin BD ni HTTP. Pendiente integración HTTP por Cristian y revisión separada de H-05; sin commit.
+
+## 2026-12-14 18:20 (America/Mexico_City) · A backend · MVP-08: Requests y API
+- Creados los 10 Requests de `Requests/Srv_ordenes/` y `BaseOrdenRequest.php` para validaciones compartidas, campos permitidos y errores por campo.
+- VIN normalizado con strtoupper(trim()) antes de validar 17 caracteres; comentarios según Srv_accionEnum, respuestas multipart decodificadas y validaciones de estructura, fechas, números y cargas.
+- Creado `Controllers/Api/V1/Srv_ordenesController.php`: 26 endpoints delegados a servicios; excepciones de evidencias a 422/403/404/409 o 500 genérico con log CRITICAL; descarga privada sin JSON y exit tras stream.
+- Modificado `Routes/api.php` con el diff aprobado: bloque Servicios al final, 26 rutas con AuthMiddleware y fijas antes de {id}.
+- Ajustes posteriores: Routes conserva ?> sin salto final (tail/od confirmado); downloadEvidence limpia todos los búferes con ob_end_clean antes del stream y mantiene exit; php -l correcto en ambos PHP.
+- Verificación exclusiva: docker exec mrp-app php -l correcto en los 13 PHP creados/modificados. Sin pruebas HTTP, credenciales, consultas BD, Composer, infraestructura ni commit.
+- Pendiente: Cristian ejecutará las pruebas HTTP de integración, incluidos ambos GET solicitados, multipart, descargas y permisos.
+
+## 2026-12-14 18:15 (America/Mexico_City) · B frontend · MVP-09c: consulta por VIN
+- Creados `Views/Srv_ordenes/vin.php` y `Assets/js/modulos/servicios/ordenes/vin.js`; modificado `Controllers/Srv_ordenes.php` con vin($params), strtoupper(trim), validación alfanumérica de 17 caracteres y redirección inválida a bandeja.
+- VIN en data-vin y page_functions_js en arreglo; búsqueda por ruta, datos del vehículo y DataTable de OT mediante endpoint 5 (by-vin), con enlaces /srv_ordenes/show/{id}; endpoint 4 revisado, reservado a consulta de apertura.
+- Datos insertados con .text(), incluidos mensajes de error; estados de carga, error, vehículo sin datos y lista vacía; estilo de bandeja conservado.
+- Verificación local: php -l correcto en vista y controlador; node --check correcto en vin.js; git diff --check correcto en archivos del alcance.
+- Pendiente: integración en navegador con sesión/API real y permisos por perfil. Sin Docker, Composer, BD, servicios externos ni commit.
+
+## 2026-12-14 17:55 (America/Mexico_City) · B frontend · MVP-09b: detalle de OT
+- Modificado `Controllers/Srv_ordenes.php`: show con ID validado, redirección y JS en arreglo; creado `Views/Srv_ordenes/show.php` con data-idorden.
+- Creados `Views/Srv_ordenes/partials/{tab_inspeccion,tab_alcance,tab_ejecucion,tab_calidad,tab_cierre,tab_historial,modales}.php` y `Assets/js/modulos/servicios/ordenes/show.js`.
+- Detalle completo, datos generales, alcance, asignaciones/ejecución, adicionales, checklists API, dictámenes multipart con PDI requerido al aprobar, evidencias por endpoint 26 e historial.
+- Transiciones solo desde acciones_permitidas; refuerzo data-permiso, edición según estatus, PUT mediante method, FormData, onDone y recarga; mensajes remotos como texto mediante filtro AJAX limitado a esta API.
+- Verificación local: php -l correcto en controlador y ocho vistas; node --check correcto; comprobaciones aisladas JS de permisos, PUT/multipart, recarga y 409/422; render PHP de seis pestañas/cinco modales e IDs únicos; git diff --check correcto.
+- Pendiente: integración en navegador con sesión/API real, cargas/descargas y permisos por perfil. Sin Docker, BD, servicios externos, infraestructura, Composer ni commit.
+
+## 2026-12-14 17:54 (America/Mexico_City) · A backend · MVP-07: evidencias y PDI
+- Creados `Services/Srv_evidenciasService.php` y `tests/servicios/test_evidencias.php`; actualizados contrato API (Archivos) y esta bitácora.
+- Cargas HTTP, MIME real con finfo, errores 422 indexados, máximo 10 MB/10 archivos; nombre de 32 hex y extensión MIME, carpetas 0750 y archivos 0640; nombre original saneado a 255 solo en BD.
+- `inspect` y `qualityVerdict` construyen el Closure del Workflow vigente: rutas por referencia antes de insertar, PDI ligado al dictamen y una transacción con limpieza ante fallo; `Srv_flujoService` intacto.
+- Descarga con alcance 404, realpath contra almacenamiento privado, MIME de BD, nosniff y disposición inline con filename/filename*; listado sin rutas internas y store independiente transaccional.
+- Verificación Docker: php -l correcto en ambos PHP; prueba CLI OK, 48 comprobaciones (MIME, límites, nombres/permisos, alcance/rutas, inspección/PDI y rollback); git diff --check correcto, incluidos archivos nuevos. Sin BD/HTTP; cargas y persistencia con dobles, archivos reales temporales limpiados.
+- Pendiente: conectar Requests/controlador/rutas API y verificar multipart/cabeceras HTTP con BD. La plantilla `Services/Lgs_uploadService.php` no existe en este checkout. Sin commit ni cambios de infraestructura/autoload.
+
+## 2026-12-14 16:59 (America/Mexico_City) · B frontend · MVP-09a: correcciones de integración
+- Modificados `Controllers/Srv_ordenes.php` y `Assets/js/modulos/servicios/ordenes/{index,create}.js`.
+- `page_functions_js` ahora es arreglo; enlaces de detalle y redirección usan `/srv_ordenes/show/{id}`.
+- Eliminados bandera `saving` y callback `onComplete` del POST; Sys_Core administra el botón para permitir reintentos tras error.
+- Verificación: `node --check` correcto en ambos JS; `php -l` Docker correcto en el controlador; `git diff --check` correcto.
+- Pendiente: prueba integrada en navegador. Sin commit.
+
+## 2026-12-14 16:44 (America/Mexico_City) · B frontend · MVP-09a
+- Creados `Controllers/Srv_ordenes.php`, `Views/Srv_ordenes/{index,create}.php` y `Assets/js/modulos/servicios/ordenes/{index,create}.js`.
+- Bandeja con KPIs, filtros y DataTable; alta con catálogos, búsqueda VIN, vehículo de solo lectura, aviso de OT abiertas y redirección a show.
+- Modificado `Views/Template/nav_admin.php`: bloque Servicios aprobado entre Compras y Logística; permisos SRV_SERVICIOS/r y SRV_ORDENES/r; Nueva OT con SRV_ORDENES/w.
+- Verificación: `php -l` Docker correcto en controlador, ambas vistas y menú; `node --check` correcto en ambos JS; `git diff --check` correcto en archivos del alcance.
+- Pendiente: prueba integrada en navegador con API/sesión; show y vin se implementarán con sus vistas en B2/B3. Sin Composer, vendor, backend ni commit.
+
+## 2026-12-14 16:43 (America/Mexico_City) · A backend · MVP-07: apertura, consulta y VIN
+- Creados `Services/Srv_vinService.php` y `Services/Srv_ordenesService.php`: listados/KPIs con alcance, catálogos, VIN, checklist, detalle completo, apertura, edición, alcance y ejecución.
+- Modificados `Models/Srv_vinConsultaModel.php` (consulta WMS autorizada), `Models/Srv_ordenModel.php` (usuarios activos por planta y actualización de cabecera), `contrato-api.md` (nulabilidad/P-02) y esta bitácora.
+- Apertura: transacción, folio, historial abrir y auditoría; escrituras existentes bloquean OT y validan alcance/permisos/estatus; reemplazo lógico del alcance original y recálculo, sin cambiar estatus fuera del workflow.
+- VIN válido = estado 2 o 3 (supuesto, P-02). Marca/modelo/año/color nulos no bloquean apertura; `vin_modelo` conserva el modelo consultado.
+- Metadatos locales autorizados: 16 columnas presentes, consulta con LIMIT 30; salida en `/tmp/srv-vin-columnas.txt`. `Inv_unidadesModel.php` no existe en este checkout; se aplicó el SQL indicado por Cristian y año confirmado como `cat_anio_vin.anio`.
+- Verificación: `php -l` Docker correcto en los cuatro PHP creados/modificados; `git diff --check` correcto. Sin consultas a registros de negocio ni pruebas de escritura en BD.
+- Pendiente: integración Requests/controlador/rutas y pruebas funcionales API/BD; confirmar P-02. Sin commit; autoload preexistente sin modificar.
+
+## 2026-12-14 16:18 (America/Mexico_City) · A backend · D15: prefijo Srv_ por decisión del equipo
+- Renombrados archivo y clase de tres servicios y cuatro enums mediante `mv` normal; equivalencias históricas en la tabla siguiente.
+- Referencias actualizadas en los siete PHP renombrados, `Models/Srv_ordenModel.php`, ambas pruebas, `estados.md`, `contrato-api.md`, esta bitácora y `AGENTS.override.md`; D15 agregada a `README.md`.
+- `AGENTS.override.md` incorpora Nomenclatura por función, sin nombres anteriores, y reserva servicios de órdenes/evidencias/VIN, Requests y controlador API; URL `api/v1/service-orders` conservada.
+- Verificación Docker: `php -l` correcto en los 10 PHP afectados; enums 259 comprobaciones y costos 3 casos OK, sin BD.
+- Grep solicitado: nombres anteriores únicamente en la tabla histórica D15 de esta bitácora; ninguna coincidencia en los demás archivos. `git diff --check` correcto.
+- Pendientes del renombrado: ninguno. Nombres reservados sin implementar; sin cambios fuera del alcance, sin commit y sin modificar autoload preexistente.
+
+Tabla de equivalencias D15 (archivo y clase con el mismo nombre base):
+
+| Ruta anterior | Ruta nueva |
+| --- | --- |
+| `Services/ServiceOrderWorkflowService.php` | `Services/Srv_flujoService.php` |
+| `Services/ServiceOrderCostService.php` | `Services/Srv_costosService.php` |
+| `Services/ServiceOrderPolicy.php` | `Services/Srv_permisosService.php` |
+| `Enums/ServiceOrderStatusEnum.php` | `Enums/Srv_estatusEnum.php` |
+| `Enums/ServiceOrderActionEnum.php` | `Enums/Srv_accionEnum.php` |
+| `Enums/ServiceTypeEnum.php` | `Enums/Srv_tipoServicioEnum.php` |
+| `Enums/ServiceChecklistEnum.php` | `Enums/Srv_checklistEnum.php` |
+
+## 2026-12-14 15:52 (America/Mexico_City) · A backend · Seguridad de callbacks y ubicación de pruebas
+- Modificado `Services/Srv_flujoService.php`: `transition()` descarta callbacks ajenos a `Closure`; `saveFiles()` exige `Closure` antes de ejecutar.
+- Movidos con `mv` normal `test_enums.php` y `test_costos.php` a `tests/servicios/`; protección CLI como primera instrucción ejecutable y rutas de require ajustadas.
+- Actualizadas las referencias de esta bitácora a la ubicación actual de ambas pruebas.
+- Verificación Docker: `php tests/servicios/test_enums.php` OK (259 comprobaciones) y `php tests/servicios/test_costos.php` OK (3 casos); sin BD.
+- Verificación Docker: `php -l` correcto en el workflow y ambas pruebas; `git diff --check` correcto.
+- Verificación adicional con PHP local y dobles: 64 comprobaciones del workflow y 8 de seguridad de callbacks en `/tmp/mrp_test_callback_security.php`, sin BD.
+- Pendientes de estas correcciones: ninguno. Sigue pendiente integrar Requests/API y archivos; sin commit.
+
+## 2026-12-14 15:44 (America/Mexico_City) · A backend · Costos y workflow de OT
+- Creados `Services/Srv_costosService.php`, `Services/Srv_flujoService.php` y `tests/servicios/test_costos.php`.
+- Modificados `Models/Srv_alcanceModel.php` (solo `resolveExtra`, con fecha SQL) y esta bitácora; enums y política reutilizados.
+- Workflow: conexión compartida, bloqueo de OT, alcance/permisos/transición, condiciones, historial y auditoría atómicos; costos recalculados al autorizar adicionales y cerrar.
+- Callback de inspección/calidad: `(int $idinspeccion, array &$rutas)` devuelve `['ids_evidencia' => int[], 'rutas' => string[]]`; anexa rutas nuevas al escribirlas para limpiar incluso si lanza una excepción.
+- Verificación: lint Docker de los 4 PHP modificados correcto; `docker exec mrp-app php tests/servicios/test_costos.php`: 3 casos OK, sin BD.
+- Verificación adicional: 64 comprobaciones con dobles en memoria en `/tmp/mrp_test_workflow.php`, ejecutadas con PHP local; incluyen rollback, limpieza, PDI del dictamen y paginación de 501 actividades; sin BD.
+- Pendiente: integrar Requests/API y servicio de archivos siguiendo el callback; comprobar integración real posteriormente. Sin consultas de BD, cambios compartidos ni commit.
+
+## 2026-12-14 15:30 (America/Mexico_City) · A backend · Corrección de firma autorizada
+- Modificados `Enums/Srv_accionEnum.php`, `tests/servicios/test_enums.php` y esta bitácora.
+- Renombrado el método de orígenes a `fromStatuses(): array`, incluidos `allowedFor()` y todos sus usos; `from()`/`tryFrom()` permanecen nativos, sin sobrescribir ni envolver.
+- Verificación: `docker exec mrp-app php -l` correcto en ambos PHP modificados; `docker exec mrp-app php tests/servicios/test_enums.php` OK, 259 comprobaciones sin BD.
+- Confirmados 14 acciones, 10 estatus y 8 orígenes de cancelar; 3 transiciones válidas y 3 inválidas, matriz completa, checklists y conversiones nativas válidas e inválidas.
+- Resuelto el bloqueo de la entrada anterior. Pendiente únicamente el TODO VIN de marca/modelo/color ya registrado; sin cambios en RoleEnum ni commit.
+
+## 2026-12-14 15:26 (America/Mexico_City) · A backend · Enums, política y modelos
+- Creados `Enums/Srv_estatusEnum.php`, `Srv_accionEnum.php`, `Srv_tipoServicioEnum.php` y `Srv_checklistEnum.php`.
+- Creados `Services/Srv_permisosService.php`, `Models/Srv_{orden,alcance,inspeccion,evidencia,vinConsulta}Model.php` y `tests/servicios/test_enums.php`.
+- Verificación: `docker exec mrp-app php -l` correcto en los 11 archivos PHP nuevos.
+- Bloqueo de ejecución: PHP reserva `from()` en enums respaldados por string; la prueba falla al cargar `Srv_accionEnum`. Pendiente decidir el cambio de firma solicitado a Cristian.
+- TODO VIN: confirmar la relación completa de marca/modelo/color con WMS y catálogos; por ahora `findByVin()` devuelve solo `numero_serie`, comparado contra un parámetro.
+- Sin consultas a BD ni cambios en RoleEnum; pendiente completar la prueba tras resolver la firma.
+
+## 2026-12-14 · Preparación (Cristian)
+- Rama `feature/servicios-mvp` desde `dev`. Contexto del módulo en `Docs/desarrollo/servicios/`.
+- Tablas creadas con `migrations/srv_001_ddl.sql`; módulos y permisos con `srv_002_modulos_permisos.sql`; constantes `SRV_SERVICIOS` y `SRV_ORDENES` en Config.
+
+## 2026-12-14 · Hallazgo de BD (Cristian)
+- Cotejamientos mixtos: `rol` usa utf8mb4_swedish_ci; las variables de MySQL 8, utf8mb4_0900_ai_ci; las tablas srv_, utf8mb4_general_ci.
+- Al comparar o hacer JOIN entre columnas de texto de tablas distintas (p. ej. vin contra wms_numeros_series.numero_serie), usa `COLLATE utf8mb4_general_ci` en la comparación o compara contra un parámetro. Los JOIN por ID numérico no tienen problema.

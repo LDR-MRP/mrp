@@ -1,0 +1,371 @@
+<?php
+
+class Srv_evidenciasService
+{
+    use Loggable;
+
+    private const MAX_BYTES = 10 * 1024 * 1024;
+    private const EXTENSIONS = [
+        'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf',
+    ];
+
+    private PDO $db;
+    private Srv_ordenModel $ordenModel;
+    private Srv_evidenciaModel $evidenciaModel;
+    private Srv_inspeccionModel $inspeccionModel;
+    private Srv_permisosService $policy;
+    private ?Srv_flujoService $workflow;
+
+    public function __construct(
+        ?Srv_ordenModel $ordenModel = null,
+        ?Srv_evidenciaModel $evidenciaModel = null,
+        ?Srv_inspeccionModel $inspeccionModel = null,
+        ?Srv_permisosService $policy = null,
+        ?Srv_flujoService $workflow = null
+    ) {
+        $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
+        $this->db = $this->ordenModel->getConexion();
+        $this->evidenciaModel = $evidenciaModel ?? new Srv_evidenciaModel();
+        $this->inspeccionModel = $inspeccionModel ?? new Srv_inspeccionModel();
+        $this->policy = $policy ?? new Srv_permisosService();
+        $this->workflow = $workflow;
+    }
+
+    /** #24. Las rutas devueltas son internas; nunca enviarlas al cliente. */
+    public function store(
+        int $idorden, string $etapa, array $files, array $user,
+        ?int $idinspeccion = null, string $tipoArchivo = 'foto'
+    ): array {
+        $rutas = [];
+        if ($this->db->inTransaction()) {
+            throw new LogicException('Para inspecciones usa workflowFiles().');
+        }
+        try {
+            $this->persisted($this->db->beginTransaction());
+            $this->writableOrder($idorden, $user, 'w');
+            $this->validateContext($idorden, $etapa, $tipoArchivo, $idinspeccion);
+            $entries = $this->entries($files, $tipoArchivo, 'archivos');
+            $validated = $this->validateFiles($entries);
+            $result = $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas);
+            $this->persisted($this->db->commit());
+            return $result;
+        } catch (Throwable $e) {
+            try {
+                if ($this->db->inTransaction()) {
+                    $this->db->rollBack();
+                }
+            } finally {
+                foreach ($rutas as $ruta) {
+                    if (is_file($ruta) && !unlink($ruta)) {
+                        throw new RuntimeException('No se pudo limpiar una evidencia revertida.', 500, $e);
+                    }
+                }
+            }
+            throw $e;
+        }
+    }
+
+    /** #10: el Workflow conserva la única transacción y el cambio de estatus. */
+    public function inspect(int $idorden, array $user, array $payload, array $files): ServiceResponse
+    {
+        return $this->flow()->inspect(
+            $idorden, $user, $payload, $this->workflowFiles($idorden, 'inspeccion', $files, $user)
+        );
+    }
+
+    /** #21: PDI y fotos se vinculan al dictamen creado por el Workflow. */
+    public function qualityVerdict(int $idorden, array $user, array $payload, array $files): ServiceResponse
+    {
+        return $this->flow()->qualityVerdict(
+            $idorden, $user, $payload, $this->workflowFiles($idorden, 'calidad', $files, $user)
+        );
+    }
+
+    /** No inicia, confirma ni revierte transacciones. Nunca recibir este Closure del cliente. */
+    public function workflowFiles(int $idorden, string $etapa, array $files, array $user): Closure
+    {
+        return function (int $idinspeccion, array &$rutas) use ($idorden, $etapa, $files, $user): array {
+            if (!$this->db->inTransaction()) {
+                throw new LogicException('El Workflow debe iniciar la transacción.');
+            }
+            if (!in_array($etapa, ['inspeccion', 'calidad'], true)) {
+                $this->invalid(['etapa' => 'Etapa de inspección inválida.']);
+            }
+            $this->writableOrder($idorden, $user, $etapa === 'calidad' ? 'u' : 'w');
+            $this->validateContext($idorden, $etapa, 'foto', $idinspeccion);
+            $entries = $this->entries($files['fotos'] ?? [], 'foto', 'fotos');
+            if ($etapa === 'calidad' && isset($files['pdi'])
+                && ($files['pdi']['error'] ?? null) !== UPLOAD_ERR_NO_FILE) {
+                $entries = array_merge($entries, $this->entries($files['pdi'], 'pdi', 'pdi'));
+            }
+            // Rechazar calidad puede no incluir archivos; el Workflow exige el PDI al aprobar.
+            $validated = $this->validateFiles($entries, $etapa === 'calidad');
+            return $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas);
+        };
+    }
+
+    /** #25. Omite ruta, usuario de auditoría y demás campos internos. */
+    public function list(int $idorden, array $user): array
+    {
+        $this->visibleOrder($idorden, $user);
+        $this->permission($user, 'r');
+        $rows = [];
+        $offset = 0;
+        do {
+            $page = $this->evidenciaModel->list($idorden, ['limit' => 500, 'offset' => $offset]);
+            foreach ($page as $row) {
+                $item = array_intersect_key($row, array_flip([
+                    'idevidencia', 'etapa', 'tipo_archivo', 'idinspeccion', 'nombre_original', 'mime', 'tamano', 'created_at',
+                ]));
+                foreach (['idevidencia', 'tamano', 'idinspeccion'] as $key) {
+                    $item[$key] = isset($item[$key]) ? (int)$item[$key] : null;
+                }
+                $item['url'] = 'api/v1/service-orders/evidences/' . $item['idevidencia'] . '/file';
+                $rows[] = $item;
+            }
+            $offset += 500;
+        } while (count($page) === 500);
+        return $rows;
+    }
+
+    /** #26. Excepción explícita al servicio sin cabeceras: entrega binaria solicitada. */
+    public function download(int $idevidencia, array $user): void
+    {
+        $row = $this->evidenciaModel->get($idevidencia);
+        if (!$row) {
+            throw new Exception('Evidencia no encontrada.', 404);
+        }
+        $this->visibleOrder((int)$row['idorden'], $user);
+        $this->permission($user, 'r');
+        $root = realpath($this->projectRoot() . '/storage/srv_evidencias');
+        $path = realpath($this->projectRoot() . '/' . $row['ruta']);
+        if ($root === false || $path === false || !str_starts_with($path, $root . DIRECTORY_SEPARATOR)
+            || !is_file($path) || !is_readable($path) || !isset(self::EXTENSIONS[$row['mime']])) {
+            throw new Exception('Evidencia no encontrada.', 404);
+        }
+        $stream = fopen($path, 'rb');
+        if ($stream === false) {
+            throw new Exception('Evidencia no encontrada.', 404);
+        }
+        try {
+            $name = $this->safeName((string)$row['nombre_original']);
+            $fallback = preg_replace('/[^A-Za-z0-9._ -]/', '_', $name);
+            $stat = fstat($stream);
+            if ($stat === false) {
+                throw new RuntimeException('No se pudo determinar el tamaño de la evidencia.', 500);
+            }
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            if (headers_sent($f, $l)) {
+                $this->logMessage('Cabeceras de descarga ya enviadas en ' . $f . ':' . $l, LogLevel::CRITICAL);
+                throw new RuntimeException('No se pudo iniciar la descarga de la evidencia.', 500);
+            }
+            $this->sendDownloadHeader('Content-Type: ' . $row['mime']);
+            $this->sendDownloadHeader('X-Content-Type-Options: nosniff');
+            $this->sendDownloadHeader('Content-Length: ' . (string)$stat['size']);
+            $this->sendDownloadHeader('Content-Disposition: inline; filename="' . $fallback . '"; filename*=UTF-8\'\'' . rawurlencode($name));
+            $this->sendDownloadHeader('Cache-Control: private, no-store');
+            fpassthru($stream);
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    private function entries(mixed $files, string $tipo, string $field): array
+    {
+        if (!is_array($files)) {
+            $this->invalid([$field . '.0' => 'La carga HTTP del archivo no es válida.']);
+        }
+        if (array_key_exists('tmp_name', $files)) {
+            if (is_array($files['tmp_name'])) {
+                $rows = [];
+                foreach ($files['tmp_name'] as $i => $tmp) {
+                    foreach (['tmp_name', 'name', 'error', 'size'] as $key) {
+                        $rows[$i][$key] = is_array($files[$key] ?? null) ? ($files[$key][$i] ?? null) : null;
+                    }
+                }
+                $files = $rows;
+            } else {
+                $files = [$files];
+            }
+        }
+        $entries = [];
+        foreach ($files as $i => $file) {
+            $entries[] = ['file' => $file, 'tipo' => $tipo, 'field' => $field . '.' . $i];
+        }
+        return $entries;
+    }
+
+    private function validateFiles(array $entries, bool $allowEmpty = false): array
+    {
+        if (count($entries) > 10) {
+            $this->invalid([$entries[10]['field'] => 'Máximo 10 archivos por petición.']);
+        }
+        if (!$entries && !$allowEmpty) {
+            $this->invalid(['archivos.0' => 'Se requiere al menos un archivo.']);
+        }
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        foreach ($entries as &$entry) {
+            $file = $entry['file'];
+            $field = $entry['field'];
+            if (!is_array($file) || ($file['error'] ?? null) !== UPLOAD_ERR_OK
+                || !is_string($file['tmp_name'] ?? null) || !$this->isUploadedFile($file['tmp_name'])) {
+                $this->invalid([$field => 'La carga HTTP del archivo no es válida.']);
+            }
+            $size = filesize($file['tmp_name']);
+            if ($size === false || $size <= 0 || $size > self::MAX_BYTES) {
+                $this->invalid([$field => 'El archivo debe pesar entre 1 byte y 10 MB.']);
+            }
+            $mime = $finfo->file($file['tmp_name']);
+            if (!isset(self::EXTENSIONS[$mime]) || ($entry['tipo'] === 'foto' && $mime === 'application/pdf')) {
+                $this->invalid([$field => 'El tipo real del archivo no está permitido.']);
+            }
+            if (!is_string($file['name'] ?? null)) {
+                $this->invalid([$field => 'El nombre del archivo no es válido.']);
+            }
+            $entry['mime'] = $mime;
+            $entry['tamano'] = $size;
+            $entry['nombre_original'] = $this->safeName($file['name']);
+        }
+        unset($entry);
+        return $entries;
+    }
+
+    private function writeFiles(
+        int $idorden, string $etapa, array $entries, array $user, ?int $idinspeccion, array &$rutas
+    ): array {
+        $result = ['ids_evidencia' => [], 'rutas' => [], 'evidencias' => []];
+        if (!$entries) {
+            return $result;
+        }
+        $relative = 'storage/srv_evidencias/' . $idorden;
+        $directory = $this->projectRoot() . '/' . $relative;
+        if (!is_dir($directory) && !mkdir($directory, 0750, true) && !is_dir($directory)) {
+            throw new RuntimeException('No se pudo crear la carpeta de evidencias.', 500);
+        }
+        $root = realpath($this->projectRoot() . '/storage/srv_evidencias');
+        $directory = realpath($directory);
+        if ($root === false || $directory === false || !str_starts_with($directory, $root . DIRECTORY_SEPARATOR)) {
+            throw new RuntimeException('Carpeta de evidencias inválida.', 500);
+        }
+        foreach ($entries as $entry) {
+            do {
+                $name = bin2hex(random_bytes(16)) . '.' . self::EXTENSIONS[$entry['mime']];
+                $path = $directory . '/' . $name;
+            } while (file_exists($path) || is_link($path));
+            if (!$this->moveUploadedFile($entry['file']['tmp_name'], $path)) {
+                throw new RuntimeException('No se pudo guardar una evidencia.', 500);
+            }
+            $rutas[] = $path;
+            $result['rutas'][] = $path;
+            if (!chmod($path, 0640)) {
+                throw new RuntimeException('No se pudieron proteger los permisos de la evidencia.', 500);
+            }
+            $id = $this->evidenciaModel->create($idorden, [
+                'etapa' => $etapa, 'tipo_archivo' => $entry['tipo'], 'idinspeccion' => $idinspeccion,
+                'ruta' => $relative . '/' . $name, 'nombre_original' => $entry['nombre_original'],
+                'mime' => $entry['mime'], 'tamano' => $entry['tamano'],
+            ], (int)$user['id']);
+            $this->persisted($id);
+            $result['ids_evidencia'][] = $id;
+            $result['evidencias'][] = ['idevidencia' => $id, 'nombre_original' => $entry['nombre_original']];
+        }
+        return $result;
+    }
+
+    private function validateContext(int $idorden, string $etapa, string $tipo, ?int $idinspeccion): void
+    {
+        if (!in_array($etapa, ['inspeccion', 'avance', 'calidad', 'cierre'], true)) {
+            $this->invalid(['etapa' => 'Etapa de evidencia inválida.']);
+        }
+        if (!in_array($tipo, ['foto', 'pdi', 'documento'], true)) {
+            $this->invalid(['tipo_archivo' => 'Tipo de evidencia inválido.']);
+        }
+        if ($tipo === 'pdi' && ($etapa !== 'calidad' || $idinspeccion === null)) {
+            $this->invalid(['idinspeccion' => 'El PDI debe pertenecer a un dictamen de calidad.']);
+        }
+        if ($idinspeccion !== null) {
+            $inspection = $this->inspeccionModel->get($idorden, $idinspeccion);
+            if (!$inspection || !in_array($etapa, ['inspeccion', 'calidad'], true)
+                || $inspection['tipo'] !== ($etapa === 'inspeccion' ? 'inicial' : 'calidad')) {
+                $this->invalid(['idinspeccion' => 'La inspección no corresponde a la OT y etapa.']);
+            }
+        }
+    }
+
+    private function visibleOrder(int $idorden, array $user, bool $lock = false): array
+    {
+        $order = $lock ? $this->ordenModel->getForUpdate($idorden) : $this->ordenModel->get($idorden);
+        if (!$order || !$this->policy->canView($user, $order)) {
+            throw new Exception('Orden no encontrada.', 404);
+        }
+        return $order;
+    }
+
+    private function writableOrder(int $idorden, array $user, string $permission): void
+    {
+        $order = $this->visibleOrder($idorden, $user, true);
+        $this->permission($user, $permission);
+        if (Srv_estatusEnum::from($order['estatus'])->isFinal()) {
+            throw new Exception('No se pueden agregar evidencias a esta orden.', 409);
+        }
+    }
+
+    private function permission(array $user, string $permission): void
+    {
+        if (!$this->policy->can($user, $permission)) {
+            throw new Exception('No tienes permiso para esta acción.', 403);
+        }
+    }
+
+    private function safeName(string $name): string
+    {
+        $name = mb_convert_encoding($name, 'UTF-8', 'UTF-8');
+        $name = basename(str_replace('\\', '/', $name));
+        $name = preg_replace('/\p{C}/u', '', $name);
+        $name = trim(str_replace(['"', ':', ';'], '_', $name), " .\t\n\r\0\x0B");
+        return mb_substr($name === '' ? 'archivo' : $name, 0, 255, 'UTF-8');
+    }
+
+    protected function projectRoot(): string
+    {
+        return dirname(__DIR__);
+    }
+
+    /** Punto de sustitución para comprobar las cabeceras en CLI. */
+    protected function sendDownloadHeader(string $header): void
+    {
+        header($header);
+    }
+
+    // Puntos de sustitución para pruebas CLI; producción siempre usa la carga HTTP nativa.
+    protected function isUploadedFile(string $path): bool
+    {
+        return is_uploaded_file($path);
+    }
+
+    protected function moveUploadedFile(string $source, string $destination): bool
+    {
+        return move_uploaded_file($source, $destination);
+    }
+
+    private function flow(): Srv_flujoService
+    {
+        return $this->workflow ??= new Srv_flujoService(
+            $this->ordenModel, null, $this->inspeccionModel, $this->evidenciaModel, $this->policy
+        );
+    }
+
+    private function persisted(mixed $result): void
+    {
+        if (!$result) {
+            throw new RuntimeException('No se pudo persistir la evidencia.', 500);
+        }
+    }
+
+    private function invalid(array $errors): never
+    {
+        throw new InvalidArgumentException(json_encode($errors, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 422);
+    }
+}
