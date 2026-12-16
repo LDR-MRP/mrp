@@ -255,9 +255,7 @@ async function generarPdfPedido(pedido,detalles) {
 
             const descripcionModelo =
                 [
-                    detalle.marca,
-                    detalle.version,
-                    detalle.anio
+                    detalle.marca
                 ]
                     .filter(Boolean)
                     .join(" · ");
@@ -293,6 +291,14 @@ async function generarPdfPedido(pedido,detalles) {
                                 margin:[0, 3, 0, 0]
                             }
                             : {},
+
+                        {
+                            text: `Color solicitado: ${String(detalle.nombre_color || detalle.color_solicitado || detalle.color || 'No especificado')}`,
+                            fontSize: 8,
+                            bold: true,
+                            color: '#344054',
+                            margin: [0, 4, 0, 0]
+                        },
 
                         detalle.clave_modelo
                             ? {
@@ -661,7 +667,7 @@ async function generarPdfPedido(pedido,detalles) {
                                 style:"sectionTitle"
                             },
 
-                            crearFilaInfoPdf("Nombre",distribuidor),
+                            // crearFilaInfoPdf("Nombre",distribuidor),
 
                             crearFilaInfoPdf(
                                 "Clave",
@@ -671,8 +677,8 @@ async function generarPdfPedido(pedido,detalles) {
                             ),
 
                             crearFilaInfoPdf(
-                                "Solicitante",
-                                solicitante
+                                "Razón Social",
+                                pedido.razon_social
                             ),
 
                             pedido.correo_usuario
@@ -844,6 +850,7 @@ async function generarPdfPedido(pedido,detalles) {
 
                                 crearFilaTotalPdf("Subtotal",pedido.subtotal),
                                 crearFilaTotalPdf("Descuento",pedido.descuento),
+                                crearFilaTotalPdf("Publicidad (IVA incluido en total)", detalles.reduce((sum,d)=>sum+Number(d.fondo_publicidad_total||0),0)),
                                 crearFilaTotalPdf("IVA",pedido.iva),
                                 [
 

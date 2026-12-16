@@ -23,6 +23,15 @@ let spanBtnText = null;
 // Ejes, Suspensión, Llantas, Frenos, Seguridad, Electricidad, Combustible,
 // Dirección, Equipamiento, Batería, Carrocería) — no requiere traducción.
 
+// Las subpestañas (DATOS GENERALES, ESPECIFICACIONES, CERTIFICACIONES, HISTORIAL,
+// FICHA TÉCNICA) solo se muestran al crear o editar una configuración; en el
+// LISTADO permanecen ocultas.
+function mostrarSubtabs(mostrar) {
+  document.querySelectorAll("#nav-tab li.tab-hija").forEach(function (li) {
+    li.classList.toggle("d-none", !mostrar);
+  });
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   divLoading = document.querySelector("#divLoading");
   formConfiguraciones = document.querySelector("#formConfiguraciones");
@@ -86,6 +95,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { data: "tipo_origen_label" },
       { data: "nombre_unidad" },
       { data: "nombre_comercial" },
+      { data: "sku_label" },
       { data: "clave_vehicular" },
       { data: "motor_label" },
       { data: "transmision_label" },
@@ -97,6 +107,7 @@ document.addEventListener("DOMContentLoaded", function () {
     autoWidth: false,
     destroy: true,
     pageLength: 10,
+    order: [], // respeta el orden del servidor: última configuración primero
   });
 
   // --------------------------------------------------------------
@@ -105,11 +116,17 @@ document.addEventListener("DOMContentLoaded", function () {
   cargarSelectSegmentos();
   cargarSelectMotores();
   cargarSelectTransmisiones();
+  cargarSelectTiposVehiculoVin();
+  cargarSelectTiposMotorVin();
 
   if (segmentoSelect) {
     segmentoSelect.addEventListener("change", function () {
       cargarSelectModelos(this.value, null);
     });
+  }
+
+  if (sublineaSelect) {
+    sublineaSelect.addEventListener("change", fntTogglePasoDiferencial);
   }
 
   // --------------------------------------------------------------
@@ -144,19 +161,24 @@ document.addEventListener("DOMContentLoaded", function () {
   if (btnNuevaConfiguracion) {
     btnNuevaConfiguracion.addEventListener("click", function () {
       resetForm();
+      mostrarSubtabs(true);
       if (firstTab) firstTab.show();
     });
   }
 
   function resetForm() {
+    mostrarSubtabs(false);
     if (tabNuevo) tabNuevo.textContent = "DATOS GENERALES";
     if (spanBtnText) spanBtnText.textContent = "REGISTRAR";
     if (idConfiguracionInput) idConfiguracionInput.value = "0";
     if (formConfiguraciones) formConfiguraciones.reset();
+    cargarSelectTiposVehiculoVin("");
+    cargarSelectTiposMotorVin("");
     if (sublineaSelect) {
       sublineaSelect.innerHTML = '<option value="">--Seleccione un segmento--</option>';
       sublineaSelect.disabled = true;
     }
+    fntTogglePasoDiferencial();
     deshabilitarTabsHijas();
   }
 
@@ -177,6 +199,10 @@ document.addEventListener("DOMContentLoaded", function () {
     if (progresoWrapperEl) progresoWrapperEl.style.display = "none";
     if (stepperConfiguracionEl) stepperConfiguracionEl.innerHTML = "";
     if (progresoEstadoBadgeEl) progresoEstadoBadgeEl.innerHTML = "";
+    let nomUnidadEl = document.querySelector("#progresoNombreUnidad");
+    if (nomUnidadEl) nomUnidadEl.textContent = "";
+    let nomUnidadWrap = document.querySelector("#progresoNombreUnidadWrap");
+    if (nomUnidadWrap) nomUnidadWrap.style.setProperty("display", "none", "important");
   }
 
   function habilitarTabsHijas(idConfiguracion) {
@@ -317,14 +343,28 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   if (formCertificaciones) {
+    formCertificaciones.addEventListener("change", function (e) {
+      if (!e.target.classList.contains("chk-obligatoria")) return;
+      if (e.target.checked) return;
+
+      let tr = e.target.closest("tr");
+      if (!tr) return;
+
+      let selEstado = tr.querySelector(".sel-estado-cert");
+      if (selEstado) selEstado.value = "NO_APLICA";
+    });
+
     formCertificaciones.addEventListener("submit", function (e) {
       e.preventDefault();
       if (divLoading) divLoading.style.display = "flex";
 
       let certificaciones = [];
+      let formData = new FormData();
+
       document.querySelectorAll("#bodyCertificacionesForm tr").forEach(function (tr) {
+        let idCertificacion = tr.dataset.idCertificacion;
         certificaciones.push({
-          id_certificacion: tr.dataset.idCertificacion,
+          id_certificacion: idCertificacion,
           obligatoria: tr.querySelector(".chk-obligatoria").checked ? 1 : 0,
           estado: tr.querySelector(".sel-estado-cert").value,
           numero_certificado: tr.querySelector(".txt-numero-cert").value,
@@ -333,17 +373,20 @@ document.addEventListener("DOMContentLoaded", function () {
           fecha_vencimiento: tr.querySelector(".fecha-vencimiento-cert").value,
           observaciones: tr.querySelector(".txt-observaciones-cert").value,
         });
+
+        let inpArchivo = tr.querySelector(".inp-archivo-cert");
+        if (inpArchivo && inpArchivo.files && inpArchivo.files[0]) {
+          formData.append("archivo_" + idCertificacion, inpArchivo.files[0]);
+        }
       });
 
       let request = new XMLHttpRequest();
       let ajaxUrl = base_url + "/Ing_configuraciones/setCertificaciones";
-      let params = new URLSearchParams();
-      params.append("id_configuracion", idConfiguracionInput.value);
-      params.append("certificaciones", JSON.stringify(certificaciones));
+      formData.append("id_configuracion", idConfiguracionInput.value);
+      formData.append("certificaciones", JSON.stringify(certificaciones));
 
       request.open("POST", ajaxUrl, true);
-      request.setRequestHeader("Content-type", "application/x-www-form-urlencoded");
-      request.send(params.toString());
+      request.send(formData);
 
       request.onreadystatechange = function () {
         if (request.readyState !== 4) return;
@@ -356,6 +399,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (objData.status) {
           Swal.fire("¡Operación exitosa!", objData.msg, "success");
           if (idConfiguracionInput && idConfiguracionInput.value) {
+            cargarCertificaciones(idConfiguracionInput.value);
             cargarHistorial(idConfiguracionInput.value);
             cargarFichaTecnica(idConfiguracionInput.value);
             cargarProgreso(idConfiguracionInput.value);
@@ -388,6 +432,7 @@ function cargarSelectModelos(idLinea, idSublineaSeleccionada) {
   if (!idLinea) {
     sublineaSelect.innerHTML = '<option value="">--Seleccione un segmento--</option>';
     sublineaSelect.disabled = true;
+    fntTogglePasoDiferencial();
     return;
   }
 
@@ -400,7 +445,7 @@ function cargarSelectModelos(idLinea, idSublineaSeleccionada) {
     let html = '<option value="">--Seleccione--</option>';
     arrData.forEach(function (row) {
       if (row.estado == 2) {
-        html += '<option value="' + row.idsublineaproducto + '">' + row.descripcion + "</option>";
+        html += '<option value="' + row.idsublineaproducto + '" data-cve="' + String(row.cve_sublinea_producto || "").toUpperCase() + '">' + row.descripcion + "</option>";
       }
     });
     sublineaSelect.innerHTML = html;
@@ -408,7 +453,25 @@ function cargarSelectModelos(idLinea, idSublineaSeleccionada) {
     if (idSublineaSeleccionada) {
       sublineaSelect.value = idSublineaSeleccionada;
     }
+    fntTogglePasoDiferencial();
   };
+}
+
+// PASO DIFERENCIAL (16-oct-2026): solo para el modelo HEAVY DUTY TRUCK
+// (clave de sublínea HDT). Se muestra al final del formulario, es
+// obligatorio y no entra al SKU. En otros modelos se oculta y se
+// deshabilita para que no se envíe.
+const CVE_SUBLINEA_PASO_DIFERENCIAL = "HDT";
+
+function fntTogglePasoDiferencial() {
+  const row = document.querySelector("#rowPasoDiferencial");
+  const input = document.querySelector("#paso-diferencial-input");
+  if (!row || !input) return;
+  const opt = sublineaSelect && sublineaSelect.selectedOptions ? sublineaSelect.selectedOptions[0] : null;
+  const aplica = !!opt && (opt.dataset.cve || "") === CVE_SUBLINEA_PASO_DIFERENCIAL;
+  row.style.display = aplica ? "" : "none";
+  input.disabled = !aplica;
+  input.required = aplica;
 }
 
 function cargarSelectMotores() {
@@ -435,6 +498,49 @@ function cargarSelectTransmisiones() {
       sel.innerHTML = request.responseText;
     }
   };
+}
+
+// Catálogos del glosario VIN que se eligen en la configuración:
+//  - tipo de vehículo (posición 4, cat_vin_tipo_vehiculo)
+//  - tipo de motor / combustible (posición 6, cat_vin_tipo_motor; su clave entra al SKU)
+// Solo se listan los activos; al editar, si la configuración tiene uno
+// inactivo se agrega como opción para no perderlo.
+let catalogosVin = {};
+function cargarCatalogoVin(selector, endpoint, idCampo, valorSeleccionado, textoExtra) {
+  let sel = document.querySelector(selector);
+  if (!sel) return;
+  let pintar = function () {
+    let html = '<option value="">--Seleccione--</option>';
+    (catalogosVin[endpoint] || []).forEach(function (t) {
+      let activo = String(t.estado) === "1";
+      if (!activo && String(t[idCampo]) !== String(valorSeleccionado || "")) return;
+      let txt = t.caracter + " · " + t.descripcion + (textoExtra ? textoExtra(t) : "") +
+        (t.estatus_repuve === "PROPUESTA" ? " · Propuesta" : "") + (activo ? "" : " (inactivo)");
+      html += '<option value="' + t[idCampo] + '">' + txt.replace(/</g, "&lt;") + "</option>";
+    });
+    sel.innerHTML = html;
+    sel.value = valorSeleccionado || "";
+  };
+  if (catalogosVin[endpoint]) return pintar();
+  let request = new XMLHttpRequest();
+  request.open("GET", base_url + "/Ing_configuraciones/" + endpoint, true);
+  request.send();
+  request.onreadystatechange = function () {
+    if (request.readyState === 4 && request.status === 200) {
+      try { catalogosVin[endpoint] = JSON.parse(request.responseText) || []; } catch (e) { catalogosVin[endpoint] = []; }
+      pintar();
+    }
+  };
+}
+
+function cargarSelectTiposVehiculoVin(valorSeleccionado) {
+  cargarCatalogoVin("#id-tipo-vehiculo-vin-select", "getSelectTiposVehiculoVin", "id_tipo_vehiculo", valorSeleccionado);
+}
+
+function cargarSelectTiposMotorVin(valorSeleccionado) {
+  cargarCatalogoVin("#id-tipo-motor-vin-select", "getSelectTiposMotorVin", "id_tipo_motor", valorSeleccionado, function (t) {
+    return t.clave_sku ? " (" + t.clave_sku + ")" : " (sin clave SKU)";
+  });
 }
 
 // ------------------------------------------------------------------------
@@ -525,6 +631,12 @@ function renderCertificaciones(arrData) {
       '<td><input type="date" class="form-control fecha-inicio-cert" value="' + (row.fecha_inicio || "") + '"></td>' +
       '<td><input type="date" class="form-control fecha-vencimiento-cert" value="' + (row.fecha_vencimiento || "") + '"></td>' +
       '<td><input type="text" class="form-control txt-observaciones-cert" value="' + (row.observaciones || "") + '"></td>' +
+      '<td>' +
+      (row.archivo
+        ? '<a href="' + base_url + '/Assets/uploads/ing_certificaciones/' + row.archivo + '" target="_blank" class="btn btn-sm btn-soft-success mb-1" title="Ver archivo adjunto"><i class="ri-file-text-fill align-bottom"></i> Ver</a><br>'
+        : "") +
+      '<input type="file" class="form-control form-control-sm inp-archivo-cert" accept=".pdf,.jpg,.jpeg,.png">' +
+      "</td>" +
       "</tr>";
   });
 
@@ -593,6 +705,7 @@ function setDisplay(selector, display) {
 }
 
 function fntEditInfo(idConfiguracion) {
+  mostrarSubtabs(true);
   if (tabNuevo) tabNuevo.textContent = "ACTUALIZAR";
   if (spanBtnText) spanBtnText.textContent = "ACTUALIZAR";
 
@@ -624,10 +737,14 @@ function fntEditInfo(idConfiguracion) {
     setFieldValue("#nombre-comercial-input", d.nombre_comercial || "");
     setFieldValue("#clave-vehicular-input", d.clave_vehicular || "");
     setFieldValue("#codigo-modelo-input", d.codigo_modelo || "");
-    setFieldValue("#combustible-input", d.combustible || "");
+    // Combustible = tipo de motor del glosario VIN (el código del SKU lo pone el servidor)
+    cargarSelectTiposMotorVin(d.id_tipo_motor_vin || "");
     setFieldValue("#peso-bruto-input", d.peso_bruto || "");
+    cargarSelectTiposVehiculoVin(d.id_tipo_vehiculo_vin || "");
     setFieldValue("#nivel-emisiones-input", d.nivel_emisiones || "");
     setFieldValue("#version-input", d.version || "");
+    setFieldValue("#version-unidad-input", d.version_unidad || "");
+    setFieldValue("#paso-diferencial-input", d.paso_diferencial || "");
 
     cargarSelectModelos(d.idlineaproducto, d.id_sublineaproducto);
 
@@ -736,7 +853,7 @@ function renderFichaTecnica(objData) {
   html += c.estado_label;
   html += "</div>";
 
-  if (c.estado === "AUTORIZADO") {
+  if (c.estado === "AUTORIZADO" || c.inv_cve_articulo) {
     html += '<div class="card border-0 shadow-sm mb-3">';
     html += '<div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">';
     if (c.inv_cve_articulo) {
@@ -745,13 +862,17 @@ function renderFichaTecnica(objData) {
       html +=
         '<span class="text-muted">SKU: <strong>' +
         c.inv_cve_articulo +
-        '</strong> — los VIN de las unidades físicas se generan desde el módulo VIN.</span>';
+        '</strong> — los NIV de las unidades físicas se generan desde el módulo VIN/NIV.</span>';
       html += '</div>';
+      html +=
+        '<button type="button" class="btn btn-warning btn-label" onclick="actualizarSku(' +
+        c.id_configuracion +
+        ')"><i class="ri-refresh-line label-icon align-middle fs-16 me-2"></i>Actualizar SKU</button>';
     } else {
       html += '<div>';
       html += '<h6 class="mb-1">Alta en inventario</h6>';
       html +=
-        '<span class="text-muted">Crea el artículo (SKU) en inventario para poder generar después los VIN de las unidades físicas.</span>';
+        '<span class="text-muted">Crea el artículo (SKU) en inventario para poder generar después los NIV de las unidades físicas.</span>';
       html += '</div>';
       html +=
         '<button type="button" class="btn btn-primary btn-label" onclick="darDeAltaInventario(' +
@@ -772,10 +893,13 @@ function renderFichaTecnica(objData) {
   html += fichaFila("Nombre comercial", c.nombre_comercial);
   html += fichaFila("Código de modelo", c.codigo_modelo);
   html += fichaFila("Clave vehicular", c.clave_vehicular);
-  html += fichaFila("Combustible", c.combustible);
+  html += fichaFila("Tipo de motor / combustible", c.tipo_motor_vin ? c.tipo_motor_vin_caracter + " · " + c.tipo_motor_vin + (c.combustible ? " (" + c.combustible + ")" : "") : c.combustible);
   html += fichaFila("Peso bruto vehicular", c.peso_bruto, "kg");
+  html += fichaFila("Tipo de vehículo (NIV)", c.tipo_vehiculo_vin ? c.tipo_vehiculo_vin_caracter + " · " + c.tipo_vehiculo_vin : "");
   html += fichaFila("Nivel de emisiones", c.nivel_emisiones);
-  html += fichaFila("Versión", c.version);
+  html += fichaFila("Configuración", c.version);
+  html += fichaFila("Versión", c.version_unidad);
+  if (c.paso_diferencial) html += fichaFila("Paso diferencial", c.paso_diferencial);
   html += "</table></div></div></div>";
 
   // MOTOR
@@ -875,10 +999,64 @@ function renderFichaTecnica(objData) {
   cont.innerHTML = html;
 }
 
+// Recalcula el SKU con los datos actuales de la configuración (incluye tipo de
+// transmisión y configuración). Primero muestra el cambio y pide confirmación.
+function actualizarSku(idConfiguracion) {
+  function llamar(confirmar, callback) {
+    if (divLoading) divLoading.style.display = "flex";
+    let request = new XMLHttpRequest();
+    request.open("POST", base_url + "/Ing_configuraciones/setActualizarSku", true);
+    request.setRequestHeader("Content-type", "application/x-www-form-urlencoded");
+    request.send("id_configuracion=" + idConfiguracion + "&confirmar=" + (confirmar ? 1 : 0));
+    request.onreadystatechange = function () {
+      if (request.readyState !== 4) return;
+      if (divLoading) divLoading.style.display = "none";
+      if (request.status !== 200) {
+        Swal.fire("Error", "Ocurrió un error en el servidor.", "error");
+        return;
+      }
+      callback(JSON.parse(request.responseText));
+    };
+  }
+
+  llamar(false, function (objData) {
+    if (!objData.status) {
+      Swal.fire("Atención", objData.msg, "warning");
+      return;
+    }
+    if (!objData.cambia) {
+      Swal.fire("Sin cambios", "El SKU y la descripción ya están actualizados (" + objData.actual + ").", "info");
+      return;
+    }
+    Swal.fire({
+      title: "Actualizar SKU",
+      html:
+        "SKU actual: <strong>" + objData.actual + "</strong><br>SKU nuevo: <strong>" + objData.nuevo + "</strong>" +
+        "<br><br>Descripción actual: <strong>" + objData.desc_actual + "</strong><br>Descripción nueva: <strong>" + objData.desc_nueva + "</strong>" +
+        "<br><br>Se actualizarán el SKU y la descripción del artículo en inventario. ¿Continuar?",
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Actualizar",
+      cancelButtonText: "Cancelar",
+    }).then((result) => {
+      if (!result.isConfirmed) return;
+      llamar(true, function (resp) {
+        if (resp.status) {
+          Swal.fire("¡Operación exitosa!", resp.msg + " SKU: " + resp.nuevo, "success").then(() => {
+            cargarFichaTecnica(idConfiguracion);
+          });
+        } else {
+          Swal.fire("Atención", resp.msg, "warning");
+        }
+      });
+    });
+  });
+}
+
 function darDeAltaInventario(idConfiguracion) {
   Swal.fire({
     title: "Dar de alta en inventario",
-    text: "El SKU se genera automáticamente a partir de las especificaciones de esta configuración (segmento, modelo, nombre de unidad, origen, carrocería, versión y combustible). ¿Continuar?",
+    text: "El SKU se genera automáticamente a partir de las especificaciones de esta configuración (segmento, nombre de unidad, modelo, origen, combustible, tipo de transmisión, configuración y versión). ¿Continuar?",
     icon: "question",
     showCancelButton: true,
     confirmButtonText: "Dar de alta",
@@ -926,6 +1104,26 @@ const ESTADO_STEPPER_MAP = {
   OBSOLETO: { icon: "ri-archive-line", css: "dark", label: "Obsoleto" },
 };
 
+// Nombre de la unidad (+ configuración 4X2/4X4 y versión) en la esquina derecha del
+// progreso, para que en Especificaciones/Certificaciones sepan qué unidad están editando.
+function pintarNombreUnidad() {
+  let el = document.querySelector("#progresoNombreUnidad");
+  if (!el) return;
+  let val = function (sel) {
+    let i = document.querySelector(sel);
+    return i ? String(i.value || "").trim() : "";
+  };
+  let partes = [val("#nombre-unidad-input"), val("#version-input"), val("#version-unidad-input")].filter(function (p) {
+    return p !== "";
+  });
+  el.textContent = partes.join(" · ");
+  let wrap = document.querySelector("#progresoNombreUnidadWrap");
+  if (wrap) {
+    if (partes.length) wrap.style.setProperty("display", "flex", "important");
+    else wrap.style.setProperty("display", "none", "important");
+  }
+}
+
 function cargarProgreso(idConfiguracion) {
   if (progresoWrapperEl) progresoWrapperEl.style.display = "block";
 
@@ -963,6 +1161,7 @@ function stepperNodo(opts) {
 function renderProgreso(objData) {
   if (!stepperConfiguracionEl) return;
   if (progresoEstadoBadgeEl) progresoEstadoBadgeEl.innerHTML = objData.estado_label || "";
+  pintarNombreUnidad();
 
   let datos = objData.datos_generales || {};
   let specs = objData.especificaciones || {};

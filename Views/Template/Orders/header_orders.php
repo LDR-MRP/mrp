@@ -27,11 +27,11 @@ $esVistaPublica = in_array($pageName, ['login', 'restablecer-password'], true);
 
     <title><?= htmlspecialchars($data['page_tag'] ?? 'Portal de Pedidos - LDR Solutions', ENT_QUOTES, 'UTF-8'); ?></title>
 
-    <link rel="stylesheet" href="<?= media(); ?>/Orders/styles.css">
+    <link rel="stylesheet" href="<?= media(); ?>/Orders/styles.css?v=1.5.0.4">
 
     <?php if (!empty($data['page_styles']) && is_array($data['page_styles'])): ?>
         <?php foreach ($data['page_styles'] as $style): ?>
-            <link rel="stylesheet" href="<?= media(); ?>/<?= $style; ?>">
+            <link rel="stylesheet" href="<?= media(); ?>/<?= $style; ?>?v=1.4.5.4">
         <?php endforeach; ?>
     <?php endif; ?>
 
@@ -41,6 +41,53 @@ $esVistaPublica = in_array($pageName, ['login', 'restablecer-password'], true);
 <body class="page-<?= htmlspecialchars($pageName, ENT_QUOTES, 'UTF-8'); ?>">
 
     <header class="top-header">
+
+
+    <div
+    class="order-edit-mode-banner"
+    id="orderEditModeBanner"
+    
+>
+    <div class="container order-edit-mode-content">
+
+        <div class="order-edit-mode-info">
+
+            <span class="order-edit-mode-icon">
+                <i class="ri-edit-2-line"></i>
+            </span>
+
+            <div>
+                <small>Modo edición activo</small>
+
+                <strong id="orderEditModeText">Editando pedido</strong>
+            </div>
+
+        </div>
+
+
+        <div class="order-edit-mode-actions">
+
+            <a href="#" id="btnReturnEditOrder" class="btn btn-light btn-small">
+                <i class="ri-arrow-go-back-line"></i>
+                Volver al pedido
+            </a>
+
+            <button
+                type="button"
+                class="btn btn-outline btn-small"
+                id="btnExitEditMode">
+                <i class="ri-close-line"></i>
+                Salir de edición
+            </button>
+
+        </div>
+
+    </div>
+</div>
+
+
+
+
         <div class="container header-content">
 
             <a href="<?= $portalAutenticado ? base_url() . '/orders/home' : base_url() . '/orders/login'; ?>" class="logo">

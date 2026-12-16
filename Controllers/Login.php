@@ -15,11 +15,14 @@ class Login extends Controllers
 
 	public function __construct()
 	{
-		session_start();
+		if (session_status() === PHP_SESSION_NONE) {
+			session_start();
+		}
+
 		$raw = $_GET['numerocolaborador'] ?? '';
 		$raw = trim((string)$raw);
 
-		if (isset($_SESSION['login']) && $raw === '') {
+		if (!empty($_SESSION['login']) && $raw === '') {
 			header('Location: ' . base_url() . '/dashboard');
 			die();
 		}
@@ -121,14 +124,18 @@ class Login extends Controllers
 					$arrResponse = array('status' => false, 'msg' => 'El usuario se encuentra inactivo. Contacte al administrador.');
 				} else {
 					$requestUser = $this->model->loginUser($strUsuario, $strPassword);
+
+				
 					$arrData = $requestUser;
-					if ($arrData['status'] == 1) {
+					if ($arrData['status'] == 1) { 
 						$_SESSION['idUser'] = $arrData['idusuario'];
 						$_SESSION['login'] = true;
 						$_SESSION['avatar_file'] = $arrData['avatar_file'];
 						$_SESSION['rolid'] = $arrData['rolid'];
 
 						$arrData = $this->model->sessionLogin($_SESSION['idUser']);
+
+				
 
 						$evento = 'Inicio de Sesión';
 						$ip = $_SERVER['REMOTE_ADDR'];
@@ -182,7 +189,7 @@ class Login extends Controllers
 
 			// 	dep($_POST);
 			// exit; 
-			error_reporting(0);
+			// error_reporting(0);
 			$correos_copias = "carlos.cruz@ldrsolutions.com.mx";
 
 			if (empty($_POST['txtEmailReset'])) {
@@ -320,6 +327,7 @@ class Login extends Controllers
 		// 1. Limpiar cookie de bloqueo si existía
 		if (isset($_COOKIE['mrp_forced_logout'])) {
 			setcookie('mrp_forced_logout', '', time() - 3600, '/', COOKIE_DOMAIN);
+			unset($_COOKIE['mrp_forced_logout']);
 		}
 
 		// 2. Intentar la sincronización SSO inmediatamente

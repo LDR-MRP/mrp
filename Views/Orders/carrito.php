@@ -100,7 +100,7 @@ $idusuarioAccesoPortal = (int) (
                     </div>
 
                     <div class="summary-row">
-                        <span>Subtotal estimado</span>
+                        <span>Base estimada sin IVA</span>
 
                         <strong id="subtotalEstimated">
                             $0.00
@@ -108,15 +108,17 @@ $idusuarioAccesoPortal = (int) (
                     </div>
 
                     <div class="summary-row">
-                        <span>IVA estimado</span>
+                        <span>IVA incluido (16 %)</span>
 
                         <strong id="ivaEstimated">
                             $0.00
                         </strong>
                     </div>
 
+                    <div class="summary-row"><span>Publicidad incluida en el total (con IVA)</span><strong id="fondoPublicidadEstimated">$0.00</strong></div>
+
                     <div class="summary-row summary-row-total">
-                        <span>Total estimado</span>
+                        <span>Total estimado (IVA incluido)</span>
 
                         <strong id="totalEstimated">
                             $0.00
@@ -136,6 +138,7 @@ $idusuarioAccesoPortal = (int) (
                     <input
                         type="date"
                         id="orderRequiredDate"
+                            min="<?= (new DateTimeImmutable('now', new DateTimeZone('America/Mexico_City')))->format('Y-m-d') ?>"
                         class="form-control"
                     >
 
@@ -153,6 +156,7 @@ $idusuarioAccesoPortal = (int) (
                     <input
                         type="month"
                         id="orderMonth"
+                            min="<?= (new DateTimeImmutable('now', new DateTimeZone('America/Mexico_City')))->format('Y-m') ?>"
                         class="form-control"
                     >
                 </div>

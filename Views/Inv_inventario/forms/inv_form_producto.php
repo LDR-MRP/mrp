@@ -2,39 +2,48 @@
     <input type="hidden" id="idinventario" name="idinventario">
     <div class="container d-flex justify-content-center align-items-center p-3 mb-3 rounded">
 
-        <!-- PRODUCTO -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <!-- PRODUCTO: el alta la hace Ingeniería. Solo se muestra al EDITAR un producto existente -->
+        <div class="col form-check d-flex align-items-center d-none" id="wrapTipoProducto">
             <input class="form-check-input" type="radio"
-                name="tipo_elemento" id="producto" value="P" checked>
-            <label class="form-label fw-semibold ms-2" for="producto">
+                name="tipo_elemento" id="producto" value="P">
+            <label class="form-label fw-semibold ms-2 mb-0" for="producto">
                 PRODUCTO
             </label>
         </div>
 
         <!-- COMPONENTE -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <div class="col form-check d-flex align-items-center">
             <input class="form-check-input" type="radio"
-                name="tipo_elemento" id="componente" value="C">
-            <label class="form-label fw-semibold ms-2" for="componente">
+                name="tipo_elemento" id="componente" value="C" checked>
+            <label class="form-label fw-semibold ms-2 mb-0" for="componente">
                 COMPONENTE
             </label>
         </div>
 
         <!-- HERRAMIENTA -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <div class="col form-check d-flex align-items-center">
             <input class="form-check-input" type="radio"
                 name="tipo_elemento" id="herramienta" value="H">
-            <label class="form-label fw-semibold ms-2" for="herramienta">
+            <label class="form-label fw-semibold ms-2 mb-0" for="herramienta">
                 HERRAMIENTA
             </label>
         </div>
 
         <!-- REFACCIÓN  -->
-        <div class="col-md-3 form-check d-flex align-items-center">
+        <div class="col form-check d-flex align-items-center">
             <input class="form-check-input" type="radio"
                 name="tipo_elemento" id="refaccion" value="R">
-            <label class="form-label fw-semibold ms-2" for="refaccion">
+            <label class="form-label fw-semibold ms-2 mb-0" for="refaccion">
                 REFACCION
+            </label>
+        </div>
+
+        <!-- INSUMO -->
+        <div class="col form-check d-flex align-items-center">
+            <input class="form-check-input" type="radio"
+                name="tipo_elemento" id="insumo" value="I">
+            <label class="form-label fw-semibold ms-2 mb-0" for="insumo">
+                INSUMO
             </label>
         </div>
     </div>
@@ -118,13 +127,13 @@
                 <div class="input-group has-validation mb-3">
                     <span class="input-group-text" id="unidad-entrada-addon">Un. Ent.</span>
                     <select class="form-select" id="unidad_entrada" name="unidad_entrada"
-                        aria-describedby="unidad-entrada-addon" required>
-                        <option value="PIEZA">Pieza</option>
+                        aria-describedby="unidad-entrada-addon">
+                        <option value="">Sin unidad</option>
+                        <option value="PIEZA" selected>Pieza</option>
                         <option value="KILOGRAMO">Kilogramo</option>
                         <option value="LITRO">Litro</option>
                         <option value="CAJA">Caja</option>
                     </select>
-                    <div class="invalid-feedback">El campo estado es obligatorio</div>
                 </div>
             </div>
         </div>
@@ -136,13 +145,13 @@
                 <div class="input-group has-validation mb-3">
                     <span class="input-group-text" id="unidad-salida-addon">Un. Sal.</span>
                     <select class="form-select" id="unidad_salida" name="unidad_salida"
-                        aria-describedby="unidad-salida-addon" required>
-                        <option value="PIEZA">Pieza</option>
+                        aria-describedby="unidad-salida-addon">
+                        <option value="">Sin unidad</option>
+                        <option value="PIEZA" selected>Pieza</option>
                         <option value="KILOGRAMO">Kilogramo</option>
                         <option value="LITRO">Litro</option>
                         <option value="CAJA">Caja</option>
                     </select>
-                    <div class="invalid-feedback">El campo estado es obligatorio</div>
                 </div>
             </div>
         </div>
@@ -156,8 +165,7 @@
                     <input type="number" class="form-control"
                         placeholder="Ingresa el factor entre unidades" id="factor_unidades" step="0.000001"
                         min="0" name="factor_unidades"
-                        aria-describedby="factor-unidades-addon" required>
-                    <div class="invalid-feedback">El campo factor entre unidades es obligatorio</div>
+                        aria-describedby="factor-unidades-addon">
                 </div>
             </div>
         </div>
@@ -171,8 +179,8 @@
                     <input type="number" class="form-control"
                         placeholder="Ingresa el tiempo de surtido" id="tiempo_surtido" step="0.000001"
                         min="0" name="tiempo_surtido"
-                        aria-describedby="tiempo-surtido-addon" required>
-                    <div class="invalid-feedback">El campo tiempo de surtido es obligatorio</div>
+                        aria-describedby="tiempo-surtido-addon">
+                    
                 </div>
             </div>
         </div>
@@ -186,8 +194,8 @@
                     <input type="number" class="form-control"
                         placeholder="Ingresa el volumen" id="volumen" step="0.000001"
                         min="0" name="volumen"
-                        aria-describedby="volumen-addon" required>
-                    <div class="invalid-feedback">El campo volumen es obligatorio</div>
+                        aria-describedby="volumen-addon">
+                    
                 </div>
             </div>
         </div>
@@ -201,8 +209,8 @@
                     <input type="number" class="form-control"
                         placeholder="Ingresa el peso" id="peso" step="0.000001"
                         min="0" name="peso"
-                        aria-describedby="peso-addon" required>
-                    <div class="invalid-feedback">El campo peso es obligatorio</div>
+                        aria-describedby="peso-addon">
+                    
                 </div>
             </div>
         </div>
@@ -216,8 +224,8 @@
                     <input type="number" class="form-control"
                         placeholder="Ingresa la unidad de empaque" id="unidad_empaque" step="0.000001"
                         min="0" name="unidad_empaque"
-                        aria-describedby="unidad_empaque-addon" required>
-                    <div class="invalid-feedback">El campo unidad de empaque es obligatorio</div>
+                        aria-describedby="unidad_empaque-addon">
+                    
                 </div>
             </div>
         </div>
@@ -231,8 +239,8 @@
                     <input type="number" class="form-control"
                         placeholder="Ingresa el ultimo costo" id="ultimo_costo" step="0.000001"
                         min="0" name="ultimo_costo"
-                        aria-describedby="ultimo_costo-addon" required>
-                    <div class="invalid-feedback">El campo ultimo costo es obligatorio</div>
+                        aria-describedby="ultimo_costo-addon">
+                    
                 </div>
             </div>
         </div>

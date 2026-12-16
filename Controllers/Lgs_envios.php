@@ -1,20 +1,29 @@
 <?php
 
+if (!class_exists('Lgs_tarifaCalculator') && file_exists(__DIR__ . '/../Services/Lgs_tarifaCalculator.php')) {
+    require_once __DIR__ . '/../Services/Lgs_tarifaCalculator.php';
+}
+
 class Lgs_envios extends Controllers
 {
     use ApiResponser;
 
     private Lgs_enviosService $service;
+    private Lgs_enviosModel $enviosModel;
 
     public function __construct()
     {
         parent::__construct();
-        session_start();
-        
-        // Asumiendo que LGS_ENVIOS es la constante de permiso, se puede adaptar
-        // getPermisos(LGS_ENVIOS);
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (empty($_SESSION['login'])) {
+            header('Location: ' . base_url() . '/login');
+            die();
+        }
         
         $this->service = new Lgs_enviosService();
+        $this->enviosModel = new Lgs_enviosModel();
     }
 
     /**
@@ -47,11 +56,17 @@ class Lgs_envios extends Controllers
      */
     public function getEnvios(): void
     {
+        if (ob_get_length()) {
+            ob_clean();
+        }
+        header('Content-Type: application/json; charset=utf-8');
         try {
-            $data = $this->service->getAllEnvios();
+            $esPreEnvio = intval($_GET['es_preenvio'] ?? 0) === 1 ? 1 : 0;
+            $data = $this->service->getAllEnvios($esPreEnvio);
             echo json_encode($data, JSON_UNESCAPED_UNICODE);
             exit;
         } catch (Throwable $e) {
+            error_log("ERROR en Lgs_envios::getEnvios: " . $e->getMessage() . "\n" . $e->getTraceAsString());
             echo json_encode([]);
             exit;
         }
@@ -76,6 +91,34 @@ class Lgs_envios extends Controllers
      * URL: {{base_url}}/Lgs_envios/store
      */
     /**
+     * Endpoint AJAX para obtener las sedes de un distribuidor o cliente maestro.
+     * URL: {{base_url}}/Lgs_envios/getSedesByDistribuidor?id=XX&id_cliente=YY
+     */
+    public function getSedesByDistribuidor(): void
+    {
+        $idDistribuidor = intval($_GET['id'] ?? 0);
+        $idCliente      = intval($_GET['id_cliente'] ?? 0);
+        if ($idDistribuidor <= 0 && $idCliente <= 0) {
+            echo json_encode(['status' => false, 'data' => [], 'msg' => 'ID de distribuidor/cliente inválido']);
+            return;
+        }
+
+        $ubicModel = new Lgs_ubicacionesModel();
+        if ($idCliente > 0) {
+            if (class_exists('Lgs_clientesSyncService')) {
+                try {
+                    (new Lgs_clientesSyncService($ubicModel->getConexion()))->sincronizarCliente($idCliente);
+                } catch (Throwable $e) {
+                }
+            }
+            $sedes = $ubicModel->getSedesByCliente($idCliente);
+        } else {
+            $sedes = $ubicModel->getSedesByDistribuidor($idDistribuidor);
+        }
+        echo json_encode(['status' => true, 'data' => $sedes], JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
      * Endpoint AJAX para verificar si existen distancias conocidas para una secuencia de nodos.
      * Retorna si faltan distancias y cuáles son.
      * URL: {{base_url}}/Lgs_envios/verificarDistanciasRuta
@@ -97,8 +140,10 @@ class Lgs_envios extends Controllers
                 return;
             }
 
+            $modalidad = strtoupper($reqData['modalidad_calculo'] ?? $_POST['modalidad_calculo'] ?? 'ESCALONADO');
+            $tipoServicio = Lgs_tarifaCalculator::normalizarModoServicio($reqData['tipo_servicio'] ?? $_POST['tipo_servicio'] ?? 'AUTOMATICO');
             $model = new Lgs_enviosModel();
-            $result = $model->verificarDistanciasRuta($nodos);
+            $result = $model->verificarDistanciasRuta($nodos, null, $modalidad, $tipoServicio);
 
             echo $this->successResponse($result, "Verificación de distancias completada");
         } catch (Throwable $e) {
@@ -186,12 +231,38 @@ class Lgs_envios extends Controllers
                 return;
             }
 
-            // Validar que no haya tramos consecutivos con origen y destino idénticos
+            // Validar punto de partida (Punto 1)
+            $loc0 = intval($nodos[0]['id_ubicacion'] ?? 0);
+            $nom0 = trim($nodos[0]['destino_nombre_libre'] ?? '');
+            if ($loc0 <= 0 && empty($nom0)) {
+                echo $this->errorResponse("El Punto #1 (Punto de Partida / Carga) debe tener una ubicación del catálogo seleccionada o un nombre abierto.", 400);
+                return;
+            }
+
+            // Validar tramos
             for ($i = 1; $i < count($nodos); $i++) {
                 $locA = intval($nodos[$i - 1]['id_ubicacion'] ?? 0);
                 $locB = intval($nodos[$i]['id_ubicacion'] ?? 0);
                 if ($locA > 0 && $locB > 0 && $locA === $locB) {
                     echo $this->errorResponse("El Punto #" . ($i + 1) . " no puede ser la misma ubicación que el Punto #" . $i . ". Una ruta no puede tener tramos que salgan y lleguen al mismo punto.", 400);
+                    return;
+                }
+
+                $nomLibre = trim($nodos[$i]['destino_nombre_libre'] ?? '');
+                $kmTr = floatval($nodos[$i]['km_tramo'] ?? 0);
+                if ($locB <= 0 && empty($nomLibre)) {
+                    echo $this->errorResponse("El Punto #" . ($i + 1) . " debe tener una ubicación del catálogo seleccionada o un nombre de punto abierto.", 400);
+                    return;
+                }
+                if ($locB <= 0 && !empty($nomLibre) && $kmTr <= 0) {
+                    echo $this->errorResponse("El Punto #" . ($i + 1) . " (\"" . $nomLibre . "\") es un punto abierto y requiere indicar los kilómetros del tramo para el cálculo del flete.", 400);
+                    return;
+                }
+
+                // Si el punto anterior fue abierto, este tramo también requiere indicar KM manuales
+                $nomPrevLibre = trim($nodos[$i - 1]['destino_nombre_libre'] ?? '');
+                if ($locA <= 0 && !empty($nomPrevLibre) && $kmTr <= 0) {
+                    echo $this->errorResponse("El tramo desde el Punto #" . $i . " (\"" . $nomPrevLibre . "\") hacia el Punto #" . ($i + 1) . " requiere indicar los kilómetros del tramo.", 400);
                     return;
                 }
             }
@@ -206,26 +277,79 @@ class Lgs_envios extends Controllers
             $lastLoc  = intval($nodos[count($nodos) - 1]['id_ubicacion'] ?? 0);
             $lastFree = $nodos[count($nodos) - 1]['destino_nombre_libre'] ?? '';
 
+            $idTipoTraslado = intval($_POST['id_tipo_traslado'] ?? 0);
+            $idProveedor    = intval($_POST['id_proveedor'] ?? 0);
+            $defaultModalidad = 'ESCALONADO';
+            if ($idTipoTraslado === 1 || $idTipoTraslado === 3) {
+                if ($idProveedor > 0) {
+                    $stmtProv = $db->prepare("SELECT modalidad_envio_default, razon_social, nombre_comercial FROM prv_cat_proveedores WHERE id_proveedor = ?");
+                    $stmtProv->execute([$idProveedor]);
+                    $pRow = $stmtProv->fetch(PDO::FETCH_ASSOC);
+                    if ($pRow && !empty($pRow['modalidad_envio_default'])) {
+                        $defaultModalidad = strtoupper($pRow['modalidad_envio_default']);
+                    } else {
+                        $isTeromo = ($idProveedor === 1000000202);
+                        if ($pRow) {
+                            $pNom = strtoupper(($pRow['razon_social'] ?? '') . ' ' . ($pRow['nombre_comercial'] ?? ''));
+                            if (strpos($pNom, 'TEROMO') !== false) {
+                                $isTeromo = true;
+                            }
+                        }
+                        $defaultModalidad = $isTeromo ? 'ESCALONADO' : 'DIRECTO';
+                    }
+                } else {
+                    $defaultModalidad = 'DIRECTO';
+                }
+            }
+            $modalidadCalculo = in_array($_POST['modalidad_calculo'] ?? '', ['ESCALONADO', 'DIRECTO']) ? $_POST['modalidad_calculo'] : $defaultModalidad;
+
+            $esMontoAbierto     = intval($_POST['es_monto_abierto'] ?? 0);
+            $montoPactado       = ($esMontoAbierto === 1) ? floatval($_POST['monto_pactado'] ?? 0) : null;
+            $motivoMontoAbierto = ($esMontoAbierto === 1) ? htmlspecialchars(trim($_POST['motivo_monto_abierto'] ?? ''), ENT_QUOTES, 'UTF-8') : null;
+
+            if ($esMontoAbierto === 1) {
+                if ($montoPactado === null || $montoPactado <= 0) {
+                    echo $this->errorResponse("Para un envío con Monto Abierto, debe especificar un monto pactado mayor a cero.", 400);
+                    return;
+                }
+                if (empty($motivoMontoAbierto)) {
+                    echo $this->errorResponse("Para un envío con Monto Abierto, debe especificar la justificación o motivo del acuerdo comercial.", 400);
+                    return;
+                }
+            }
+
             $data = [
-                'id_tipo_traslado' => intval($_POST['id_tipo_traslado'] ?? 0),
+                'id_tipo_traslado' => $idTipoTraslado,
+                'tipo_servicio'    => in_array($_POST['tipo_servicio'] ?? '', ['AUTOMATICO', 'FORANEO', 'SLC', 'SLL']) ? $_POST['tipo_servicio'] : 'AUTOMATICO',
+                'modalidad_calculo'=> $modalidadCalculo,
+                'es_monto_abierto' => $esMontoAbierto,
+                'monto_pactado'    => $montoPactado,
+                'motivo_monto_abierto' => $motivoMontoAbierto,
                 'id_motivo'        => intval($_POST['id_motivo'] ?? 0),
-                'id_proveedor'     => intval($_POST['id_proveedor'] ?? 0),
-                'id_origen'        => $firstLoc > 0 ? $firstLoc : intval($_POST['id_origen'] ?? 0),
-                'id_destino'       => $lastLoc > 0 ? $lastLoc : intval($_POST['id_destino'] ?? 0),
+                'id_proveedor'     => $idProveedor,
+                'id_origen'        => $firstLoc > 0 ? $firstLoc : (intval($_POST['id_origen'] ?? 0) ?: null),
+                'id_destino'       => $lastLoc > 0 ? $lastLoc : (intval($_POST['id_destino'] ?? 0) ?: null),
                 'destino_nombre_libre' => !empty($lastFree) ? $lastFree : ($_POST['destino_nombre_libre'] ?? ''),
                 'km_total'         => 0,
+                'is_lowboy'        => intval($_POST['is_lowboy'] ?? 0),
+                'madrina_con_telemetria' => intval($_POST['madrina_con_telemetria'] ?? 0),
+                'confirmacion_cita_cliente' => intval($_POST['confirmacion_cita_cliente'] ?? 0),
+                'contacto_confirmacion_cliente' => trim($_POST['contacto_confirmacion_cliente'] ?? ''),
                 'fecha_tentativa_envio'   => !empty($_POST['fecha_tentativa_envio']) ? str_replace('T', ' ', $_POST['fecha_tentativa_envio']) : null,
                 'fecha_tentativa_llegada' => !empty($_POST['fecha_tentativa_llegada']) ? str_replace('T', ' ', $_POST['fecha_tentativa_llegada']) : null,
                 'observaciones'    => $_POST['observaciones'] ?? '',
             ];
 
             $idEnvio = intval($_POST['id_envio'] ?? 0);
+            $esPreEnvio = intval($_POST['es_preenvio'] ?? 0) === 1 ? 1 : 0;
+            $folioGuardado = '';
 
             if ($idEnvio === 0) {
-                // Nuevo envío
-                $folio = $model->generarFolioTransaccional($db);
-                $data['folio']      = $folio;
-                $data['created_by'] = $userId;
+                // Nuevo envío o pre-envío
+                $folioGuardado = $model->generarFolioTransaccional($db, $esPreEnvio === 1);
+                $data['folio']       = $folioGuardado;
+                $data['es_preenvio'] = $esPreEnvio;
+                $data['created_by']  = $userId;
                 $idEnvio = $model->insertEnvio($db, $data);
             } else {
                 // Verificar que el envío pueda ser editado (solo si está en Borrador [1] o Confirmado [8])
@@ -234,11 +358,13 @@ class Lgs_envios extends Controllers
                     echo $this->errorResponse("El envío a actualizar no existe.", 404);
                     return;
                 }
+                $esPreEnvio = intval($existingEnvio['es_preenvio'] ?? $esPreEnvio);
+                $folioGuardado = (string)($existingEnvio['folio'] ?? '');
                 
                 $idEstadoStr = intval($existingEnvio['id_estado']);
                 $canEdit = ($idEstadoStr === 1 || $idEstadoStr === 8);
                 if ($idEstadoStr === 2) {
-                    $estadoPlan = $this->model->getPlaneacionEstadoByEnvio($idEnvio);
+                    $estadoPlan = $model->getPlaneacionEstadoByEnvio($idEnvio);
                     if ($estadoPlan === null || $estadoPlan < 3) {
                         $canEdit = true;
                     }
@@ -249,6 +375,17 @@ class Lgs_envios extends Controllers
                     return;
                 }
 
+                // Candado de tipo de traslado si ya tiene unidades asignadas
+                if (intval($existingEnvio['id_tipo_traslado']) !== intval($data['id_tipo_traslado'])) {
+                    $stmtCheckVins = $db->prepare("SELECT COUNT(*) FROM lgs_envios_vins WHERE id_envio = ?");
+                    $stmtCheckVins->execute([$idEnvio]);
+                    if ((int)$stmtCheckVins->fetchColumn() > 0) {
+                        $db->rollBack();
+                        echo $this->errorResponse("No es posible cambiar el tipo de traslado porque ya existen unidades asignadas a este envío. Debe liberar las unidades en Acomodo antes de cambiar el tipo de traslado.", 400);
+                        return;
+                    }
+                }
+
                 // Si estaba Confirmado (8) y lo editan, lo regresamos a Borrador (1) para que deba confirmarse de nuevo
                 $newEstado = ($idEstadoStr === 8) ? 1 : $idEstadoStr;
 
@@ -256,6 +393,11 @@ class Lgs_envios extends Controllers
                 $stmtUpd = $db->prepare("UPDATE lgs_envios SET 
                                             id_estado = :id_estado,
                                             id_tipo_traslado = :id_tipo_traslado,
+                                            tipo_servicio = :tipo_servicio,
+                                            modalidad_calculo = :modalidad_calculo,
+                                            es_monto_abierto = :es_monto_abierto,
+                                            monto_pactado = :monto_pactado,
+                                            motivo_monto_abierto = :motivo_monto_abierto,
                                             id_motivo = :id_motivo,
                                             id_proveedor = :id_proveedor,
                                             id_origen = :id_origen,
@@ -263,6 +405,10 @@ class Lgs_envios extends Controllers
                                             destino_nombre_libre = :destino_nombre_libre,
                                             fecha_tentativa_envio = :fecha_tentativa_envio,
                                             fecha_tentativa_llegada = :fecha_tentativa_llegada,
+                                            is_lowboy = :is_lowboy,
+                                            madrina_con_telemetria = :madrina_con_telemetria,
+                                            confirmacion_cita_cliente = :confirmacion_cita_cliente,
+                                            contacto_confirmacion_cliente = :contacto_confirmacion_cliente,
                                             observaciones = :observaciones,
                                             updated_by = :updated_by,
                                             updated_at = NOW()
@@ -270,13 +416,22 @@ class Lgs_envios extends Controllers
                 $stmtUpd->execute([
                     'id_estado'        => $newEstado,
                     'id_tipo_traslado' => $data['id_tipo_traslado'],
+                    'tipo_servicio'    => $data['tipo_servicio'],
+                    'modalidad_calculo'=> $data['modalidad_calculo'],
+                    'es_monto_abierto' => $data['es_monto_abierto'],
+                    'monto_pactado'    => $data['monto_pactado'],
+                    'motivo_monto_abierto' => $data['motivo_monto_abierto'],
                     'id_motivo'        => $data['id_motivo'],
                     'id_proveedor'     => $data['id_proveedor'],
                     'id_origen'        => $data['id_origen'],
                     'id_destino'       => $data['id_destino'],
                     'destino_nombre_libre' => $data['destino_nombre_libre'],
-                    'fecha_tentativa_envio' => $data['fecha_tentativa_envio'],
+                    'fecha_tentativa_envio'   => $data['fecha_tentativa_envio'],
                     'fecha_tentativa_llegada' => $data['fecha_tentativa_llegada'],
+                    'is_lowboy'        => $data['is_lowboy'],
+                    'madrina_con_telemetria' => $data['madrina_con_telemetria'],
+                    'confirmacion_cita_cliente' => $data['confirmacion_cita_cliente'],
+                    'contacto_confirmacion_cliente' => $data['contacto_confirmacion_cliente'],
                     'observaciones'    => $data['observaciones'],
                     'updated_by'       => $userId,
                     'id_envio'         => $idEnvio
@@ -288,6 +443,9 @@ class Lgs_envios extends Controllers
 
             $kmTotalAcumulado = 0.0;
             $hasNewCols = true;
+            $nodoIdMapByIndex = [];
+            $oldToNewNodoMap = [];
+
             foreach ($nodos as $idx => $nodo) {
                 $locId = !empty($nodo['id_ubicacion']) ? intval($nodo['id_ubicacion']) : (!empty($nodo['id_destino_cat']) ? intval($nodo['id_destino_cat']) : null);
                 $kmTramo = floatval($nodo['km_tramo'] ?? 0);
@@ -324,20 +482,40 @@ class Lgs_envios extends Controllers
                 if ($hasNewCols) {
                     $tipoNodo = !empty($nodo['tipo_nodo']) ? $nodo['tipo_nodo'] : ($idx === 0 ? 'origen' : 'entrega');
                     $fechaEstimada = !empty($nodo['fecha_estimada']) ? str_replace('T', ' ', $nodo['fecha_estimada']) : null;
+                    $idOrigenRef = isset($nodo['id_origen_referencia']) && $nodo['id_origen_referencia'] !== '' && $nodo['id_origen_referencia'] !== null ? intval($nodo['id_origen_referencia']) : null;
+                    $idDistribuidor = isset($nodo['id_distribuidor']) && $nodo['id_distribuidor'] !== '' && $nodo['id_distribuidor'] !== null ? intval($nodo['id_distribuidor']) : null;
+                    if (!$idDistribuidor && $locId) {
+                        try {
+                            $ubiDistStmt = $db->prepare("SELECT id_distribuidor FROM lgs_cat_ubicaciones WHERE id_ubicacion = ?");
+                            $ubiDistStmt->execute([$locId]);
+                            $foundDist = $ubiDistStmt->fetchColumn();
+                            if ($foundDist) {
+                                $idDistribuidor = intval($foundDist);
+                            }
+                        } catch (Throwable $e) {}
+                    }
 
                     $stmtInsertNodo = $db->prepare("INSERT INTO lgs_envios_nodos 
-                        (id_envio, orden, tipo_nodo, id_ubicacion, destino_nombre_libre, km_tramo_anterior, observaciones, fecha_estimada) 
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                        (id_envio, orden, tipo_nodo, id_ubicacion, id_distribuidor, id_origen_referencia, destino_nombre_libre, km_tramo_anterior, observaciones, fecha_estimada) 
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
                     $stmtInsertNodo->execute([
                         $idEnvio,
                         $idx,
                         $tipoNodo,
                         $locId,
+                        $idDistribuidor,
+                        $idOrigenRef,
                         htmlspecialchars(trim($nodo['destino_nombre_libre'] ?? ''), ENT_QUOTES, 'UTF-8'),
                         $kmTramo,
                         htmlspecialchars(trim($nodo['observaciones'] ?? ''), ENT_QUOTES, 'UTF-8'),
                         $fechaEstimada
                     ]);
+
+                    $newNodoId = (int)$db->lastInsertId();
+                    $nodoIdMapByIndex[$idx] = $newNodoId;
+                    if (!empty($nodo['id_nodo'])) {
+                        $oldToNewNodoMap[intval($nodo['id_nodo'])] = $newNodoId;
+                    }
                 } else {
                     $stmtInsertNodo = $db->prepare("INSERT INTO lgs_envios_nodos 
                         (id_envio, orden, id_ubicacion, destino_nombre_libre, km_tramo_anterior, observaciones) 
@@ -353,22 +531,129 @@ class Lgs_envios extends Controllers
                 }
             }
 
+            // Mapear id_origen_referencia a los nuevos id_nodo generados
+            if ($hasNewCols && !empty($nodoIdMapByIndex)) {
+                foreach ($nodos as $idx => $nodo) {
+                    if ($idx === 0) continue;
+                    $rawRef = $nodo['id_origen_referencia'] ?? null;
+                    if ($rawRef !== null && $rawRef !== '') {
+                        $refInt = intval($rawRef);
+                        $resolvedRef = null;
+                        if (isset($nodoIdMapByIndex[$refInt])) {
+                            $resolvedRef = $nodoIdMapByIndex[$refInt];
+                        } elseif (isset($oldToNewNodoMap[$refInt])) {
+                            $resolvedRef = $oldToNewNodoMap[$refInt];
+                        } elseif (in_array($refInt, $nodoIdMapByIndex, true)) {
+                            $resolvedRef = $refInt;
+                        }
+
+                        if ($resolvedRef !== null && isset($nodoIdMapByIndex[$idx])) {
+                            $db->prepare("UPDATE lgs_envios_nodos SET id_origen_referencia = ? WHERE id_nodo = ?")
+                               ->execute([$resolvedRef, $nodoIdMapByIndex[$idx]]);
+                        }
+                    }
+                }
+            }
+
             // Actualizar km_total en cabecera
             $db->prepare("UPDATE lgs_envios SET km_total = ? WHERE id_envio = ?")->execute([$kmTotalAcumulado, $idEnvio]);
 
             // Recomputación automática si el envío ya tenía unidades asignadas
+            $recalculoWarning = null;
             try {
                 $service = new Lgs_enviosService();
                 $service->recalcularCostoTotal($idEnvio, $db);
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+                $recalculoWarning = $e->getMessage();
+                error_log("Aviso de recálculo en Lgs_envios::store (envío #{$idEnvio}): " . $recalculoWarning);
+            }
 
             $db->commit();
 
-            echo $this->successResponse(['id_envio' => $idEnvio], "Envío guardado exitosamente con ruta multi-nodo.");
+            $msgOk = ($esPreEnvio === 1)
+                ? "Pre-envío {$folioGuardado} guardado exitosamente con ruta multi-nodo."
+                : "Envío guardado exitosamente con ruta multi-nodo.";
+
+            $payloadOk = [
+                'id_envio'    => $idEnvio,
+                'folio'       => $folioGuardado,
+                'es_preenvio' => $esPreEnvio,
+            ];
+            if ($recalculoWarning !== null) {
+                $payloadOk['recalculo_warning'] = $recalculoWarning;
+            }
+
+            echo $this->successResponse($payloadOk, $msgOk);
 
         } catch (Throwable $e) {
             if (isset($db) && $db->inTransaction()) $db->rollBack();
             echo $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * POST: Convierte un Pre-envío (PE-xxxxxx) en un Envío Oficial (EN-xxxxxx)
+     * URL: {{base_url}}/Lgs_envios/convertirAEnvioOficial
+     */
+    public function convertirAEnvioOficial(): void
+    {
+        if (ob_get_length()) {
+            ob_clean();
+        }
+        try {
+            $userId = intval($_SESSION['idUser'] ?? 1);
+            $raw = file_get_contents('php://input');
+            $input = $raw ? json_decode($raw, true) : null;
+            if (!is_array($input)) {
+                $input = $_POST;
+            }
+            $idEnvio = intval($input['id_envio'] ?? 0);
+            if ($idEnvio <= 0) {
+                echo $this->errorResponse("ID de pre-envío no válido.", 400);
+                return;
+            }
+
+            // Nunca permitir bypass desde el cliente: solo pasa si cumple o ya tiene solicitud aprobada
+            $res = $this->enviosModel->convertirPreEnvioAEnvioOficial($idEnvio, $userId, false);
+            if (!empty($res['requires_authorization'])) {
+                echo $this->successResponse($res, $res['warning_message'] ?? 'Se requiere autorización excepcional en Aprobaciones antes de convertir.');
+                return;
+            }
+            echo $this->successResponse($res, "Pre-envío {$res['folio_anterior']} convertido exitosamente a Envío Oficial {$res['folio']}.");
+        } catch (Throwable $e) {
+            echo $this->errorResponse($e->getMessage(), 400);
+        }
+    }
+
+    /**
+     * POST: Crea una solicitud formal en Aprobaciones para forzar el paso de PE- (o EN- borrador)
+     * con unidades sin factura, pago o autorización de movimiento.
+     * URL: {{base_url}}/Lgs_envios/solicitarAutorizacionConversion
+     */
+    public function solicitarAutorizacionConversion(): void
+    {
+        if (ob_get_length()) {
+            ob_clean();
+        }
+        try {
+            $userId = intval($_SESSION['idUser'] ?? 1);
+            $raw = file_get_contents('php://input');
+            $input = $raw ? json_decode($raw, true) : null;
+            if (!is_array($input)) {
+                $input = $_POST;
+            }
+            $idEnvio = intval($input['id_envio'] ?? 0);
+            $motivo  = trim((string)($input['motivo_solicitud'] ?? $input['motivo'] ?? ''));
+
+            if ($idEnvio <= 0) {
+                echo $this->errorResponse("ID de envío/pre-envío no válido.", 400);
+                return;
+            }
+
+            $res = $this->enviosModel->solicitarAutorizacionPreEnvio($idEnvio, $motivo, $userId);
+            echo $this->successResponse($res, "Solicitud {$res['folio_solicitud']} enviada a Aprobaciones correctamente.");
+        } catch (Throwable $e) {
+            echo $this->errorResponse($e->getMessage(), 400);
         }
     }
 
@@ -382,8 +667,29 @@ class Lgs_envios extends Controllers
         $envio = $model->getEnvioCabecera($idEnvio);
         
         $estadoPlan = 0;
+        $auditoriaFinanciera = null;
         if (!empty($envio)) {
-            $estadoPlan = $model->getPlaneacionEstadoByEnvio($idEnvio);
+            try {
+                $estadoPlan = $model->getPlaneacionEstadoByEnvio($idEnvio);
+                // Recalcular costos para evitar desfazamientos
+                $this->service->recalcularCostoTotal($idEnvio);
+                $this->service->asegurarCostosVins($idEnvio);
+            } catch (Throwable $e) {
+                // Silencioso para no bloquear la carga visual del acomodo
+            }
+
+            $idEstadoEnvio = intval($envio['id_estado'] ?? 0);
+            if ($idEstadoEnvio > 0 && $idEstadoEnvio !== 4) {
+                if (file_exists("Models/Lgs_gastosadicionalesModel.php")) {
+                    try {
+                        require_once("Models/Lgs_gastosadicionalesModel.php");
+                        $gaModel = new Lgs_gastosadicionalesModel();
+                        $auditoriaFinanciera = $gaModel->getAuditoriaCostoRealEnvio($idEnvio);
+                    } catch (Throwable $e) {
+                        $auditoriaFinanciera = null;
+                    }
+                }
+            }
         }
 
         $this->views->getView(
@@ -396,7 +702,8 @@ class Lgs_envios extends Controllers
                 'page_functions_js' => "functions_lgs_envios_detalle.js",
                 'id_envio' => $idEnvio,
                 'envio' => $envio,
-                'estado_planeacion' => $estadoPlan
+                'estado_planeacion' => $estadoPlan,
+                'auditoria_financiera' => $auditoriaFinanciera
             ]
         );
     }
@@ -424,12 +731,69 @@ class Lgs_envios extends Controllers
             $idProveedor = intval($envio['id_proveedor'] ?? 0);
             $idOrigen    = intval($envio['id_origen'] ?? 0);
 
-            $madrinas   = $model->getMadrinasPorProveedor($idProveedor);
-            $choferes   = $model->getChoferesPorProveedor($idProveedor);
-            $vins       = $model->getVinsDisponiblesOrigen($idOrigen, $idEnvio);
+            $madrinas    = $model->getMadrinasPorProveedor($idProveedor);
+            $plataformas = $model->getPlataformasPorProveedor($idProveedor);
+            $choferes    = $model->getChoferesPorProveedor($idProveedor);
+            $vins        = $model->getVinsDisponiblesOrigen($idOrigen, $idEnvio);
             $existentes = $model->getAcomodoExistenteEnvio($idEnvio);
             $paradas    = $model->getParadasEnvio($idEnvio);
             $nodos      = $model->getNodosEnvio($idEnvio);
+
+            // Enriquecer nodos con distancia efectiva (km_directo) y tipo_servicio_detectado
+            if (!empty($nodos)) {
+                $modalidadEnvio = strtoupper($envio['modalidad_calculo'] ?? 'ESCALONADO');
+                $tipoServEnvio  = Lgs_tarifaCalculator::normalizarModoServicio($envio['tipo_servicio'] ?? 'AUTOMATICO');
+                $dbConn         = $model->getConexion();
+
+                foreach ($nodos as $nIdx => &$nd) {
+                    if ($nIdx === 0) {
+                        $nd['km_directo'] = 0.0;
+                        $nd['tipo_servicio_detectado'] = 'ORIGEN';
+                        continue;
+                    }
+                    $kmEfectivo = (float)($nd['km_tramo'] ?? 0);
+                    if ($modalidadEnvio === 'DIRECTO') {
+                        $nodoOrigRef = $nodos[0];
+                        if (!empty($nd['id_origen_referencia'])) {
+                            foreach ($nodos as $cand) {
+                                if ((int)$cand['id_nodo'] === (int)$nd['id_origen_referencia']
+                                    || (int)$cand['orden'] === (int)$nd['id_origen_referencia']
+                                    || (int)$cand['id_ubicacion'] === (int)$nd['id_origen_referencia']) {
+                                    $nodoOrigRef = $cand;
+                                    break;
+                                }
+                            }
+                        }
+                        $idLocA = (int)($nodoOrigRef['id_ubicacion'] ?? 0);
+                        $idLocB = (int)($nd['id_ubicacion'] ?? 0);
+                        $kmDir  = 0.0;
+                        if ($idLocA > 0 && $idLocB > 0) {
+                            $distMem = $model->getDistanciaEntre($idLocA, $idLocB, $dbConn);
+                            if ($distMem !== null && $distMem > 0) {
+                                $kmDir = $distMem;
+                            }
+                        }
+                        if ($kmDir <= 0) {
+                            $ordOrig = (int)($nodoOrigRef['orden'] ?? 0);
+                            $ordDest = (int)($nd['orden'] ?? 0);
+                            $distAcum = 0.0;
+                            foreach ($nodos as $nTmp) {
+                                $ordTmp = (int)($nTmp['orden'] ?? 0);
+                                if ($ordTmp > $ordOrig && $ordTmp <= $ordDest) {
+                                    $distAcum += (float)($nTmp['km_tramo'] ?? 0);
+                                }
+                            }
+                            $kmDir = ($distAcum > 0) ? $distAcum : $kmEfectivo;
+                        }
+                        $kmEfectivo = $kmDir;
+                    }
+                    $nd['km_directo'] = round($kmEfectivo, 2);
+                    $nd['tipo_servicio_detectado'] = ($kmEfectivo > 0)
+                        ? Lgs_tarifaCalculator::resolverTipoServicio($kmEfectivo, $tipoServEnvio)
+                        : 'PENDIENTE';
+                }
+                unset($nd);
+            }
 
             // Filtrar VINs para mostrar solo los que van a los destinos de la ruta
             if (!empty($nodos) && !empty($vins)) {
@@ -440,37 +804,57 @@ class Lgs_envios extends Controllers
                         if (!empty($nombreDestino)) {
                             $destinosValidos[] = $nombreDestino;
                         }
+                        $nombreDist = strtolower(trim($nodo['distribuidor_nombre'] ?? ''));
+                        if (!empty($nombreDist)) {
+                            $destinosValidos[] = $nombreDist;
+                        }
                     }
                 }
                 
                 if (!empty($destinosValidos)) {
                     $vinsFiltrados = [];
                     foreach ($vins as $vin) {
-                        $destinoVin = strtolower(trim($vin['destino'] ?? ''));
+                        $destinoVin = strtolower(trim((string)($vin['destino'] ?? '')));
+                        $sedeVin    = strtolower(trim((string)($vin['sede_nombre'] ?? '')));
+                        $cliVin     = strtolower(trim((string)($vin['cliente_nombre'] ?? '')));
                         $coincide = false;
                         foreach ($destinosValidos as $dv) {
-                            // Búsqueda bidireccional para coincidencias parciales (ej. 'Toluca' vs 'Distribuidor Toluca')
-                            if (strpos($destinoVin, $dv) !== false || strpos($dv, $destinoVin) !== false) {
-                                $coincide = true;
-                                break;
+                            foreach ([$destinoVin, $sedeVin, $cliVin] as $cand) {
+                                if ($cand !== '' && (strpos($cand, $dv) !== false || strpos($dv, $cand) !== false)) {
+                                    $coincide = true;
+                                    break 2;
+                                }
                             }
                         }
-                        if ($coincide) {
-                            $vinsFiltrados[] = $vin;
-                        }
+                        $vin['coincide_destino'] = $coincide;
+                        $vinsFiltrados[] = $vin;
                     }
                     $vins = array_values($vinsFiltrados);
                 }
             }
 
+            $auditoriaFinanciera = null;
+            if (file_exists("Models/Lgs_gastosadicionalesModel.php")) {
+                try {
+                    require_once("Models/Lgs_gastosadicionalesModel.php");
+                    $gaModel = new Lgs_gastosadicionalesModel();
+                    $auditoriaFinanciera = $gaModel->getAuditoriaCostoRealEnvio($idEnvio);
+                } catch (Throwable $e) {}
+            }
+
+            $solicitudExc = $model->getSolicitudExcepcionEnvio($idEnvio);
+
             $data = [
-                'envio'      => $envio,
-                'madrinas'   => $madrinas,
-                'choferes'   => $choferes,
-                'vins'       => $vins,
-                'existentes' => $existentes,
-                'paradas'    => $paradas,
-                'nodos'      => $nodos,
+                'envio'               => $envio,
+                'madrinas'            => $madrinas,
+                'plataformas'         => $plataformas,
+                'choferes'            => $choferes,
+                'vins'                => $vins,
+                'existentes'          => $existentes,
+                'paradas'             => $paradas,
+                'nodos'               => $nodos,
+                'auditoria_financiera'=> $auditoriaFinanciera,
+                'solicitud_excepcion' => $solicitudExc,
             ];
 
             echo $this->successResponse($data, "Datos de acomodo obtenidos correctamente");
@@ -508,7 +892,7 @@ class Lgs_envios extends Controllers
             $idEstadoStr = intval($existingEnvio['id_estado']);
             $canEdit = ($idEstadoStr === 1 || $idEstadoStr === 8);
             if ($idEstadoStr === 2) {
-                $estadoPlan = $this->model->getPlaneacionEstadoByEnvio($idEnvio);
+                $estadoPlan = $model->getPlaneacionEstadoByEnvio($idEnvio);
                 if ($estadoPlan === null || $estadoPlan < 3) {
                     $canEdit = true;
                 }
@@ -520,39 +904,123 @@ class Lgs_envios extends Controllers
             }
 
             $model = new Lgs_enviosModel();
+            $model->ensureSolicitudesPreEnvioTable();
+
+            $esPreEnvioActual = (intval($existingEnvio['es_preenvio'] ?? 0) === 1 || strpos((string)($existingEnvio['folio'] ?? ''), 'PE-') === 0);
+            if (!$esPreEnvioActual && !empty($asignaciones)) {
+                $vinsNoElegibles = $model->validarVinsElegiblesEnvioOficial($idEnvio, $asignaciones);
+                if (!empty($vinsNoElegibles)) {
+                    $listaTxt = implode(', ', array_slice($vinsNoElegibles, 0, 5));
+                    echo $this->errorResponse(
+                        "No se pueden asignar al Envío Oficial las siguientes unidades porque no cumplen ninguna condición de elegibilidad (Bandeja disponible, Factura vigente, Autorización de Movimiento o Solicitud Excepcional): {$listaTxt}",
+                        400
+                    );
+                    return;
+                }
+            }
+
+            // Resolver unidades pendientes e instanciar Lgs_bandejaModel ANTES de beginTransaction() (su __construct ejecuta DDL)
+            $vinsPendSync = [];
+            foreach ($asignaciones as $asig) {
+                if (intval($asig['id_unidad'] ?? 0) <= 0 && !empty($asig['vin'])) {
+                    $vinsPendSync[] = [
+                        'vin'              => strtoupper(trim((string)$asig['vin'])),
+                        'id_numeros_serie' => intval($asig['id_numeros_serie'] ?? 0),
+                        'num_serie'        => (string)($asig['num_serie'] ?? ''),
+                        'modelo'           => (string)($asig['modelo'] ?? 'Unidad PT'),
+                        'planta_nombre'    => (string)($asig['origen'] ?? 'Planta'),
+                        'destino_sugerido' => (string)($asig['destino'] ?? 'Por Asignar'),
+                    ];
+                }
+            }
+            $bandejaSync = null;
+            if (!empty($vinsPendSync) && file_exists("Models/Lgs_bandejaModel.php")) {
+                require_once "Models/Lgs_bandejaModel.php";
+                $bandejaSync = new Lgs_bandejaModel();
+            }
+
             $db = $model->getConexion();
             $db->beginTransaction();
 
             // 1. Limpiar acomodo previo de este envío
             $model->deleteAcomodoEnvio($db, $idEnvio);
 
+            // 1b. Resolver/sincronizar unidades PT que venían del pool WMS sin id_unidad previo en lgs_unidades_envios
+            $syncMapIds = [];
+            if ($bandejaSync !== null && !empty($vinsPendSync)) {
+                $syncRes = $bandejaSync->sincronizarUnidadesPTInternal($db, $vinsPendSync, intval($_SESSION['idUser'] ?? 1), !$esPreEnvioActual);
+                $syncMapIds = $syncRes['map_ids'] ?? [];
+                foreach ($asignaciones as &$asigRef) {
+                    if (intval($asigRef['id_unidad'] ?? 0) <= 0 && !empty($asigRef['vin'])) {
+                        $vk = strtoupper(trim((string)$asigRef['vin']));
+                        if (!empty($syncMapIds[$vk])) {
+                            $asigRef['id_unidad'] = intval($syncMapIds[$vk]);
+                        }
+                    }
+                }
+                unset($asigRef);
+            }
+
             // 2. Insertar las nuevas asignaciones con id_nodo_subida e id_nodo_bajada
             $assignedUnitIds = [];
+            $tipoTraslado = intval($existingEnvio['id_tipo_traslado'] ?? 0);
+            $esPreEnvioActual = (intval($existingEnvio['es_preenvio'] ?? 0) === 1 || strpos((string)($existingEnvio['folio'] ?? ''), 'PE-') === 0);
+
+            $validUnits = array_filter($asignaciones, fn($a) => intval($a['id_unidad'] ?? 0) > 0);
+            if ($tipoTraslado === 1 && count($validUnits) === 1) {
+                $db->rollBack();
+                echo $this->errorResponse("No es posible enviar una sola unidad en Madrina. Para traslados individuales debe utilizarse Plataforma o Chofer (Rodando).", 400);
+                return;
+            }
+
             foreach ($asignaciones as $asig) {
                 $uId = intval($asig['id_unidad'] ?? 0);
                 if ($uId > 0) {
+                    $hasMadrina = !empty($asig['id_madrina']);
+                    $hasChofer = !empty($asig['id_chofer']);
+                    $hasPlataforma = !empty($asig['id_plataforma']);
+
+                    if ($tipoTraslado === 1 && ($hasChofer || $hasPlataforma)) {
+                        $db->rollBack();
+                        echo $this->errorResponse("Combinación inválida: El envío es por Madrina, no se permiten choferes rodando ni plataformas.", 400);
+                        return;
+                    }
+                    if ($tipoTraslado === 2 && ($hasMadrina || $hasPlataforma)) {
+                        $db->rollBack();
+                        echo $this->errorResponse("Combinación inválida: El envío es Rodando (Chofer), no se permiten madrinas ni plataformas.", 400);
+                        return;
+                    }
+                    if ($tipoTraslado === 3 && ($hasMadrina || $hasChofer)) {
+                        $db->rollBack();
+                        echo $this->errorResponse("Combinación inválida: El envío es por Plataforma, no se permiten madrinas ni choferes rodando.", 400);
+                        return;
+                    }
+
                     $assignedUnitIds[] = $uId;
                     $model->insertVin($db, [
                         'id_envio'         => $idEnvio,
                         'id_unidad'        => $uId,
+                        'id_numeros_serie' => !empty($asig['id_numeros_serie']) ? intval($asig['id_numeros_serie']) : null,
                         'id_parada'        => !empty($asig['id_parada']) ? intval($asig['id_parada']) : null,
                         'id_nodo_subida'   => !empty($asig['id_nodo_subida']) ? intval($asig['id_nodo_subida']) : null,
                         'id_nodo_bajada'   => !empty($asig['id_nodo_bajada']) ? intval($asig['id_nodo_bajada']) : null,
                         'id_madrina'       => !empty($asig['id_madrina']) ? intval($asig['id_madrina']) : null,
+                        'id_plataforma'    => !empty($asig['id_plataforma']) ? intval($asig['id_plataforma']) : null,
                         'id_chofer'        => !empty($asig['id_chofer']) ? intval($asig['id_chofer']) : null,
                         'posicion_acomodo' => !empty($asig['posicion_acomodo']) ? intval($asig['posicion_acomodo']) : null,
+                        'tipo_servicio'    => !empty($asig['tipo_servicio']) ? $asig['tipo_servicio'] : 'FORANEO',
                     ]);
                 }
             }
 
-            // 3. Sincronizar estados en la bandeja de salida (lgs_unidades)
-            if (!empty($assignedUnitIds)) {
+            // 3. Sincronizar estados en bandeja solo si es Envío Oficial (EN-); los Pre-envíos (PE-) no bloquean unidades
+            if (!$esPreEnvioActual && !empty($assignedUnitIds)) {
                 $placeholders = implode(',', array_fill(0, count($assignedUnitIds), '?'));
                 $stmtState = $db->prepare("UPDATE lgs_unidades SET id_estado_proceso = 2, updated_at = NOW() WHERE id_unidad IN ({$placeholders})");
                 $stmtState->execute($assignedUnitIds);
             }
 
-            // Unidades que no estén en ningún envío activo regresan a Pendiente (1)
+            // Unidades que no estén en ningún envío oficial activo regresan a Pendiente (1)
             $stmtReset = $db->prepare("UPDATE lgs_unidades 
                                        SET id_estado_proceso = 1, updated_at = NOW() 
                                        WHERE id_estado_proceso = 2 
@@ -560,28 +1028,19 @@ class Lgs_envios extends Controllers
                                              SELECT ev.id_unidad 
                                              FROM lgs_envios_vins ev 
                                              INNER JOIN lgs_envios e ON ev.id_envio = e.id_envio 
-                                             WHERE e.deleted_at IS NULL AND e.id_estado NOT IN (0, 7)
+                                             WHERE e.deleted_at IS NULL
+                                               AND COALESCE(e.es_preenvio, 0) = 0
+                                               AND e.id_estado NOT IN (0, 7)
                                          )");
             $stmtReset->execute();
 
-            // Si el usuario confirma finalizar el envío, pasarlo a estado 8 (Confirmado / Listo para planear)
+            // Si es Pre-envío y el usuario finaliza su simulación, pasarlo a estado 8 (listo) dentro de la transacción.
+            // Si es Envío Oficial (EN-), validaremos Factura/Pago/Autorización tras guardar el acomodo antes de confirmar estado 8.
             $finalizar = !empty($dataJson['finalizar']) && $dataJson['finalizar'] == true;
-            if ($finalizar) {
+            $enviosAfectados = [];
+            if ($finalizar && $esPreEnvioActual) {
                 $stmtFinalizar = $db->prepare("UPDATE lgs_envios SET id_estado = 8 WHERE id_envio = ?");
                 $stmtFinalizar->execute([$idEnvio]);
-                
-                // Si el envío se confirma, eliminamos estos VINs de cualquier OTRO envío que esté en Borrador (1)
-                if (!empty($assignedUnitIds)) {
-                    $inIds = implode(',', array_fill(0, count($assignedUnitIds), '?'));
-                    $sqlDelVins = "DELETE ev FROM lgs_envios_vins ev
-                                   INNER JOIN lgs_envios e ON ev.id_envio = e.id_envio
-                                   WHERE e.id_estado = 1 
-                                     AND e.id_envio != ? 
-                                     AND ev.id_unidad IN ($inIds)";
-                    $paramsDelVins = array_merge([$idEnvio], $assignedUnitIds);
-                    $stmtDelVins = $db->prepare($sqlDelVins);
-                    $stmtDelVins->execute($paramsDelVins);
-                }
             }
 
             $db->commit();
@@ -590,9 +1049,80 @@ class Lgs_envios extends Controllers
             $service = new Lgs_enviosService();
             $costoTotal = $service->recalcularCostoTotal($idEnvio);
 
+            // Asegurar asignación unitaria de costos a cada VIN
+            try {
+                $service->asegurarCostosVins($idEnvio);
+            } catch (Throwable $th) {}
+
+            // Si es Envío Oficial (EN-) y se solicita finalizar, validar Factura + Pago + Aut. Movimiento (o excepción aprobada)
+            if ($finalizar && !$esPreEnvioActual) {
+                $val = $model->validarRequisitosConversionEnvio($idEnvio);
+                if (!$val['puede_convertir_directo'] && !$val['tiene_aprobacion_vigente']) {
+                    $resumenList = array_map(fn($w) => "{$w['vin']} ({$w['estatus']})", array_slice($val['vins_observados'], 0, 8));
+                    echo $this->successResponse([
+                        'requires_authorization' => true,
+                        'id_envio'               => $idEnvio,
+                        'folio_anterior'         => (string)($existingEnvio['folio'] ?? ''),
+                        'costo_total'            => $costoTotal,
+                        'vins_observados'        => $val['vins_observados'],
+                        'vins_detalle'           => $val['vins_detalle'],
+                        'solicitud_pendiente'    => $val['solicitud_pendiente'],
+                        'ultima_rechazada'       => $val['ultima_rechazada'],
+                        'warning_message'        => count($val['vins_observados']) . " unidad(es) requieren Factura, Pago o Autorización de Movimiento: " . implode(', ', $resumenList),
+                    ], "El acomodo se guardó en borrador, pero requiere autorización en Aprobaciones para finalizarse.");
+                    return;
+                }
+
+                $db->beginTransaction();
+                $db->prepare("UPDATE lgs_envios SET id_estado = 8 WHERE id_envio = ?")->execute([$idEnvio]);
+
+                if (!empty($assignedUnitIds)) {
+                    $inIds = implode(',', array_fill(0, count($assignedUnitIds), '?'));
+                    $sqlAfectados = "SELECT DISTINCT e.id_envio FROM lgs_envios_vins ev
+                                     INNER JOIN lgs_envios e ON ev.id_envio = e.id_envio
+                                     WHERE e.id_estado = 1
+                                       AND COALESCE(e.es_preenvio, 0) = 0
+                                       AND e.id_envio != ? 
+                                       AND ev.id_unidad IN ($inIds)";
+                    $stmtAf = $db->prepare($sqlAfectados);
+                    $stmtAf->execute(array_merge([$idEnvio], $assignedUnitIds));
+                    $enviosAfectados = $stmtAf->fetchAll(PDO::FETCH_COLUMN);
+
+                    $sqlDelVins = "DELETE ev FROM lgs_envios_vins ev
+                                   INNER JOIN lgs_envios e ON ev.id_envio = e.id_envio
+                                   WHERE e.id_estado = 1
+                                     AND COALESCE(e.es_preenvio, 0) = 0
+                                     AND e.id_envio != ? 
+                                     AND ev.id_unidad IN ($inIds)";
+                    $paramsDelVins = array_merge([$idEnvio], $assignedUnitIds);
+                    $stmtDelVins = $db->prepare($sqlDelVins);
+                    $stmtDelVins->execute($paramsDelVins);
+                }
+                $db->commit();
+            }
+
+            // Recalcular los otros envíos afectados que perdieron unidades
+            if (!empty($enviosAfectados)) {
+                foreach ($enviosAfectados as $idAf) {
+                    try {
+                        $service->recalcularCostoTotal((int)$idAf);
+                    } catch (Throwable $th) {}
+                }
+            }
+
+            $auditoriaFinanciera = null;
+            if (file_exists("Models/Lgs_gastosadicionalesModel.php")) {
+                try {
+                    require_once("Models/Lgs_gastosadicionalesModel.php");
+                    $gaModel = new Lgs_gastosadicionalesModel();
+                    $auditoriaFinanciera = $gaModel->getAuditoriaCostoRealEnvio($idEnvio);
+                } catch (Throwable $e) {}
+            }
+
             echo $this->successResponse([
-                'id_envio' => $idEnvio,
-                'costo_total' => $costoTotal
+                'id_envio'             => $idEnvio,
+                'costo_total'          => $costoTotal,
+                'auditoria_financiera' => $auditoriaFinanciera,
             ], "Acomodo de unidades guardado exitosamente");
 
         } catch (Throwable $e) {
@@ -637,8 +1167,10 @@ class Lgs_envios extends Controllers
                 return;
             }
 
+            $modalidad = strtoupper($reqData['modalidad_calculo'] ?? $_POST['modalidad_calculo'] ?? 'ESCALONADO');
+            $tipoServicio = Lgs_tarifaCalculator::normalizarModoServicio($reqData['tipo_servicio'] ?? $_POST['tipo_servicio'] ?? 'AUTOMATICO');
             $model = new Lgs_enviosModel();
-            $verif = $model->verificarDistanciasRuta($nodos);
+            $verif = $model->verificarDistanciasRuta($nodos, null, $modalidad, $tipoServicio);
 
             // Mapear respuesta compatible para el frontend
             $paradasCalculadas = [];
@@ -650,14 +1182,17 @@ class Lgs_envios extends Controllers
                     'nombre_a'             => $t['nombre_a'],
                     'nombre_b'             => $t['nombre_b'],
                     'km_tramo'             => $t['km'],
+                    'tipo_servicio'        => $t['tipo_servicio'] ?? 'PENDIENTE',
+                    'tipo_servicio_label'  => $t['tipo_servicio_label'] ?? '',
                 ];
             }
 
             echo $this->successResponse([
-                'paradas'   => $paradasCalculadas,
-                'km_total'  => $verif['km_total'],
-                'completo'  => $verif['completo'],
-                'faltantes' => $verif['faltantes']
+                'paradas'          => $paradasCalculadas,
+                'km_total'         => $verif['km_total'],
+                'completo'         => $verif['completo'],
+                'faltantes'        => $verif['faltantes'],
+                'resumen_servicio' => $verif['resumen_servicio'] ?? null,
             ], "Ruta y distancias procesadas");
 
         } catch (Throwable $e) {
@@ -689,7 +1224,7 @@ class Lgs_envios extends Controllers
             $idEstadoStr = intval($existingEnvio['id_estado']);
             $canEdit = ($idEstadoStr === 1 || $idEstadoStr === 8);
             if ($idEstadoStr === 2) {
-                $estadoPlan = $this->model->getPlaneacionEstadoByEnvio($idEnvio);
+                $estadoPlan = $model->getPlaneacionEstadoByEnvio($idEnvio);
                 if ($estadoPlan === null || $estadoPlan < 3) {
                     $canEdit = true;
                 }
@@ -703,7 +1238,7 @@ class Lgs_envios extends Controllers
             $db->beginTransaction();
 
             // 1. Borrado lógico de la cabecera
-            $stmt = $db->prepare("UPDATE lgs_envios SET deleted_at = NOW(), id_estado = 0 WHERE id_envio = ?");
+            $stmt = $db->prepare("UPDATE lgs_envios SET deleted_at = NOW(), id_estado = 0, costo_total = 0.00 WHERE id_envio = ?");
             $stmt->execute([$idEnvio]);
 
             // 2. Liberar el acomodo (eliminar relaciones de lgs_envios_vins)
@@ -771,14 +1306,23 @@ class Lgs_envios extends Controllers
             if (file_exists(__DIR__ . '/../sync_unit_costs.php')) { @unlink(__DIR__ . '/../sync_unit_costs.php'); }
             $this->service->asegurarCostosVins($idEnvio, $db);
 
+            // Si no se proporcionó una unidad específica, tomar la primera unidad del envío
+            if ($idUnidad <= 0) {
+                $stmtFirstVin = $db->prepare("SELECT id_unidad FROM lgs_envios_vins WHERE id_envio = ? ORDER BY id ASC LIMIT 1");
+                $stmtFirstVin->execute([$idEnvio]);
+                $idUnidad = (int)$stmtFirstVin->fetchColumn();
+            }
+
             $stmt = $db->prepare("
                 SELECT 
                     e.folio, e.fecha_tentativa_envio, e.fecha_tentativa_llegada, e.km_total, e.costo_total,
+                    e.id_tipo_traslado, e.modalidad_calculo,
                     mo.descripcion AS motivo_nombre,
                     COALESCE(u.vin, ut.clave, CONCAT('VIN-', ev.id_unidad)) AS vin,
                     COALESCE(u.modelo, 'Unidad') AS modelo,
                     'Blanco' AS color,
                     ev.costo_unidad,
+                    ev.tipo_servicio,
                     COALESCE(pr.nombre_comercial, pr.razon_social, 'LDR Solutions') AS proveedor_nombre,
                     COALESCE(m.numero_economico, 'Sin Asignar') AS madrina_nombre,
                     COALESCE(m.placas, 'S/P') AS madrina_placas,
@@ -818,13 +1362,25 @@ class Lgs_envios extends Controllers
 
             // Resolver información de Segmento y Tarifas
             $segId = $this->service->resolveSegmentoForUnit($db, $idUnidad);
-            $segmentosInfo = [
-                1 => ['nombre' => 'LDT (Ligeros)', 'tarifa' => 27.00],
-                2 => ['nombre' => 'MDT (Medianos)', 'tarifa' => 30.00],
-                3 => ['nombre' => 'HDT (Pesados)', 'tarifa' => 40.00],
-                4 => ['nombre' => 'BUSES', 'tarifa' => 50.00],
-                5 => ['nombre' => 'LOWBOY', 'tarifa' => 60.00],
-            ];
+            $idTipoTraslado = (int)($detalle['id_tipo_traslado'] ?? 1);
+            if ($idTipoTraslado === 2) {
+                // Tarifas rodando (Chofer)
+                $segmentosInfo = [
+                    1 => ['nombre' => 'LDT (Ligeros)', 'tarifa' => 18.00],
+                    2 => ['nombre' => 'MDT (Medianos)', 'tarifa' => 20.00],
+                    3 => ['nombre' => 'HDT (Pesados)', 'tarifa' => 25.00],
+                    4 => ['nombre' => 'BUSES', 'tarifa' => 25.00],
+                    5 => ['nombre' => 'LOWBOY', 'tarifa' => 25.00],
+                ];
+            } else {
+                $segmentosInfo = [
+                    1 => ['nombre' => 'LDT (Ligeros)', 'tarifa' => 27.00],
+                    2 => ['nombre' => 'MDT (Medianos)', 'tarifa' => 30.00],
+                    3 => ['nombre' => 'HDT (Pesados)', 'tarifa' => 40.00],
+                    4 => ['nombre' => 'BUSES', 'tarifa' => 50.00],
+                    5 => ['nombre' => 'LOWBOY', 'tarifa' => 60.00],
+                ];
+            }
             $sInfo = $segmentosInfo[$segId] ?? $segmentosInfo[1];
 
             $detalle['segmento'] = $sInfo['nombre'];
@@ -895,58 +1451,121 @@ class Lgs_envios extends Controllers
             $kmRecorridosTotal = 0.0;
             $costoTotalCalculado = 0.0;
 
+            $modalidad = strtoupper($detalle['modalidad_calculo'] ?? 'ESCALONADO');
+            $nodoBajadaVinId = !empty($currentVin['id_nodo_bajada']) ? (int)$currentVin['id_nodo_bajada'] : (!empty($currentVin['id_parada']) ? (int)$currentVin['id_parada'] : (!empty($nodos) ? (int)$nodos[count($nodos) - 1]['id_nodo'] : 0));
+
             if (!empty($tramos)) {
                 $idx = 1;
-                foreach ($tramos as $tr) {
-                    $ordOrig = 0;
-                    $ordDest = 1;
-                    $nomOrig = 'Origen';
-                    $nomDest = 'Destino';
-                    if (isset($nodosMap[$tr['id_nodo_origen']])) {
-                        $ordOrig = (int)$nodosMap[$tr['id_nodo_origen']]['orden'];
-                        $nomOrig = $nodosMap[$tr['id_nodo_origen']]['nombre'];
-                    }
-                    if (isset($nodosMap[$tr['id_nodo_destino']])) {
-                        $ordDest = (int)$nodosMap[$tr['id_nodo_destino']]['orden'];
-                        $nomDest = $nodosMap[$tr['id_nodo_destino']]['nombre'];
-                    }
-
-                    // ¿Este VIN estuvo presente en este tramo?
-                    if (!($ordenSubidaVin <= $ordOrig && $ordenBajadaVin >= $ordDest)) {
-                        continue;
-                    }
-
-                    // Vins a bordo en este tramo
-                    $vinsEnTramo = [];
-                    $sumaPondTramo = 0.0;
-                    foreach ($allVins as $v) {
-                        if ($v['ord_sub'] <= $ordOrig && $v['ord_baj'] >= $ordDest) {
-                            $vinsEnTramo[] = $v;
-                            $seg = (int)($v['id_segmento'] ?? 1);
-                            $sumaPondTramo += ($tarifasBasePond[$seg] ?? 27.0);
+                if ($modalidad === 'DIRECTO') {
+                    foreach ($tramos as $tr) {
+                        // En DIRECTO cada tramo es un sub-envío hacia id_nodo_destino
+                        if ((int)$tr['id_nodo_destino'] !== $nodoBajadaVinId) {
+                            continue;
                         }
+
+                        $nomOrig = 'Origen';
+                        $nomDest = 'Destino';
+                        if (isset($nodosMap[$tr['id_nodo_origen']])) {
+                            $nomOrig = $nodosMap[$tr['id_nodo_origen']]['nombre'];
+                        }
+                        if (isset($nodosMap[$tr['id_nodo_destino']])) {
+                            $nomDest = $nodosMap[$tr['id_nodo_destino']]['nombre'];
+                        }
+
+                        // Vins que comparten este destino
+                        $vinsEnTramo = [];
+                        $sumaPondTramo = 0.0;
+                        foreach ($allVins as $v) {
+                            $vBaj = !empty($v['id_nodo_bajada']) ? (int)$v['id_nodo_bajada'] : (!empty($v['id_parada']) ? (int)$v['id_parada'] : (!empty($nodos) ? (int)$nodos[count($nodos) - 1]['id_nodo'] : 0));
+                            if ($vBaj === $nodoBajadaVinId) {
+                                $vinsEnTramo[] = $v;
+                                $seg = (int)($v['id_segmento'] ?? 1);
+                                $sumaPondTramo += ($tarifasBasePond[$seg] ?? 27.0);
+                            }
+                        }
+                        $volumenTramo = count($vinsEnTramo);
+                        if ($sumaPondTramo <= 0) $sumaPondTramo = (float)$volumenTramo;
+
+                        $costoTramo = (float)$tr['costo_estimado'];
+                        if ($idTipoTraslado === 1 || $idTipoTraslado === 3) {
+                            // En Madrina y Plataforma el costo del sub-envío se divide equitativamente
+                            $cuotaUnidadTramo = ($volumenTramo > 0) ? ($costoTramo / $volumenTramo) : 0.0;
+                        } else {
+                            $cuotaUnidadTramo = ($sumaPondTramo > 0) ? ($costoTramo * ($miPeso / $sumaPondTramo)) : 0.0;
+                        }
+                        $kmTramo = (float)$tr['km_tramo'];
+
+                        $kmRecorridosTotal += $kmTramo;
+                        $costoTotalCalculado += $cuotaUnidadTramo;
+
+                        $tramosRecorridos[] = [
+                            'num' => $idx++,
+                            'origen' => $nomOrig,
+                            'destino' => $nomDest,
+                            'km' => $kmTramo,
+                            'unidades_a_bordo' => $volumenTramo,
+                            'factor' => (float)$tr['factor_aplicado'],
+                            'costo_tramo' => $costoTramo,
+                            'cuota_unidad' => round($cuotaUnidadTramo, 2),
+                            'porcentaje' => ($costoTramo > 0) ? round(($cuotaUnidadTramo / $costoTramo) * 100, 1) : 100
+                        ];
                     }
-                    $volumenTramo = count($vinsEnTramo);
-                    if ($sumaPondTramo <= 0) $sumaPondTramo = (float)$volumenTramo;
+                } else {
+                    foreach ($tramos as $tr) {
+                        $ordOrig = 0;
+                        $ordDest = 1;
+                        $nomOrig = 'Origen';
+                        $nomDest = 'Destino';
+                        if (isset($nodosMap[$tr['id_nodo_origen']])) {
+                            $ordOrig = (int)$nodosMap[$tr['id_nodo_origen']]['orden'];
+                            $nomOrig = $nodosMap[$tr['id_nodo_origen']]['nombre'];
+                        }
+                        if (isset($nodosMap[$tr['id_nodo_destino']])) {
+                            $ordDest = (int)$nodosMap[$tr['id_nodo_destino']]['orden'];
+                            $nomDest = $nodosMap[$tr['id_nodo_destino']]['nombre'];
+                        }
 
-                    $costoTramo = (float)$tr['costo_estimado'];
-                    $cuotaUnidadTramo = ($sumaPondTramo > 0) ? ($costoTramo * ($miPeso / $sumaPondTramo)) : 0.0;
-                    $kmTramo = (float)$tr['km_tramo'];
+                        // ¿Este VIN estuvo presente en este tramo?
+                        if (!($ordenSubidaVin <= $ordOrig && $ordenBajadaVin >= $ordDest)) {
+                            continue;
+                        }
 
-                    $kmRecorridosTotal += $kmTramo;
-                    $costoTotalCalculado += $cuotaUnidadTramo;
+                        // Vins a bordo en este tramo
+                        $vinsEnTramo = [];
+                        $sumaPondTramo = 0.0;
+                        foreach ($allVins as $v) {
+                            if ($v['ord_sub'] <= $ordOrig && $v['ord_baj'] >= $ordDest) {
+                                $vinsEnTramo[] = $v;
+                                $seg = (int)($v['id_segmento'] ?? 1);
+                                $sumaPondTramo += ($tarifasBasePond[$seg] ?? 27.0);
+                            }
+                        }
+                        $volumenTramo = count($vinsEnTramo);
+                        if ($sumaPondTramo <= 0) $sumaPondTramo = (float)$volumenTramo;
 
-                    $tramosRecorridos[] = [
-                        'num' => $idx++,
-                        'origen' => $nomOrig,
-                        'destino' => $nomDest,
-                        'km' => $kmTramo,
-                        'unidades_a_bordo' => $volumenTramo,
-                        'factor' => (float)$tr['factor_aplicado'],
-                        'costo_tramo' => $costoTramo,
-                        'cuota_unidad' => round($cuotaUnidadTramo, 2),
-                        'porcentaje' => ($costoTramo > 0) ? round(($cuotaUnidadTramo / $costoTramo) * 100, 1) : 100
-                    ];
+                        $costoTramo = (float)$tr['costo_estimado'];
+                        if ($idTipoTraslado === 1 || $idTipoTraslado === 3) {
+                            $cuotaUnidadTramo = ($volumenTramo > 0) ? ($costoTramo / $volumenTramo) : 0.0;
+                        } else {
+                            $cuotaUnidadTramo = ($sumaPondTramo > 0) ? ($costoTramo * ($miPeso / $sumaPondTramo)) : 0.0;
+                        }
+                        $kmTramo = (float)$tr['km_tramo'];
+
+                        $kmRecorridosTotal += $kmTramo;
+                        $costoTotalCalculado += $cuotaUnidadTramo;
+
+                        $tramosRecorridos[] = [
+                            'num' => $idx++,
+                            'origen' => $nomOrig,
+                            'destino' => $nomDest,
+                            'km' => $kmTramo,
+                            'unidades_a_bordo' => $volumenTramo,
+                            'factor' => (float)$tr['factor_aplicado'],
+                            'costo_tramo' => $costoTramo,
+                            'cuota_unidad' => round($cuotaUnidadTramo, 2),
+                            'porcentaje' => ($costoTramo > 0) ? round(($cuotaUnidadTramo / $costoTramo) * 100, 1) : 100
+                        ];
+                    }
                 }
             }
 
@@ -1039,6 +1658,200 @@ class Lgs_envios extends Controllers
 
         } catch (Throwable $e) {
             echo "Error crítico: " . $e->getMessage();
+        }
+    }
+
+    /**
+     * POST: Pausa un envío por incidencia u operación y notifica a comercial
+     * URL: {{base_url}}/Lgs_envios/pausarEnvio
+     */
+    public function pausarEnvio(): void
+    {
+        try {
+            $idEnvio = intval($_POST['id_envio'] ?? 0);
+            $motivo = trim($_POST['motivo_pausa'] ?? '');
+            $userId = intval($_SESSION['idUser'] ?? 1);
+            $userName = $_SESSION['userData']['nombres'] ?? 'Usuario Logística';
+
+            if ($idEnvio <= 0) {
+                throw new Exception("ID de envío no válido.");
+            }
+
+            if (empty($motivo)) {
+                throw new Exception("Debe especificar el motivo o la incidencia por la cual se pausa el envío.");
+            }
+
+            $envio = $this->enviosModel->getEnvioCabecera($idEnvio);
+            if (empty($envio)) {
+                throw new Exception("El envío solicitado no existe.");
+            }
+
+            $ok = $this->enviosModel->pausarEnvio($idEnvio, $motivo, $userId);
+            if (!$ok) {
+                throw new Exception("No se pudo actualizar el estado de pausa del envío.");
+            }
+
+            // Notificar a comercial vía correo
+            $this->notificarComercialPausaReanudacion($envio, 'PAUSA', $motivo, $userName);
+
+            echo $this->successResponse([
+                'id_envio' => $idEnvio,
+                'is_pausado' => 1
+            ], "Envío pausado correctamente. Se ha notificado al equipo comercial.");
+        } catch (Throwable $e) {
+            echo $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * POST: Reanuda un envío previamente pausado y notifica a comercial
+     * URL: {{base_url}}/Lgs_envios/reanudarEnvio
+     */
+    public function reanudarEnvio(): void
+    {
+        try {
+            $idEnvio = intval($_POST['id_envio'] ?? 0);
+            $notas = trim($_POST['notas_reanudacion'] ?? '');
+            $userId = intval($_SESSION['idUser'] ?? 1);
+            $userName = $_SESSION['userData']['nombres'] ?? 'Usuario Logística';
+
+            if ($idEnvio <= 0) {
+                throw new Exception("ID de envío no válido.");
+            }
+
+            $envio = $this->enviosModel->getEnvioCabecera($idEnvio);
+            if (empty($envio)) {
+                throw new Exception("El envío solicitado no existe.");
+            }
+
+            $ok = $this->enviosModel->reanudarEnvio($idEnvio, $notas, $userId);
+            if (!$ok) {
+                throw new Exception("No se pudo reanudar el envío.");
+            }
+
+            // Notificar a comercial vía correo
+            $this->notificarComercialPausaReanudacion($envio, 'REANUDACION', $notas ?: 'Operación reanudada normalmente.', $userName);
+
+            echo $this->successResponse([
+                'id_envio' => $idEnvio,
+                'is_pausado' => 0
+            ], "Envío reanudado correctamente. Se ha notificado al equipo comercial.");
+        } catch (Throwable $e) {
+            echo $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * Envía notificación a comercial cuando un envío se pausa o reanuda
+     */
+    private function notificarComercialPausaReanudacion(array $envio, string $accion, string $motivo, string $usuario): void
+    {
+        try {
+            $folio = $envio['folio'] ?? 'Sin Folio';
+            $origen = $envio['origen'] ?? '-';
+            $destino = $envio['destino'] ?? '-';
+            $trasladista = $envio['trasladista'] ?? '-';
+            $esPausa = ($accion === 'PAUSA');
+
+            $asunto = $esPausa 
+                ? "⚠️ ALERTA LOGÍSTICA: Envío {$folio} PAUSADO en Ruta"
+                : "✅ AVISO LOGÍSTICA: Envío {$folio} REANUDADO";
+
+            // Consultar correos del equipo comercial (roles 60: Admin Clientes, 69: Pedidos a Distribuidores, 1: Admin)
+            $db = $this->enviosModel->getConexion();
+            $sqlUsuarios = "SELECT email_user FROM usuarios WHERE rolid IN (60, 69, 1) AND status = 1 AND email_user IS NOT NULL";
+            $stmt = $db->query($sqlUsuarios);
+            $correos = $stmt->fetchAll(PDO::FETCH_COLUMN) ?: [];
+
+            // Filtrar correos válidos y agregar webmaster si está definido
+            $destinatarios = array_filter(array_unique($correos), function($e) {
+                return filter_var(trim($e), FILTER_VALIDATE_EMAIL);
+            });
+
+            if (defined('MAIL_WEBMASTER') && filter_var(MAIL_WEBMASTER, FILTER_VALIDATE_EMAIL)) {
+                $destinatarios[] = MAIL_WEBMASTER;
+            }
+
+            if (empty($destinatarios)) {
+                return;
+            }
+
+            // Cuerpo del correo HTML estilizado
+            $colorHeader = $esPausa ? '#DC2626' : '#16A34A';
+            $tituloHeader = $esPausa ? 'ENVÍO PAUSADO POR INCIDENCIA' : 'ENVÍO REANUDADO';
+            $labelMotivo = $esPausa ? 'Motivo de la Pausa / Incidencia' : 'Observaciones de Reanudación';
+
+            $cuerpoHtml = "
+            <div style='font-family: Arial, sans-serif; max-width: 650px; margin: auto; border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);'>
+                <div style='background-color: {$colorHeader}; color: #ffffff; padding: 24px; text-align: center;'>
+                    <h2 style='margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: 1px;'>{$tituloHeader}</h2>
+                    <p style='margin: 8px 0 0 0; font-size: 14px; opacity: 0.9;'>Folio: <strong>{$folio}</strong></p>
+                </div>
+                <div style='padding: 24px; background-color: #ffffff;'>
+                    <p style='font-size: 14px; color: #334155; margin-bottom: 20px;'>
+                        Se ha registrado un evento de <strong>" . ($esPausa ? 'PAUSA' : 'REANUDACIÓN') . "</strong> en el monitoreo logístico del envío. A continuación los detalles para seguimiento comercial:
+                    </p>
+                    <table style='width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 20px;'>
+                        <tr style='border-bottom: 1px solid #F1F5F9;'>
+                            <td style='padding: 8px 0; color: #64748B; width: 35%;'><strong>Folio Envío:</strong></td>
+                            <td style='padding: 8px 0; color: #0F172A;'><strong>{$folio}</strong></td>
+                        </tr>
+                        <tr style='border-bottom: 1px solid #F1F5F9;'>
+                            <td style='padding: 8px 0; color: #64748B;'><strong>Origen ➔ Destino:</strong></td>
+                            <td style='padding: 8px 0; color: #0F172A;'>{$origen} ➔ {$destino}</td>
+                        </tr>
+                        <tr style='border-bottom: 1px solid #F1F5F9;'>
+                            <td style='padding: 8px 0; color: #64748B;'><strong>Trasladista:</strong></td>
+                            <td style='padding: 8px 0; color: #0F172A;'>{$trasladista}</td>
+                        </tr>
+                        <tr style='border-bottom: 1px solid #F1F5F9;'>
+                            <td style='padding: 8px 0; color: #64748B;'><strong>Registrado por:</strong></td>
+                            <td style='padding: 8px 0; color: #0F172A;'>{$usuario}</td>
+                        </tr>
+                        <tr>
+                            <td style='padding: 8px 0; color: #64748B;'><strong>Fecha / Hora:</strong></td>
+                            <td style='padding: 8px 0; color: #0F172A;'>" . date('Y-m-d H:i:s') . "</td>
+                        </tr>
+                    </table>
+                    <div style='background-color: " . ($esPausa ? '#FEF2F2' : '#F0FDF4') . "; border-left: 4px solid {$colorHeader}; padding: 14px 18px; border-radius: 6px; margin-bottom: 20px;'>
+                        <strong style='color: " . ($esPausa ? '#991B1B' : '#166534') . "; font-size: 13px; display: block; margin-bottom: 4px;'>{$labelMotivo}:</strong>
+                        <p style='margin: 0; font-size: 13px; color: #1E293B;'>{$motivo}</p>
+                    </div>
+                    <div style='text-align: center; margin-top: 25px;'>
+                        <a href='" . base_url() . "/Lgs_envios' style='background-color: #1E293B; color: #ffffff; padding: 10px 24px; text-decoration: none; border-radius: 20px; font-size: 13px; font-weight: bold;'>Ver en Sistema de Logística</a>
+                    </div>
+                </div>
+                <div style='background-color: #F8FAFC; padding: 14px; text-align: center; font-size: 11px; color: #94A3B8; border-top: 1px solid #E2E8F0;'>
+                    Este es un aviso automático generado por el Módulo de Logística MRP LDR Solutions.
+                </div>
+            </div>
+            ";
+
+            // Enviar con PHPMailer
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->isSMTP();
+            $mail->Host       = MAIL_HOST;
+            $mail->SMTPAuth   = true;
+            $mail->Username   = MAIL_USER;
+            $mail->Password   = MAIL_PASS;
+            $mail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
+            $mail->Port       = MAIL_PORT;
+            $mail->CharSet    = 'UTF-8';
+
+            $mail->setFrom(MAIL_USER, MAIL_FROM_NAME);
+            $primerDest = array_shift($destinatarios);
+            $mail->addAddress($primerDest);
+
+            foreach ($destinatarios as $correoCc) {
+                $mail->addCC($correoCc);
+            }
+
+            $mail->isHTML(true);
+            $mail->Subject = $asunto;
+            $mail->Body    = $cuerpoHtml;
+            $mail->send();
+        } catch (Throwable $e) {
+            error_log("Error al notificar pausa/reanudación a comercial: " . $e->getMessage());
         }
     }
 }

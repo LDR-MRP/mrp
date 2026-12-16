@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', function () {
+document.addEventListener('DOMContentLoaded', function() {
 
     /*
     |--------------------------------------------------------------------------
@@ -14,6 +14,13 @@ document.addEventListener('DOMContentLoaded', function () {
     // Aunque actualmente se llama filterPrioridad,
     // aquí se utilizará como filtro de tipo de cliente.
     const filterTipoCliente = document.getElementById('filterPrioridad');
+    const filterEstado = document.getElementById('filterEstado');
+    const filterCorreo = document.getElementById('filterCorreoAcceso');
+    const porPagina = document.getElementById('clientesPorPagina');
+    const anterior = document.getElementById('clientesAnterior');
+    const siguiente = document.getElementById('clientesSiguiente');
+    const rango = document.getElementById('clientesRango');
+    const paginaTexto = document.getElementById('clientesPagina');
 
     const btnRefrescarListado = document.getElementById('btnRefrescarListado');
 
@@ -24,7 +31,7 @@ document.addEventListener('DOMContentLoaded', function () {
     */
 
     let listadoActual = [];
-    let tipoClienteActual = 'TODAS';
+    let paginaActual = 1;
     let controladorCarga = null;
 
     /*
@@ -33,28 +40,7 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    const TOTAL_COLUMNAS = 9;
-
-    const ENDPOINTS_CLIENTES = {
-        TODAS: `${base_url}/cli_clientes/getTodos`,
-        DISTRIBUIDORES: `${base_url}/cli_clientes/getDistribuidores`,
-        INTERNOS: `${base_url}/cli_clientes/getInternos`,
-        EXTERNOS: `${base_url}/cli_clientes/getExternos`,
-        GUBERNAMENTALES: `${base_url}/cli_clientes/getGubernamentales`
-    };
-
-    /*
-    |--------------------------------------------------------------------------
-    | ENDPOINTS
-    |--------------------------------------------------------------------------
-    */
-
-    function getListadoEndpoint(tipo) {
-        const tipoNormalizado = normalizarTextoSimple(tipo).toUpperCase();
-
-        return ENDPOINTS_CLIENTES[tipoNormalizado]
-            || ENDPOINTS_CLIENTES.TODAS;
-    }
+    const TOTAL_COLUMNAS = 10;
 
     /*
     |--------------------------------------------------------------------------
@@ -93,9 +79,9 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function escapeHtml(valor) {
         const div = document.createElement('div');
-        div.textContent = valor === null || valor === undefined
-            ? ''
-            : String(valor);
+        div.textContent = valor === null || valor === undefined ?
+            '' :
+            String(valor);
 
         return div.innerHTML;
     }
@@ -114,9 +100,9 @@ document.addEventListener('DOMContentLoaded', function () {
     function convertirNumero(valor, valorPredeterminado = 0) {
         const numero = Number(valor);
 
-        return Number.isFinite(numero)
-            ? numero
-            : valorPredeterminado;
+        return Number.isFinite(numero) ?
+            numero :
+            valorPredeterminado;
     }
 
     function obtenerArrayRespuesta(data) {
@@ -155,9 +141,9 @@ document.addEventListener('DOMContentLoaded', function () {
             4: 'GUBERNAMENTAL'
         };
 
-        return tipos[idtipo]
-            || normalizarTextoSimple(row.tipo_cliente)
-            || 'SIN TIPO';
+        return tipos[idtipo] ||
+            normalizarTextoSimple(row.tipo_cliente) ||
+            'SIN TIPO';
     }
 
     /*
@@ -181,7 +167,7 @@ document.addEventListener('DOMContentLoaded', function () {
             return 'ELIMINADO';
         }
 
-        return 'SIN ESTADO';
+        return estadoNumero === 3 ? 'SUSPENDIDO' : 'SIN ESTADO';
     }
 
     function badgeEstado(estado) {
@@ -217,7 +203,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return `
             <span class="badge bg-light text-dark border">
                 <i class="ri-question-line me-1"></i>
-                Sin estado
+                ${estadoNumero === 3 ? "Suspendido" : "Sin estado"}
             </span>
         `;
     }
@@ -357,9 +343,9 @@ document.addEventListener('DOMContentLoaded', function () {
             return 'Sin crédito';
         }
 
-        return cantidad === 1
-            ? '1 día'
-            : `${cantidad} días`;
+        return cantidad === 1 ?
+            '1 día' :
+            `${cantidad} días`;
     }
 
     /*
@@ -433,6 +419,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 nombre_estado: obtenerNombreEstado(estado),
 
                 tipo_cliente: tipoCliente,
+                nombre_tipo_cliente: normalizarTextoSimple(row.tipo_cliente) || tipoCliente,
+                fecha_envio_accesos: normalizarTextoSimple(row.fecha_envio_accesos),
 
                 fecha_creacion: normalizarTextoSimple(
                     row.fecha_creacion
@@ -457,18 +445,27 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function aplicarFiltros(rows) {
         const textoBusqueda = normalizarTextoBusqueda(
-            filterSearch?.value
+            filterSearch ?.value
         );
 
-        const fechaDesde = filterDesde?.value || '';
-        const fechaHasta = filterHasta?.value || '';
+        const fechaDesde = filterDesde ?.value || '';
+        const fechaHasta = filterHasta ?.value || '';
+        const tipo = filterTipoCliente.value;
+        const estado = filterEstado.value;
+        const correo = filterCorreo.value;
 
         return rows.filter(row => {
+            if ((tipo && String(row.idtipo_cliente) !== tipo)
+                || (estado && String(row.estado) !== estado)
+                || (correo && estadoCorreoAcceso(row) !== correo)) {
+                return false;
+            }
+
             const camposBusqueda = [
                 row.codigo_cliente,
                 row.razon_social,
                 row.nombre_comercial,
-                row.rfc
+                row.rfc, row.correo, row.telefono, row.celular
             ];
 
             const coincideBusqueda = camposBusqueda.some(campo => {
@@ -481,17 +478,15 @@ document.addEventListener('DOMContentLoaded', function () {
             }
 
             if (
-                fechaDesde
-                && row.fecha_filtro
-                && row.fecha_filtro < fechaDesde
+                fechaDesde &&
+                (!row.fecha_filtro || row.fecha_filtro < fechaDesde)
             ) {
                 return false;
             }
 
             if (
-                fechaHasta
-                && row.fecha_filtro
-                && row.fecha_filtro > fechaHasta
+                fechaHasta &&
+                (!row.fecha_filtro || row.fecha_filtro > fechaHasta)
             ) {
                 return false;
             }
@@ -508,13 +503,19 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function construirBotonesOpciones(row) {
         const idcliente = convertirNumero(row.idcliente);
+        const botonFicha = row.codigo_cliente ? `
+            <button type="button" class="btn btn-sm btn-soft-danger" data-ficha-cliente=${idcliente}
+                title="Descargar ficha PDF" aria-label="Descargar ficha PDF">
+                <i class="ri-file-pdf-line" aria-hidden="true"></i>
+            </button>` : '';
 
         return `
             <div class="d-flex justify-content-end align-items-center gap-1 flex-nowrap">
+                ${botonFicha}
 
                 <button
                     type="button"
-                    class="btn btn-sm btn-soft-info"
+                    class="btn btn-sm btn-soft-info d-none"
                     title="Ver información del cliente"
                     aria-label="Ver información del cliente"
                     onclick="fntViewCliente(${idcliente})"
@@ -770,6 +771,11 @@ document.addEventListener('DOMContentLoaded', function () {
                     ${badgeEstado(row.estado)}
                 </td>
 
+                <td class="text-nowrap">
+                    ${escapeHtml(estadoCorreoAcceso(row))}
+                    ${row.fecha_envio_accesos ? '<br><small class="text-muted">' +
+                        escapeHtml(formatearFechaHora(row.fecha_envio_accesos)) + '</small>' : ''}
+                </td>
                 <td class="text-end">
                     ${construirBotonesOpciones(row)}
                 </td>
@@ -791,8 +797,8 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function inicializarTooltips() {
         if (
-            typeof bootstrap === 'undefined'
-            || typeof bootstrap.Tooltip === 'undefined'
+            typeof bootstrap === 'undefined' ||
+            typeof bootstrap.Tooltip === 'undefined'
         ) {
             return;
         }
@@ -817,33 +823,53 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    function refrescarConFiltrosCliente() {
-        const filasFiltradas = aplicarFiltros(listadoActual);
-        pintarTabla(filasFiltradas);
+    function actualizarIndicadores(totalFiltrado) {
+        document.getElementById('clientesTotal').textContent = listadoActual.length;
+        document.getElementById('clientesActivos').textContent = listadoActual.filter(row => row.estado === 2).length;
+        document.getElementById('clientesDistribuidores').textContent = listadoActual.filter(row => row.idtipo_cliente === 1).length;
+        document.getElementById('clientesFiltrados').textContent = totalFiltrado;
     }
 
-    async function renderListado(tipo = 'TODAS') {
-        if (!tbodyListados) {
-            return;
-        }
+    function refrescarConFiltrosCliente() {
+        const filas = aplicarFiltros(listadoActual);
+        const tamanio = Number(porPagina.value);
+        const paginas = Math.max(1, Math.ceil(filas.length / tamanio));
+        paginaActual = Math.max(1, Math.min(paginaActual, paginas));
+        const desde = (paginaActual - 1) * tamanio;
+        const hasta = Math.min(desde + tamanio, filas.length);
 
-        tipoClienteActual = normalizarTextoSimple(tipo).toUpperCase()
-            || 'TODAS';
+        anterior.disabled = paginaActual === 1;
+        siguiente.disabled = paginaActual >= paginas;
+        paginaTexto.textContent = filas.length ? `Página ${paginaActual} de ${paginas}` : '';
+        rango.textContent = filas.length ? `${desde + 1}–${hasta} de ${filas.length} registros` : '0 registros';
+        actualizarIndicadores(filas.length);
+        pintarTabla(filas.slice(desde, hasta));
+    }
 
+    function reiniciarPagina() {
+        paginaActual = 1;
+        if (!controladorCarga) refrescarConFiltrosCliente();
+    }
+
+    async function renderListado() {
         if (controladorCarga) {
             controladorCarga.abort();
         }
 
-        controladorCarga = new AbortController();
+        const solicitud = new AbortController();
+        controladorCarga = solicitud;
 
         mostrarCargando();
+        anterior.disabled = siguiente.disabled = true;
+        rango.textContent = '';
+        paginaTexto.textContent = '';
 
         try {
-            const endpoint = getListadoEndpoint(tipoClienteActual);
+            const endpoint = `${base_url}/cli_clientes/getTodos`;
 
             const respuesta = await fetchJson(
                 endpoint,
-                controladorCarga.signal
+                solicitud.signal
             );
 
             listadoActual = normalizarRows(respuesta);
@@ -858,13 +884,16 @@ document.addEventListener('DOMContentLoaded', function () {
             console.error('Error al cargar clientes:', error);
 
             listadoActual = [];
+            actualizarIndicadores(0);
 
             mostrarError(
                 error.message || 'Ocurrió un error inesperado.'
             );
 
         } finally {
-            controladorCarga = null;
+            if (controladorCarga === solicitud) {
+                controladorCarga = null;
+            }
         }
     }
 
@@ -877,7 +906,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function debounce(funcion, tiempo = 300) {
         let temporizador;
 
-        return function (...argumentos) {
+        return function(...argumentos) {
             clearTimeout(temporizador);
 
             temporizador = setTimeout(() => {
@@ -886,58 +915,252 @@ document.addEventListener('DOMContentLoaded', function () {
         };
     }
 
-    const ejecutarBusqueda = debounce(
-        refrescarConFiltrosCliente,
-        250
-    );
+    function estadoCorreoAcceso(row) {
+        if (row.idtipo_cliente !== 1) return 'No aplica';
+        return row.fecha_envio_accesos ? 'Enviado' : 'Pendiente';
+    }
 
-    /*
-    |--------------------------------------------------------------------------
-    | EVENTOS
-    |--------------------------------------------------------------------------
-    */
+    const recursosReporte = new Map();
 
-    if (filterTipoCliente) {
-        filterTipoCliente.addEventListener('change', function () {
-            const tipoSeleccionado = this.value || 'TODAS';
+    function cargarScriptReporte(url) {
+        if (!recursosReporte.has(url)) {
+            const promesa = new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = url;
+                script.onload = resolve;
+                script.onerror = () => {
+                    script.remove();
+                    recursosReporte.delete(url);
+                    reject(new Error('No se pudo cargar la biblioteca de exportación.'));
+                };
+                document.head.appendChild(script);
+            });
+            recursosReporte.set(url, promesa);
+        }
+        return recursosReporte.get(url);
+    }
 
-            renderListado(tipoSeleccionado);
+    async function obtenerLogoReporte() {
+        const respuesta = await fetch(`${base_url}/cli_clientes/getLogoReporte`);
+        if (!respuesta.ok || !respuesta.headers.get('content-type')?.startsWith('image/png')) {
+            throw new Error('No se pudo cargar el logotipo del reporte.');
+        }
+        const imagen = await respuesta.blob();
+        return new Promise((resolve, reject) => {
+            const lector = new FileReader();
+            lector.onload = () => resolve(lector.result);
+            lector.onerror = reject;
+            lector.readAsDataURL(imagen);
         });
     }
 
-    if (btnRefrescarListado) {
-        btnRefrescarListado.addEventListener('click', function () {
-            renderListado(tipoClienteActual);
-        });
+    async function cargarPdfMake() {
+        if (!window.pdfMake?.createPdf) {
+            await cargarScriptReporte('https://cdn.jsdelivr.net/npm/pdfmake@0.2.12/build/pdfmake.min.js');
+        }
+        if (!window.pdfMake.vfs && !window.pdfMake.fonts?.Roboto) {
+            await cargarScriptReporte('https://cdn.jsdelivr.net/npm/pdfmake@0.2.12/build/vfs_fonts.js');
+        }
     }
 
-    if (filterSearch) {
-        filterSearch.addEventListener('input', ejecutarBusqueda);
+    async function descargarFichaCliente(cliente, boton) {
+        boton.disabled = true;
+        try {
+            const url = `${base_url}/cli_clientes/getFichaCliente?codigo=${encodeURIComponent(cliente.codigo_cliente)}`;
+            const respuesta = await fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } });
+            const ficha = await respuesta.json();
+            if (!respuesta.ok || !ficha.status) {
+                throw new Error(ficha.message || 'No fue posible consultar la ficha.');
+            }
+
+            const [logo] = await Promise.all([obtenerLogoReporte().catch(() => null), cargarPdfMake()]);
+            const { codigo, nombre, secciones } = ficha.data;
+            const contenido = [
+                { text: 'Ficha del cliente', style: 'titulo' },
+                { text: nombre, style: 'nombre' },
+                { text: codigo, color: '#475569', margin: [0, 2, 0, 12] }
+            ];
+            for (const { titulo, registros } of secciones) {
+                const filas = [[{ text: titulo, colSpan: 2, style: 'seccion' }, {}]];
+                if (!registros.some(campos => campos.length)) {
+                    filas.push([{ text: 'Sin información registrada', colSpan: 2, color: '#64748b' }, {}]);
+                }
+                registros.forEach((campos, indice) => {
+                    if (registros.length > 1) {
+                        filas.push([{ text: `Registro ${indice + 1}`, colSpan: 2, bold: true, fillColor: '#eef2f7' }, {}]);
+                    }
+                    for (const [etiqueta, valor] of campos) {
+                        filas.push([{ text: etiqueta, color: '#334155', bold: true }, { text: valor }]);
+                    }
+                });
+                contenido.push({
+                    margin: [0, 0, 0, 12],
+                    table: { headerRows: 1, keepWithHeaderRows: 1, widths: [136, '*'], body: filas },
+                    layout: {
+                        hLineWidth: () => 0.5, hLineColor: () => '#dbe4ee', vLineWidth: () => 0,
+                        paddingLeft: () => 9, paddingRight: () => 9, paddingTop: () => 5, paddingBottom: () => 5
+                    }
+                });
+            }
+
+            const fecha = new Intl.DateTimeFormat('es-MX', {
+                dateStyle: 'medium', timeZone: 'America/Mexico_City'
+            }).format(new Date());
+            const archivo = window.pdfMake.createPdf({
+                info: { title: `Ficha del cliente ${codigo}` },
+                pageSize: 'A4',
+                pageMargins: [40, 76, 40, 47],
+                defaultStyle: { fontSize: 9, color: '#0f172a' },
+                header: {
+                    margin: [40, 24, 40, 0],
+                    columns: [
+                        logo ? { image: logo, fit: [115, 36] } : { text: 'MRP', bold: true, fontSize: 14 },
+                        { stack: [{ text: 'Ficha del cliente', bold: true }, fecha],
+                            alignment: 'right', color: '#475569', fontSize: 9 }
+                    ]
+                },
+                footer: (pagina, total) => ({
+                    margin: [40, 12, 40, 0], color: '#475569', fontSize: 8,
+                    columns: [{ text: `${codigo}  ·  Uso interno` }, { text: `Página ${pagina} de ${total}`, alignment: 'right' }]
+                }),
+                styles: {
+                    titulo: { fontSize: 25, bold: true, color: '#172c44' },
+                    nombre: { fontSize: 13, bold: true, margin: [0, 5, 0, 0] },
+                    seccion: { fontSize: 10, bold: true, color: 'white', fillColor: '#25374b' }
+                },
+                content: contenido
+            });
+            await new Promise(resolve => archivo.download(`Ficha-${codigo.replace(/[^a-z0-9_-]/gi, '-')}.pdf`, resolve));
+        } catch (error) {
+            window.alert(error.message || 'No fue posible generar el PDF del cliente.');
+        } finally {
+            boton.disabled = false;
+        }
     }
 
-    if (filterDesde) {
-        filterDesde.addEventListener(
-            'change',
-            refrescarConFiltrosCliente
-        );
+    async function exportarClientes(formato, boton) {
+        if (controladorCarga || boton.disabled) return;
+        const filas = aplicarFiltros(listadoActual);
+        if (!filas.length) {
+            window.alert('No hay clientes para exportar con los filtros actuales.');
+            return;
+        }
+
+        const encabezados = [
+            'Código', 'Tipo de cliente', 'Razón social', 'Nombre comercial', 'RFC', 'Correo',
+            'Teléfono', 'Celular', 'Límite de crédito', 'Días de crédito', 'Estatus',
+            'Fecha de registro', 'Correo de acceso', 'Último envío'
+        ];
+        const datos = filas.map(row => [
+            row.codigo_cliente, row.nombre_tipo_cliente, row.razon_social, row.nombre_comercial,
+            row.rfc, row.correo, row.telefono, row.celular, row.limite_credito,
+            row.dias_credito, row.nombre_estado, formatearFecha(row.fecha_creacion),
+            estadoCorreoAcceso(row), row.fecha_envio_accesos ? formatearFechaHora(row.fecha_envio_accesos) : ''
+        ]);
+
+        boton.disabled = true;
+        try {
+            const logo = await obtenerLogoReporte();
+            const fecha = new Intl.DateTimeFormat('es-MX', { dateStyle: 'short' }).format(new Date());
+            if (formato === 'xlsx') {
+                if (!window.ExcelJS) {
+                    await cargarScriptReporte('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
+                }
+                const libro = new window.ExcelJS.Workbook();
+                const hoja = libro.addWorksheet('Clientes', { views: [{ state: 'frozen', ySplit: 5 }] });
+                const idLogo = libro.addImage({ base64: logo, extension: 'png' });
+                hoja.addImage(idLogo, { tl: { col: 0, row: 0 }, ext: { width: 140, height: 42 } });
+                hoja.getCell('C2').value = 'Reporte de clientes';
+                hoja.getCell('C2').font = { bold: true, size: 16 };
+                hoja.getCell('C3').value = `Fecha de emisión ${fecha}`;
+                hoja.getRow(5).values = encabezados;
+                hoja.getRow(5).eachCell(celda => {
+                    celda.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+                    celda.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF25374B' } };
+                });
+                hoja.addRows(datos);
+                hoja.autoFilter = { from: 'A5', to: 'N5' };
+                hoja.getColumn(9).numFmt = '"$"#,##0.00';
+                [19, 25, 38, 30, 18, 36, 19, 19, 22, 18, 16, 20, 20, 24]
+                    .forEach((ancho, indice) => { hoja.getColumn(indice + 1).width = ancho; });
+                const archivo = await libro.xlsx.writeBuffer();
+                const url = URL.createObjectURL(new Blob([archivo], {
+                    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                }));
+                const enlace = document.createElement('a');
+                enlace.href = url;
+                enlace.download = 'Reporte-clientes.xlsx';
+                enlace.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } else {
+                await cargarPdfMake();
+                const cuerpo = [
+                    encabezados.map(text => ({ text, bold: true, color: 'white', fillColor: '#25374B' })),
+                    ...datos.map(fila => fila.map((valor, indice) =>
+                        indice === 8 ? formatearMoneda(valor) : String(valor)))
+                ];
+                window.pdfMake.createPdf({
+                    pageSize: 'A3',
+                    pageOrientation: 'landscape',
+                    pageMargins: [28, 72, 28, 36],
+                    defaultStyle: { fontSize: 8 },
+                    header: {
+                        margin: [28, 20, 28, 0],
+                        columns: [
+                            { image: logo, fit: [112, 40] },
+                            { stack: [{ text: 'Reporte de clientes', bold: true, fontSize: 17 }, fecha],
+                                alignment: 'right' }
+                        ]
+                    },
+                    footer: (pagina, total) => ({
+                        text: `Página ${pagina} de ${total}`, alignment: 'right', margin: [28, 0]
+                    }),
+                    content: [{
+                        table: { headerRows: 1, widths: [67, 70, '*', '*', 64, '*', 53, 53, 60, 46, 45, 56, 53, 66], body: cuerpo },
+                        layout: 'lightHorizontalLines'
+                    }]
+                }).download('Reporte-clientes.pdf');
+            }
+        } catch (error) {
+            window.alert(error.message || 'No se pudo generar el reporte.');
+        } finally {
+            boton.disabled = false;
+        }
     }
 
-    if (filterHasta) {
-        filterHasta.addEventListener(
-            'change',
-            refrescarConFiltrosCliente
-        );
-    }
+    document.getElementById('btnClientesExcel')?.addEventListener('click', event => {
+        exportarClientes('xlsx', event.currentTarget);
+    });
+    document.getElementById('btnClientesPdf')?.addEventListener('click', event => {
+        exportarClientes('pdf', event.currentTarget);
+    });
 
-    /*
-    |--------------------------------------------------------------------------
-    | CARGA INICIAL
-    |--------------------------------------------------------------------------
-    */
+    filterSearch.addEventListener('input', debounce(reiniciarPagina, 250));
+    [filterTipoCliente, filterDesde, filterHasta, filterEstado, filterCorreo, porPagina]
+        .forEach(campo => campo.addEventListener('change', reiniciarPagina));
+    btnRefrescarListado.addEventListener('click', renderListado);
+    document.getElementById('btnLimpiarFiltros').addEventListener('click', () => {
+        [filterSearch, filterTipoCliente, filterDesde, filterHasta, filterEstado, filterCorreo]
+            .forEach(campo => { campo.value = ''; });
+        reiniciarPagina();
+    });
+    anterior.addEventListener('click', () => {
+        paginaActual--;
+        refrescarConFiltrosCliente();
+    });
+    siguiente.addEventListener('click', () => {
+        paginaActual++;
+        refrescarConFiltrosCliente();
+    });
+    tbodyListados.addEventListener('click', event => {
+        const boton = event.target.closest('[data-ficha-cliente]');
+        if (boton) {
+            const cliente = listadoActual.find(row => String(row.idcliente) === boton.dataset.fichaCliente);
+            if (cliente) descargarFichaCliente(cliente, boton);
+        }
+    });
 
-    const tipoInicial = filterTipoCliente?.value || 'TODAS';
-
-    renderListado(tipoInicial);
+    renderListado();
 });
 
 
@@ -967,7 +1190,7 @@ function fntAccesosCliente(idcliente) {
 
     window.location.href =
         `${base_url}/cli_clientes/accesos/${idcliente}`;
- 
+
 }
 
 
@@ -1012,6 +1235,6 @@ function fntDelCliente(idcliente) {
 
 /*creamos la funcionalidad para redirecionar a la vista de crear un nuevo cliente */
 
-document.getElementById("btnAgregarCliente").addEventListener("click", function () {
+document.getElementById("btnAgregarCliente").addEventListener("click", function() {
     window.location.href = base_url + "/cli_clientes/create";
 });

@@ -33,6 +33,20 @@ class Inv_almacenes extends Controllers
 		$this->views->getView($this, "inv_almacenes", $data);
 	}
 
+	private function syncLogisticaPlantasWms(): void
+	{
+		try {
+			if (!class_exists('Lgs_enviosModel') && file_exists('Models/Lgs_enviosModel.php')) {
+				require_once 'Models/Lgs_enviosModel.php';
+			}
+			if (class_exists('Lgs_enviosModel')) {
+				(new Lgs_enviosModel())->sincronizarPlantasYAlmacenes();
+			}
+		} catch (Throwable $e) {
+			error_log('Inv_almacenes::syncLogisticaPlantasWms: ' . $e->getMessage());
+		}
+	}
+
 	public function setAlmacen()
 	{
 		if ($_POST) {
@@ -57,6 +71,17 @@ class Inv_almacenes extends Controllers
 				$correo = strClean($_POST['correo-input']);
 				$precio = intval($_POST['listPrecios']);
 				$estado = intval($_POST['estado-select']);
+				// Planta del almacén (wms_almacenes.plantaid -> mrp_planta). Opcional; 0/vacío = sin planta.
+				$plantaid = intval($_POST['planta-select'] ?? 0);
+				$plantaid = $plantaid > 0 ? $plantaid : null;
+				// Almacén facturable (wms_almacenes.facturable): 0 = No, 1 = Sí
+				$facturable = intval($_POST['facturable-select'] ?? 0) === 1 ? 1 : 0;
+				// Almacén de Producto Terminado (wms_almacenes.pt): 0 = No, 1 = Sí
+				$pt = intval($_POST['pt-select'] ?? 0) === 1 ? 1 : 0;
+				if ($plantaid !== null && !$this->model->existePlantaActiva($plantaid)) {
+					echo json_encode(array("status" => false, "msg" => 'La planta seleccionada no existe o está inactiva.'), JSON_UNESCAPED_UNICODE);
+					die();
+				}
 
 
 				if ($intidalmacen == 0) {
@@ -66,13 +91,13 @@ class Inv_almacenes extends Controllers
 
 					//Crear 
 					if ($_SESSION['permisosMod']['w']) {
-						$request_almacen = $this->model->inserAlmacen($clave_almacen, $descripcion, $direccion, $encargado, $telefono, $correo, $precio, $fecha_creacion, $estado);
+						$request_almacen = $this->model->inserAlmacen($clave_almacen, $descripcion, $direccion, $encargado, $telefono, $correo, $precio, $fecha_creacion, $estado, $plantaid, $facturable, $pt);
 						$option = 1;
 					}
 				} else {
 					//Actualizar
 					if ($_SESSION['permisosMod']['u']) {
-						$request_almacen = $this->model->updateAlmacen($intidalmacen, $clave_almacen, $descripcion, $direccion, $encargado, $telefono, $correo, $precio, $estado);
+						$request_almacen = $this->model->updateAlmacen($intidalmacen, $clave_almacen, $descripcion, $direccion, $encargado, $telefono, $correo, $precio, $estado, $plantaid, $facturable, $pt);
 						$option = 2;
 					}
 				}
@@ -81,6 +106,7 @@ class Inv_almacenes extends Controllers
 
 					$arrResponse = array('status' => false, 'msg' => '¡Atención! El almacen ya existe.');
 				} else if ($request_almacen > 0) {
+					$this->syncLogisticaPlantasWms();
 
 					if ($option == 1) {
 						$arrResponse = array('status' => true, 'msg' => 'La información se ha registrado exitosamente', 'tipo' => 'insert');
@@ -105,6 +131,18 @@ class Inv_almacenes extends Controllers
 				$btnView = '';
 				$btnEdit = '';
 				$btnDelete = '';
+
+				$arrData[$i]['planta'] = empty($arrData[$i]['plantaid'])
+					? '<span class="badge bg-warning-subtle text-warning" title="Asigna la planta desde Editar">Sin planta</span>'
+					: htmlspecialchars($arrData[$i]['cve_planta'] . ' · ' . $arrData[$i]['nombre_planta'], ENT_QUOTES, 'UTF-8');
+
+				$arrData[$i]['facturable'] = intval($arrData[$i]['facturable']) === 1
+					? '<span class="badge bg-success-subtle text-success">Sí</span>'
+					: '<span class="badge bg-secondary-subtle text-secondary">No</span>';
+
+				$arrData[$i]['pt'] = intval($arrData[$i]['pt']) === 1
+					? '<span class="badge bg-primary-subtle text-primary">Sí</span>'
+					: '<span class="badge bg-secondary-subtle text-secondary">No</span>';
 
 				if ($arrData[$i]['estado'] == 2) {
 					$arrData[$i]['estado'] = '<span class="badge bg-success">Activo</span>';
@@ -156,6 +194,7 @@ class Inv_almacenes extends Controllers
 				$intidalmacen = intval($_POST['idalmacen']);
 				$requestDelete = $this->model->deleteAlmacen($intidalmacen);
 				if ($requestDelete) {
+					$this->syncLogisticaPlantasWms();
 					$arrResponse = array('status' => true, 'msg' => 'El registro fue eliminado satisfactoriamente.');
 				} else {
 					$arrResponse = array('status' => false, 'msg' => 'Error al eliminar el usuario.');
@@ -166,6 +205,21 @@ class Inv_almacenes extends Controllers
 		die();
 	}
 
+
+	/** Options del select de planta (solo plantas activas). */
+	public function getSelectPlantas()
+	{
+		if (empty($_SESSION['permisosMod']['r'])) {
+			die();
+		}
+		$htmlOptions = '<option value="">-- Sin planta --</option>';
+		foreach ($this->model->selectPlantas() as $p) {
+			$htmlOptions .= '<option value="' . (int)$p['idplanta'] . '">'
+				. htmlspecialchars($p['cve_planta'] . ' - ' . $p['nombre_planta'], ENT_QUOTES, 'UTF-8') . '</option>';
+		}
+		echo $htmlOptions;
+		die();
+	}
 
 	public function getSelectAlmacenes($idprecio)
 	{

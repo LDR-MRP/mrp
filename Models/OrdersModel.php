@@ -1,27 +1,18 @@
 <?php
 
+require_once __DIR__ . '/../Services/PedPedidosZonaHoraria.php';
 class OrdersModel extends Mysql
 {
-    /**
-     * Inicializa el modelo de acceso del portal de pedidos
-     * y ejecuta el constructor de la clase principal Mysql.
-     */
+    use PedPedidosZonaHoraria;
+
+
     public function __construct()
     {
         parent::__construct();
+        $this->configurarZonaHorariaPedidos();
     }
 
-    /**
-     * Obtiene la información de acceso de un usuario mediante
-     * su correo electrónico, siempre que el cliente esté activo.
-     *
-     * @param string $correo Correo electrónico del usuario.
-     *
-     * @return mixed
-     */
-    public function selectUsuarioPorCorreo(
-        string $correo
-    ) {
+    public function selectUsuarioPorCorreo(string $correo) {
         $sql = "SELECT
                 ua.idusuario_acceso,
                 ua.idcliente,
@@ -49,18 +40,7 @@ class OrdersModel extends Mysql
             $sql
         );
     }
-
-    /**
-     * Obtiene la información completa de acceso de un usuario
-     * mediante su identificador.
-     *
-     * @param int $idusuarioAcceso Identificador del usuario de acceso.
-     *
-     * @return mixed
-     */
-    public function selectUsuarioAccesoPorId(
-        int $idusuarioAcceso
-    ) {
+    public function selectUsuarioAccesoPorId(int $idusuarioAcceso) {
         $sql = "SELECT
                 idusuario_acceso,
                 idcliente,
@@ -77,31 +57,14 @@ class OrdersModel extends Mysql
                 bloqueado_hasta,
                 estado
             FROM cli_usuarios_acceso
-            WHERE idusuario_acceso = ?
+            WHERE idusuario_acceso = $idusuarioAcceso
             LIMIT 1
         ";
 
-        return $this->select(
-            $sql,
-            [$idusuarioAcceso]
-        );
+        return $this->select($sql);
     }
 
-    /**
-     * Actualiza el número de intentos fallidos de inicio de sesión
-     * y establece, cuando corresponda, la fecha de bloqueo de la cuenta.
-     *
-     * @param int         $idusuarioAcceso Identificador del usuario.
-     * @param int         $intentos Número de intentos fallidos.
-     * @param string|null $bloqueadoHasta Fecha límite del bloqueo.
-     *
-     * @return mixed
-     */
-    public function updateIntentosFallidos(
-        int $idusuarioAcceso,
-        int $intentos,
-        ?string $bloqueadoHasta
-    ) {
+    public function updateIntentosFallidos(int $idusuarioAcceso,int $intentos,?string $bloqueadoHasta) {
         $sql = "UPDATE cli_usuarios_acceso
             SET
                 intentos_fallidos = ?,
@@ -124,16 +87,11 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Registra la fecha y hora del último inicio de sesión exitoso,
-     * reinicia los intentos fallidos y elimina cualquier bloqueo activo.
-     *
      * @param int $idusuarioAcceso Identificador del usuario.
      *
      * @return mixed
      */
-    public function updateUltimoLogin(
-        int $idusuarioAcceso
-    ) {
+    public function updateUltimoLogin(int $idusuarioAcceso) {
         $sql = "UPDATE cli_usuarios_acceso
             SET
                 ultimo_login = CONVERT_TZ(
@@ -158,7 +116,7 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Actualiza la contraseña definitiva del usuario, elimina los datos
+     * Actualizms la contraseña definitiva del usuario, elimina los datos
      * de recuperación y restablece los intentos fallidos y bloqueos.
      *
      * @param int    $idusuarioAcceso Identificador del usuario.
@@ -166,10 +124,7 @@ class OrdersModel extends Mysql
      *
      * @return mixed
      */
-    public function updatePasswordDefinitiva(
-        int $idusuarioAcceso,
-        string $passwordHash
-    ) {
+    public function updatePasswordDefinitiva(int $idusuarioAcceso,string $passwordHash) {
         $sql = "UPDATE cli_usuarios_acceso
             SET
                 password_hash = ?,
@@ -224,8 +179,8 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Registra un PIN de doble autenticación con su código cifrado,
-     * challenge, expiración e información de la sesión.
+     * Registramoss un PIN de doble autenticación con su código cifrado,
+     * challenge, expiración e informacin de la sesión.
      *
      * @param int    $idusuarioAcceso Identificador del usuario.
      * @param string $codigoHash Código PIN cifrado.
@@ -292,7 +247,7 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Obtiene el PIN activo más reciente relacionado con un usuario
+     * Obtienemos el PIN activo más reciente relacionado con un usuario
      * y un challenge específico.
      *
      * @param int    $idusuarioAcceso Identificador del usuario.
@@ -340,10 +295,7 @@ class OrdersModel extends Mysql
      *
      * @return mixed
      */
-    public function updateIntentoPin(
-        int $idpin,
-        int $intentos
-    ) {
+    public function updateIntentoPin(int $idpin,int $intentos) {
         $sql = "UPDATE cli_usuarios_acceso_pines
             SET intentos = ?
             WHERE idpin = ?
@@ -366,9 +318,7 @@ class OrdersModel extends Mysql
      *
      * @return mixed
      */
-    public function validarPinCorrecto(
-        int $idpin
-    ) {
+    public function validarPinCorrecto(int $idpin) {
         $sql = "UPDATE cli_usuarios_acceso_pines
             SET
                 utilizado = 1,
@@ -408,8 +358,8 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Registra en la bitácora los eventos relacionados con el acceso
-     * de los usuarios, incluyendo el resultado, dispositivo, navegador,
+     * Registramos en la bitácor los eventos relacionados con el acceso
+     * de los usuaridos, incluyendo el resultado, dispositivo, navegador,
      * dirección IP, sesión y motivo del evento.
      *
      * @param int|null    $idusuarioAcceso Identificador del usuario.
@@ -551,9 +501,9 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Obtiene un usuario mediante un token de recuperación y valida
+     * Obtienemos un usuario mediante un token de recuperación y valida
      * que el token exista, no haya expirado y que tanto el usuario
-     * como el cliente se encuentren activos.
+     * como el cliente se encuentren activos.d
      *
      * @param string $tokenHash Token de recuperación cifrado.
      *
@@ -598,7 +548,7 @@ class OrdersModel extends Mysql
     }
 
     /**
-     * Actualiza la contraseña mediante el proceso de recuperación,
+     * Actualizar la contraseña mediante el proceso de recuperación,
      * elimina el token utilizado, reinicia los intentos fallidos
      * y registra la fecha del cambio de contraseña.
      *
@@ -642,31 +592,34 @@ class OrdersModel extends Mysql
     }
 
 
-    /**
+/**
  * Obtiene las unidades activas publicadas
  * en el portal de distribuidores.
  */
 public function selectUnidadesWeb()
 {
     $sql = "SELECT
-                idunidad,
-                modelo,
-                clave_modelo,
-                nombre,
-                version,
-                descripcion,
-                anio,
-                marca,
-                motor,
-                stock,
-                precio_estimado,
-                imagen_caratula
-            FROM web_unidades
-            WHERE estado = 2
+                u.idunidad,
+                u.modelo,
+                u.clave_modelo,
+                u.nombre,
+                u.version,
+                u.descripcion,
+                u.anio,
+                sp.cve_sublinea_producto AS marca,
+                u.marca AS idsublineaproducto,
+                COALESCE(sp.fondo_publicidad, 0) AS fondo_publicidad,
+                u.motor,
+                u.stock,
+                u.precio_dealer,
+                u.imagen_caratula
+            FROM web_unidades u
+            LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto = u.marca
+            WHERE u.estado = 2
             ORDER BY
-                marca ASC,
-                modelo ASC,
-                nombre ASC";
+                sp.cve_sublinea_producto ASC,
+                u.modelo ASC,
+                u.nombre ASC";
 
     return $this->select_all($sql);
 }
@@ -680,24 +633,27 @@ public function selectUnidadDetalle(int $idunidad)
     $idunidad = intval($idunidad);
 
     $sql = "SELECT
-                idunidad,
-                modelo,
-                clave_modelo,
-                nombre,
-                version,
-                descripcion,
-                anio,
-                marca,
-                motor,
-                stock,
-                precio_estimado,
-                imagen_caratula,
-                estado,
-                fecha_creacion,
-                fecha_actualizacion
-            FROM web_unidades
-            WHERE idunidad = {$idunidad}
-              AND estado = 2
+                u.idunidad,
+                u.modelo,
+                u.clave_modelo,
+                u.nombre,
+                u.version,
+                u.descripcion,
+                u.anio,
+                sp.cve_sublinea_producto AS marca,
+                u.marca AS idsublineaproducto,
+                COALESCE(sp.fondo_publicidad, 0) AS fondo_publicidad,
+                u.motor,
+                u.stock,
+                u.precio_dealer,
+                u.imagen_caratula,
+                u.estado,
+                u.fecha_creacion,
+                u.fecha_actualizacion
+            FROM web_unidades u
+            LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto = u.marca
+            WHERE u.idunidad = {$idunidad}
+              AND u.estado = 2
             LIMIT 1";
 
     return $this->select($sql);
@@ -717,6 +673,7 @@ public function selectImagenesUnidad(int $idunidad)
     $sql = "SELECT
                 idimagen,
                 idunidad,
+                idunidad_color,
                 nombre_original,
                 nombre_archivo,
                 ruta_archivo,
@@ -735,10 +692,40 @@ public function selectImagenesUnidad(int $idunidad)
 }
 
 
+    // 2026-11-02: Variantes de color disponibles en el catálogo.
+    public function selectColoresUnidad(int $idunidad) {
+        $idunidad = (int)$idunidad;
+        return $this->select_all("SELECT uc.idunidad_color, uc.idunidad, uc.es_predeterminado, uc.orden,
+            c.nombre AS nombre_color, c.codigo_hex
+            FROM web_unidades_colores uc INNER JOIN web_colores c ON c.idcolor=uc.idcolor
+            WHERE uc.idunidad=$idunidad AND uc.estado=2 AND c.estado=2
+            ORDER BY uc.es_predeterminado DESC,uc.orden ASC,uc.idunidad_color ASC");
+    }
+    // Toda solicitud nueva debe tener una variante activa del modelo.
+    // Nunca se acepta NULL o 0, incluso si el catálogo aún no tiene colores.
+    public function validarColorUnidad(int $idunidad, int $idunidadColor): bool {
+        $idunidad=(int)$idunidad;
+        $idunidadColor=(int)$idunidadColor;
+        if ($idunidad<=0 || $idunidadColor<=0) return false;
+        $row=$this->select("SELECT uc.idunidad_color FROM web_unidades_colores uc
+            INNER JOIN web_colores c ON c.idcolor=uc.idcolor
+            WHERE uc.idunidad=$idunidad AND uc.idunidad_color=$idunidadColor
+            AND uc.estado=2 AND c.estado=2 LIMIT 1");
+        return !empty($row);
+    }
+    public function selectColoresCatalogo(): array {
+        $rows=$this->select_all("SELECT uc.idunidad_color,uc.idunidad,uc.es_predeterminado,
+            c.nombre AS nombre_color,c.codigo_hex,
+            (SELECT wi.ruta_archivo FROM web_unidades_imagenes wi
+             WHERE wi.idunidad=uc.idunidad AND wi.idunidad_color=uc.idunidad_color AND wi.estado=2
+             ORDER BY wi.es_principal DESC,wi.orden ASC,wi.idimagen ASC LIMIT 1) AS imagen_color
+            FROM web_unidades_colores uc
+            INNER JOIN web_colores c ON c.idcolor=uc.idcolor
+            WHERE uc.estado=2 AND c.estado=2 ORDER BY uc.es_predeterminado DESC,uc.orden ASC");
+        return is_array($rows)?$rows:[];
+    }
 
-
-
- /**
+    /**
      * Obtiene las sucursales activas pertenecientes
      * exclusivamente al distribuidor autenticado.
      */
@@ -776,7 +763,7 @@ public function selectImagenesUnidad(int $idunidad)
 
 
     /**
-     * Asigna el folio definitivo después de conocer
+     * Asignamos el folio definitivo después de conocer
      * el identificador del pedido.
      */
     public function updateFolioPedido(
@@ -805,7 +792,7 @@ public function generarFolioPedido(): string
     $fechaActual = date('Y-m-d');
 
     /* ============================================================
-     * 1. CREAR EL REGISTRO DEL DÍA SI NO EXISTE
+     *  CREAR EL REGISTRO DEL DÍA SI NO EXISTE
      * ============================================================ */
 
     $sql = "INSERT INTO ped_folios_diarios (
@@ -832,7 +819,7 @@ public function generarFolioPedido(): string
     );
 
     /* ============================================================
-     * 2. OBTENER Y BLOQUEAR EL CONSECUTIVO ACTUAL
+     * OBTENER Y BLOQUEAR EL CONSECUTIVO ACTUAL
      * ============================================================ */
 
     $sql = "SELECT
@@ -877,10 +864,6 @@ public function generarFolioPedido(): string
         $registro = $registro[0];
     }
 
-    /*
-     * También soportamos el caso en que PDO
-     * devuelva un objeto.
-     */
     if (is_object($registro)) {
         $registro = (array) $registro;
     }
@@ -914,7 +897,7 @@ public function generarFolioPedido(): string
         $consecutivoActual + 1;
 
     /* ============================================================
-     * 3. ACTUALIZAR EL CONSECUTIVO
+     * ACTUALIZAR EL CONSECUTIVO
      * ============================================================ */
 
     $sql = "UPDATE ped_folios_diarios
@@ -935,7 +918,7 @@ public function generarFolioPedido(): string
 
     /*
      * Dependiendo de tu método update(), puede devolver:
-     * true, 1 o la cantidad de registros afectados.
+     * true, 1 o la cantidad de registros afectado
      */
     if (
         $requestUpdate === false
@@ -947,7 +930,7 @@ public function generarFolioPedido(): string
     }
 
     /* ============================================================
-     * 4. CREAR EL FOLIO
+     * CREAR EL FOLIO
      * ============================================================ */
 
     return sprintf(
@@ -966,10 +949,7 @@ public function generarFolioPedido(): string
     /**
      * Verifica que la sucursal pertenezca al distribuidor.
      */
-    public function selectSucursalCliente(
-        int $idsucursal,
-        int $idcliente
-    ){
+    public function selectSucursalCliente(int $idsucursal,int $idcliente){
         $sql = "SELECT
                 idsucursal,
                 idcliente,
@@ -983,23 +963,15 @@ public function generarFolioPedido(): string
                 estado_republica,
                 pais
             FROM cli_clientes_sucursales
-            WHERE idsucursal = ?
-              AND idcliente = ?
+            WHERE idsucursal = $idsucursal
+              AND idcliente = $idcliente
               AND estado = 2
             LIMIT 1
         ";
 
-        $request = $this->select(
-            $sql,
-            [
-                $idsucursal,
-                $idcliente
-            ]
-        );
+        $request = $this->select($sql);
 
-        return is_array($request)
-            ? $request
-            : [];
+        return is_array($request) ? $request: [];
     }
 
     /**
@@ -1008,33 +980,31 @@ public function generarFolioPedido(): string
     public function selectUnidadPedido(
         int $idunidad
     ){
-        $sql = "
-            SELECT
-                idunidad,
-                modelo,
-                clave_modelo,
-                nombre,
-                version,
-                anio,
-                marca,
-                motor,
-                stock,
-                precio_estimado,
-                estado
-            FROM web_unidades
-            WHERE idunidad = ?
-              AND estado = 2
+        $sql = "SELECT
+                u.idunidad,
+                u.modelo,
+                u.clave_modelo,
+                u.nombre,
+                u.version,
+                u.descripcion,
+                u.anio,
+                sp.cve_sublinea_producto AS marca,
+                u.marca AS idsublineaproducto,
+                COALESCE(sp.fondo_publicidad, 0) AS fondo_publicidad,
+                u.motor,
+                u.stock,
+                u.precio_dealer,
+                u.estado
+            FROM web_unidades u
+            LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto = u.marca
+            WHERE u.idunidad = $idunidad
+              AND u.estado = 2
             LIMIT 1
         ";
 
-        $request = $this->select(
-            $sql,
-            [$idunidad]
-        );
+        $request = $this->select($sql);
 
-        return is_array($request)
-            ? $request
-            : [];
+        return is_array($request) ? $request : [];
     }
 
     /* ============================================================
@@ -1048,6 +1018,8 @@ public function generarFolioPedido(): string
                 idsede,
                 idusuario_acceso,
                 folio_pedido,
+                clave,
+                solicitud_idempotencia,
                 fecha_pedido,
                 fecha_requerida,
                 mes_facturacion_deseado,
@@ -1062,6 +1034,8 @@ public function generarFolioPedido(): string
                 fecha_creacion,
                 fecha_actualizacion
             ) VALUES (
+                ?,
+                ?,
                 ?,
                 ?,
                 ?,
@@ -1087,6 +1061,8 @@ public function generarFolioPedido(): string
             $data['idsede'],
             $data['idusuario_acceso'],
             $data['folio_pedido'],
+            $data['clave'],
+            $data['solicitud_idempotencia'],
             $data['fecha_requerida'],
             $data['mes_facturacion_deseado'],
             $data['prioridad'],
@@ -1106,75 +1082,159 @@ public function generarFolioPedido(): string
         return (int) $request;
     }
 
+    /** Recupera una solicitud ya creada por una petición repetida del mismo distribuidor. */
+    public function obtenerPedidoPorIdempotencia(int $idcliente, int $idusuarioAcceso, string $token): array
+    {
+        $st = $this->getConexion()->prepare(
+            'SELECT idpedido, folio_pedido, subtotal, descuento, iva, total, estatus
+             FROM ped_pedidos
+             WHERE idcliente = ? AND idusuario_acceso = ? AND solicitud_idempotencia = ?
+             LIMIT 1'
+        );
+        $st->execute([$idcliente, $idusuarioAcceso, $token]);
+        return $st->fetch(PDO::FETCH_ASSOC) ?: [];
+    }
+
     /* ============================================================
      * INSERTAR DETALLE
      * ============================================================ */
 
-    public function insertPedidoDetalle(
-        array $data
-    ) {
-        $sql = "INSERT INTO ped_pedidos_detalle (
-                idpedido,
-                idunidad,
-                tipo_entrega,
-                idsucursal_entrega,
-                direccion_entrega,
-                cantidad_solicitada,
-                cantidad_autorizada,
-                cantidad_facturada,
-                cantidad_pendiente,
-                precio_unitario,
-                descuento,
-                subtotal,
-                iva,
-                total,
-                estatus,
-                fecha_creacion,
-                fecha_actualizacion
-            ) VALUES (
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                0,
-                0,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                ?,
-                NOW(),
-                NOW()
-            )
-        ";
+public function insertPedidoDetalle(array $data) {
+    $sql = "INSERT INTO ped_pedidos_detalle (
+            idpedido,
+            idunidad,
+            idunidad_color,
+            tipo_entrega,
+            idsucursal_entrega,
+            direccion_entrega,
+            cantidad_solicitada,
+            cantidad_autorizada,
+            cantidad_facturada,
+            cantidad_pendiente,
+            precio_unitario,
+            fondo_publicidad_unitario,
+            fondo_publicidad_total,
+            descuento,
+            subtotal,
+            iva,
+            total,
+            estatus,
+            estado,
+            fecha_creacion,
+            fecha_actualizacion
+        )
+        VALUES (
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            0,
+            0,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            ?,
+            2,
+            NOW(),
+            NOW()
+        )
+    ";
 
-        $arrData = [
-            $data['idpedido'],
-            $data['idproducto'],
-            $data['tipo_entrega'],
-            $data['idsucursal_entrega'],
-            $data['direccion_entrega'],
-            $data['cantidad_solicitada'],
-            $data['cantidad_pendiente'],
-            $data['precio_unitario'],
-            $data['descuento'],
-            $data['subtotal'],
-            $data['iva'],
-            $data['total'],
-            $data['estatus']
-        ];
+    $arrData = [
 
-        $request = $this->insert(
+        intval(
+            $data[
+                'idpedido'
+            ]
+        ),
+
+        intval(
+            $data[
+                'idunidad'
+            ]
+        ),
+        !empty($data['idunidad_color']) ? (int)$data['idunidad_color'] : null,
+
+        $data[
+            'tipo_entrega'
+        ],
+
+        $data[
+            'idsucursal_entrega'
+        ],
+
+        $data[
+            'direccion_entrega'
+        ],
+
+        intval(
+            $data[
+                'cantidad_solicitada'
+            ]
+        ),
+
+        intval(
+            $data[
+                'cantidad_pendiente'
+            ]
+        ),
+
+        floatval(
+            $data[
+                'precio_unitario'
+            ]
+        ),
+        (float)($data['fondo_publicidad_unitario'] ?? 0),
+        (float)($data['fondo_publicidad_total'] ?? 0),
+
+        floatval(
+            $data[
+                'descuento'
+            ]
+        ),
+
+        floatval(
+            $data[
+                'subtotal'
+            ]
+        ),
+
+        floatval(
+            $data[
+                'iva'
+            ]
+        ),
+
+        floatval(
+            $data[
+                'total'
+            ]
+        ),
+
+        $data[
+            'estatus'
+        ]
+        ?? 'PENDIENTE'
+    ];
+
+    $request =
+        $this->insert(
             $sql,
             $arrData
         );
 
-        return (int) $request;
-    }
+    return intval(
+        $request
+    );
+}
 
     /* ============================================================
      * BITÁCORA
@@ -1225,4 +1285,1061 @@ public function generarFolioPedido(): string
     }
 
 
+    public function existeClavePublicaPedido(string $clavePublica)
+{
+    $sql = "SELECT idpedido
+        FROM ped_pedidos
+        WHERE clave = '{$clavePublica}'
+        LIMIT 1
+    ";
+
+    $request = $this->select($sql);
+
+    return !empty($request);
+}
+
+
+
+/**
+ * Obtienemoa la información principal del distribuidor
+ * autenticado en el portal.
+ */
+public function selectClientePortal(int $idcliente)
+{
+    $sql = "SELECT
+            c.idcliente,
+            c.idtipo_cliente,
+            c.tipo_persona,
+            c.codigo_cliente,
+            c.razon_social,
+            c.nombre_comercial,
+            c.telefono,
+            c.celular,
+            c.correo,
+            c.correo_acceso,
+            c.sitio_web,
+            c.fecha_alta,
+            c.estado,
+            c.clave_distribuidor,
+            c.zona_comercial,
+            c.territorio,
+            c.responsable_comercial,
+            c.segmento_mercado
+        FROM cli_clientes c
+        WHERE c.idcliente = $idcliente
+          AND c.estado = 2
+        LIMIT 1
+    ";
+
+    return $this->select($sql);
+}
+
+
+/**
+ * Obtiener todos los pedidos activos pertenecientes
+ * al distribuidor autenticado.
+ */
+public function selectPedidosCliente(int $idcliente)
+{
+    $sql = "SELECT
+            p.idpedido,
+            p.idcliente,
+            p.idsede,
+            p.idusuario_acceso,
+            p.folio_pedido,
+            p.clave,
+            p.fecha_pedido,
+            p.fecha_requerida,
+            p.mes_facturacion_deseado,
+            p.prioridad,
+            p.subtotal,
+            p.descuento,
+            p.iva,
+            p.total,
+            p.observaciones,
+            p.estatus,
+            p.estado,
+            p.fecha_creacion,
+            p.fecha_actualizacion,
+
+            ua.nombre_usuario,
+
+            ua.nombre AS usuario_nombre,
+
+            ua.apellido AS usuario_apellido,
+
+            ua.correo AS usuario_correo,
+
+            TRIM(
+                CONCAT(
+                    COALESCE(ua.nombre, ''),
+                    ' ',
+                    COALESCE(ua.apellido, '')
+                )
+            ) AS registrado_por,
+
+            s.nombre_sucursal,
+
+            COALESCE(
+                detalle.total_unidades,
+                0
+            ) AS total_unidades,
+
+            COALESCE(
+                detalle.total_modelos,
+                0
+            ) AS total_modelos
+
+        FROM ped_pedidos p
+
+        INNER JOIN cli_usuarios_acceso ua
+            ON ua.idusuario_acceso =
+               p.idusuario_acceso
+
+        LEFT JOIN cli_clientes_sucursales s
+            ON s.idsucursal = p.idsede
+           AND s.idcliente = p.idcliente
+           AND s.estado = 2
+
+        LEFT JOIN
+        (
+            SELECT
+                pd.idpedido,
+
+                SUM(
+                    pd.cantidad_solicitada
+                ) AS total_unidades,
+
+                COUNT(
+                    DISTINCT pd.idunidad
+                ) AS total_modelos
+
+            FROM ped_pedidos_detalle pd
+            WHERE pd.estado = 2
+
+            GROUP BY
+                pd.idpedido
+
+        ) AS detalle
+            ON detalle.idpedido =
+               p.idpedido
+
+        WHERE p.idcliente =  $idcliente
+          AND p.estado = 2
+
+        ORDER BY
+            p.fecha_pedido DESC,
+            p.idpedido DESC
+    ";
+
+    return $this->select_all($sql);
+}
+
+/**
+ * Obtiene las métricas generales del distribuidor.
+ */
+public function selectMetricasPedidosCliente(int $idcliente)
+{
+    $sql = "SELECT
+
+            (
+                SELECT
+                    COUNT(*)
+
+                FROM ped_pedidos p
+
+                WHERE p.idcliente = $idcliente
+                  AND p.estado = 2
+
+            ) AS pedidos,
+
+            (
+                SELECT
+                    COALESCE(
+                        SUM(
+                            pd.cantidad_solicitada
+                        ),
+                        0
+                    )
+
+                FROM ped_pedidos_detalle pd
+
+                INNER JOIN ped_pedidos p
+                    ON p.idpedido =
+                       pd.idpedido
+
+                WHERE p.idcliente = $idcliente
+                  AND p.estado = 2
+
+            ) AS unidades,
+
+            (
+                SELECT
+                    COUNT(
+                        DISTINCT pd.idunidad
+                    )
+
+                FROM ped_pedidos_detalle pd
+
+                INNER JOIN ped_pedidos p
+                    ON p.idpedido =
+                       pd.idpedido
+
+                WHERE p.idcliente = $idcliente
+                  AND p.estado = 2
+
+            ) AS modelos,
+
+            (
+                SELECT
+                    COALESCE(
+                        SUM(p.total),
+                        0
+                    )
+
+                FROM ped_pedidos p
+
+                WHERE p.idcliente = $idcliente
+                  AND p.estado = 2
+
+            ) AS total
+    ";
+
+    return $this->select($sql);
+}
+
+
+
+/**
+ * Obtenemos cuántos pedidos existen por estatus.
+ */
+public function selectConteoEstatusPedidosCliente(
+    int $idcliente
+)
+{
+    $sql = "SELECT
+            estatus,
+            COUNT(*) AS total
+        FROM ped_pedidos
+        WHERE idcliente = $idcliente
+          AND estado = 2
+        GROUP BY
+            estatus
+    ";
+
+    return $this->select_all($sql);
+}
+
+///////////////////// FUNCIONES PARA EDITAR LOS EPDIDOS
+
+
+
+public function selectPedidoEditable(string $clave, int $idcliente) {
+    $sql = "SELECT
+            p.idpedido,
+            p.idcliente,
+            p.idsede,
+            p.idusuario_acceso,
+            p.folio_pedido,
+            p.clave,
+            p.fecha_pedido,
+            p.fecha_requerida,
+            p.mes_facturacion_deseado,
+            p.prioridad,
+            p.subtotal,
+            p.descuento,
+            p.iva,
+            p.total,
+            p.observaciones,
+            p.estatus,
+            p.version,
+            p.ultima_modificacion_por,
+            p.fecha_ultima_modificacion,
+            p.estado,
+            p.fecha_creacion,
+            p.fecha_actualizacion
+        FROM ped_pedidos p
+        WHERE p.clave = '{$clave}'
+          AND p.idcliente = $idcliente
+          AND p.estado = 2
+          AND p.estatus = 'PENDIENTE'
+        LIMIT 1
+    ";
+
+    return $this->select($sql);
+}
+
+public function selectDetallesPedidoEditar(int $idpedido) {
+    $sql = "SELECT
+            pd.idpedido_detalle,
+            pd.idpedido,
+            pd.idunidad,
+            pd.idunidad_color,
+            (SELECT c.nombre FROM web_unidades_colores uc JOIN web_colores c ON c.idcolor=uc.idcolor WHERE uc.idunidad_color=pd.idunidad_color) AS nombre_color,
+            pd.tipo_entrega,
+            pd.idsucursal_entrega,
+            pd.direccion_entrega,
+            pd.cantidad_solicitada,
+            pd.cantidad_autorizada,
+            pd.cantidad_facturada,
+            pd.cantidad_pendiente,
+            pd.precio_unitario,
+            pd.fondo_publicidad_unitario,
+            pd.fondo_publicidad_total,
+            pd.descuento,
+            pd.subtotal,
+            pd.iva,
+            pd.total,
+            pd.estatus,
+            pd.estado,
+            pd.fecha_creacion,
+            pd.fecha_actualizacion,
+
+            wu.modelo,
+            wu.clave_modelo,
+            wu.nombre,
+            wu.version AS version_unidad,
+            wu.descripcion,
+            wu.anio,
+            sp.cve_sublinea_producto AS marca,
+            COALESCE(sp.fondo_publicidad,0) AS fondo_publicidad_catalogo,
+            wu.motor,
+            wu.stock,
+            wu.precio_dealer,
+            COALESCE((SELECT wi.ruta_archivo FROM web_unidades_imagenes wi
+                      WHERE wi.idunidad=pd.idunidad AND wi.idunidad_color=pd.idunidad_color
+                        AND wi.estado=2 ORDER BY wi.es_principal DESC,wi.orden ASC,wi.idimagen ASC LIMIT 1),
+                     wu.imagen_caratula) AS imagen_caratula
+
+        FROM ped_pedidos_detalle pd
+
+        INNER JOIN web_unidades wu
+            ON wu.idunidad = pd.idunidad
+           AND wu.estado = 2
+        LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto=wu.marca
+
+        WHERE pd.idpedido = $idpedido
+          AND pd.estado = 2
+
+        ORDER BY
+            pd.idpedido_detalle ASC
+    ";
+
+    return $this->select_all($sql);
+}
+
+
+
+public function validarPedidoEditable(string $clave,int $idcliente) {
+    $sql = "SELECT
+            idpedido,
+            idcliente,
+            folio_pedido,
+            clave,
+            estatus,
+            version,
+            fecha_requerida,
+            mes_facturacion_deseado,
+            estado
+        FROM ped_pedidos
+        WHERE clave = '{$clave}'
+          AND idcliente = $idcliente
+          AND estado = 2
+          AND estatus = 'PENDIENTE'
+        LIMIT 1
+    ";
+
+    return $this->select($sql);
+}
+
+// public function selectSucursalesCliente(
+//     int $idcliente
+// ) {
+//     $sql = "
+//         SELECT
+//             idsucursal,
+//             idcliente,
+//             nombre_sucursal,
+//             codigo_sucursal,
+//             telefono,
+//             correo,
+//             estado
+//         FROM cli_clientes_sucursales
+//         WHERE idcliente = ?
+//           AND estado = 2
+//         ORDER BY
+//             nombre_sucursal ASC
+//     ";
+
+//     return $this->select_all(
+//         $sql,
+//         [
+//             $idcliente
+//         ]
+//     );
+// }
+
+
+// public function selectUnidadPedido(
+//     int $idunidad
+// ) {
+//     $sql = "
+//         SELECT
+//             idunidad,
+//             modelo,
+//             clave_modelo,
+//             nombre,
+//             version,
+//             descripcion,
+//             anio,
+//             marca,
+//             motor,
+//             stock,
+//             precio_dealer,
+//             imagen_caratula
+//         FROM web_unidades
+//         WHERE idunidad = ?
+//           AND estado = 2
+//         LIMIT 1
+//     ";
+
+//     return $this->select(
+//         $sql,
+//         [
+//             $idunidad
+//         ]
+//     );
+// }
+
+
+
+public function updatePedidoCabecera(int $idpedido,array $data) {
+    $sql = "UPDATE ped_pedidos
+        SET
+            fecha_requerida = ?,
+            mes_facturacion_deseado = ?,
+            prioridad = ?,
+            subtotal = ?,
+            descuento = ?,
+            iva = ?,
+            total = ?,
+            observaciones = ?,
+            version = version + 1,
+            ultima_modificacion_por = ?,
+            fecha_ultima_modificacion = NOW(),
+            fecha_actualizacion = NOW()
+        WHERE idpedido = $idpedido
+          AND estado = 2
+          AND estatus = 'PENDIENTE'
+    ";
+
+    $arrData = [
+        $data['fecha_requerida'],
+        $data['mes_facturacion_deseado'],
+        $data['prioridad'],
+        $data['subtotal'],
+        $data['descuento'],
+        $data['iva'],
+        $data['total'],
+        $data['observaciones'],
+        $data['idusuario_modificacion']
+    ];
+
+    return $this->update($sql,$arrData);
+}
+
+
+public function updatePedidoDetalle(int $idpedidoDetalle,int $idpedido,array $data) {
+    $sql = "UPDATE ped_pedidos_detalle
+        SET
+            idunidad_color = ?,
+            tipo_entrega = ?,
+            idsucursal_entrega = ?,
+            direccion_entrega = ?,
+            cantidad_solicitada = ?,
+            cantidad_pendiente = ?,
+            precio_unitario = ?,
+            fondo_publicidad_unitario = ?,
+            fondo_publicidad_total = ?,
+            descuento = ?,
+            subtotal = ?,
+            iva = ?,
+            total = ?,
+            fecha_actualizacion = NOW()
+        WHERE idpedido_detalle = $idpedidoDetalle
+          AND idpedido =  $idpedido
+          AND estado = 2
+          AND estatus = 'PENDIENTE'
+    ";
+
+    $arrData = [
+        !empty($data['idunidad_color']) ? (int)$data['idunidad_color'] : null,
+        $data['tipo_entrega'],
+        $data['idsucursal_entrega'],
+        $data['direccion_entrega'],
+        $data['cantidad_solicitada'],
+        $data['cantidad_pendiente'],
+        $data['precio_unitario'],
+        (float)($data['fondo_publicidad_unitario'] ?? 0),
+        (float)($data['fondo_publicidad_total'] ?? 0),
+        $data['descuento'],
+        $data['subtotal'],
+        $data['iva'],
+        $data['total'] 
+    ];
+
+    return $this->update($sql,$arrData);
+}
+
+
+public function desactivarPedidoDetalle(int $idpedidoDetalle,int $idpedido) {
+    $sql = " UPDATE ped_pedidos_detalle
+        SET
+            estado = ?,
+            fecha_actualizacion = NOW()
+        WHERE idpedido_detalle = $idpedidoDetalle
+          AND idpedido = $idpedido
+          AND estado = 2
+          AND estatus = 'PENDIENTE'
+    ";
+
+    return $this->update(
+        $sql,
+        [0]
+    );
+}
+
+
+public function selectPedidoDetallePorId(int $idpedidoDetalle,int $idpedido
+) {
+    $sql = "SELECT
+            pd.*,
+            wu.nombre,
+            wu.modelo,
+            wu.version AS version_unidad
+        FROM ped_pedidos_detalle pd
+
+        INNER JOIN web_unidades wu
+            ON wu.idunidad = pd.idunidad
+
+        WHERE pd.idpedido_detalle = $idpedidoDetalle
+          AND pd.idpedido = $idpedido
+          AND pd.estado = 2
+        LIMIT 1
+    ";
+
+    return $this->select($sql);
+}
+
+
+// public function insertPedidoDetalle(array $data)
+// {
+//     $sql = "INSERT INTO ped_pedidos_detalle
+//         (
+//             idpedido,
+//             idunidad,
+//             tipo_entrega,
+//             idsucursal_entrega,
+//             direccion_entrega,
+//             cantidad_solicitada,
+//             cantidad_autorizada,
+//             cantidad_facturada,
+//             cantidad_pendiente,
+//             precio_unitario,
+//             descuento,
+//             subtotal,
+//             iva,
+//             total,
+//             estatus,
+//             estado,
+//             fecha_creacion,
+//             fecha_actualizacion
+//         )
+//         VALUES
+//         (
+//             ?, ?, ?, ?, ?,
+//             ?, ?, ?, ?, ?,
+//             ?, ?, ?, ?, ?,
+//             2,
+//             NOW(),
+//             NOW()
+//         )
+//     ";
+
+//     $arrData = [
+//         $data['idpedido'],
+//         $data['idunidad'],
+//         $data['tipo_entrega'],
+//         $data['idsucursal_entrega'],
+//         $data['direccion_entrega'],
+//         $data['cantidad_solicitada'],
+//         0,
+//         0,
+//         $data['cantidad_pendiente'],
+//         $data['precio_unitario'],
+//         $data['descuento'],
+//         $data['subtotal'],
+//         $data['iva'],
+//         $data['total'],
+//         'PENDIENTE'
+//     ];
+
+//     return $this->insert(
+//         $sql,
+//         $arrData
+//     );
+// }
+
+public function selectDatosCorreoPedido(int $idpedido) {
+    $sql = "SELECT
+            p.idpedido,
+            p.folio_pedido,
+            p.clave,
+            p.fecha_pedido,
+            p.fecha_requerida,
+            p.mes_facturacion_deseado,
+            p.prioridad,
+            p.subtotal,
+            p.descuento,
+            p.iva,
+            p.total,
+            p.observaciones,
+            p.estatus,
+
+            c.idcliente,
+            c.codigo_cliente,
+            c.clave_distribuidor,
+            c.razon_social,
+            c.nombre_comercial,
+            c.telefono AS telefono_cliente,
+            c.celular AS celular_cliente,
+            c.correo AS correo_cliente,
+
+            ua.idusuario_acceso,
+            ua.nombre,
+            ua.apellido,
+            ua.correo AS correo_usuario,
+            ua.telefono AS telefono_usuario
+
+        FROM ped_pedidos AS p
+
+        INNER JOIN cli_clientes AS c
+            ON c.idcliente = p.idcliente
+
+        INNER JOIN cli_usuarios_acceso AS ua
+            ON ua.idusuario_acceso = p.idusuario_acceso
+
+        WHERE p.idpedido = $idpedido
+          AND p.estado = 2
+
+        LIMIT 1
+    ";
+
+    return $this->select($sql);
+}
+
+
+
+public function selectPedidoDetalle(string $clave) {
+
+    $sql = "SELECT
+
+            /* ============================================
+             * PEDIDO
+             * ============================================ */
+
+            p.idpedido,
+            p.idcliente,
+            p.idsede,
+            p.idusuario_acceso,
+
+            p.folio_pedido,
+            p.clave,
+
+            p.fecha_pedido,
+            p.fecha_requerida,
+            p.mes_facturacion_deseado,
+
+            p.prioridad,
+
+            p.subtotal,
+            p.descuento,
+            p.iva,
+            p.total,
+
+            p.observaciones,
+
+            p.estatus,
+            p.estado,
+
+            p.fecha_creacion,
+            p.fecha_actualizacion,
+
+            p.version,
+            p.fecha_ultima_modificacion,
+
+
+            /* ============================================
+             * CLIENTE / DISTRIBUIDOR
+             * ============================================ */
+
+            c.codigo_cliente,
+            c.clave_distribuidor,
+
+            c.razon_social,
+            c.nombre_comercial,
+
+            c.telefono AS telefono_cliente,
+            c.celular AS celular_cliente,
+            c.correo AS correo_cliente,
+
+
+            /* ============================================
+             * USUARIO PORTAL
+             * ============================================ */
+
+            ua.nombre AS nombre_usuario,
+            ua.apellido AS apellido_usuario,
+            ua.correo AS correo_usuario,
+            ua.telefono AS telefono_usuario
+
+
+        FROM ped_pedidos AS p
+
+
+        INNER JOIN cli_clientes AS c
+            ON c.idcliente = p.idcliente
+
+
+        LEFT JOIN cli_usuarios_acceso AS ua
+            ON ua.idusuario_acceso = p.idusuario_acceso
+
+
+        WHERE p.clave = '{$clave}'
+        
+          AND p.estado = 2
+
+        LIMIT 1
+    ";
+
+
+    return $this->select($sql);
+}
+
+
+
+
+public function selectDetallesPedido(int $idpedido) {
+
+    $sql = "SELECT
+
+            /* ============================================
+             * DETALLE
+             * ============================================ */
+
+            d.idpedido_detalle,
+            d.idpedido,
+            d.idunidad,
+            d.idunidad_color,
+            col.nombre AS nombre_color,
+            col.codigo_hex AS codigo_hex_color,
+            (SELECT wi.ruta_archivo
+               FROM web_unidades_imagenes AS wi
+              WHERE wi.idunidad = d.idunidad
+                AND wi.idunidad_color = d.idunidad_color
+                AND wi.estado = 2
+              ORDER BY wi.es_principal DESC, wi.orden ASC, wi.idimagen ASC
+              LIMIT 1) AS imagen_color,
+
+            d.tipo_entrega,
+            d.idsucursal_entrega,
+            d.direccion_entrega,
+
+            d.cantidad_solicitada,
+            d.cantidad_autorizada,
+            d.cantidad_facturada,
+            d.cantidad_pendiente,
+
+            d.precio_unitario,
+            d.fondo_publicidad_unitario,
+            d.fondo_publicidad_total,
+            d.descuento,
+            d.subtotal,
+            d.iva,
+            d.total,
+
+            d.estatus,
+
+            d.fecha_creacion,
+            d.fecha_actualizacion,
+
+
+            /* ============================================
+             * UNIDAD
+             * ============================================ */
+
+            u.modelo,
+            u.clave_modelo,
+            u.nombre,
+            u.version,
+            u.descripcion,
+            u.anio,
+            sp.cve_sublinea_producto AS marca,
+            u.motor,
+            u.imagen_caratula,
+
+
+            /* ============================================
+             * SUCURSAL
+             * ============================================ */
+
+            s.nombre_sucursal
+
+
+        FROM ped_pedidos_detalle AS d
+
+
+        INNER JOIN web_unidades AS u
+            ON u.idunidad = d.idunidad
+        LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto=u.marca
+
+
+        LEFT JOIN web_unidades_colores AS uc
+            ON uc.idunidad_color = d.idunidad_color
+           AND uc.idunidad = d.idunidad
+        LEFT JOIN web_colores AS col
+            ON col.idcolor = uc.idcolor
+
+        LEFT JOIN cli_clientes_sucursales AS s
+            ON s.idsucursal = d.idsucursal_entrega
+
+
+        WHERE d.idpedido = $idpedido
+          AND d.estado = 2
+
+        ORDER BY
+            d.idpedido_detalle ASC
+    ";
+
+
+    return $this->select_all($sql);
+}
+
+
+
+
+
+// public function selectPedidoParaCancelar(string $clave,int $idcliente) {
+
+//     $sql = "SELECT
+//             idpedido,
+//             idcliente,
+//             idusuario_acceso,
+//             folio_pedido,
+//             clave,
+//             estatus,
+//             estado
+//         FROM ped_pedidos
+//         WHERE clave = '{$clave}'
+//           AND idcliente = $idcliente
+//           AND estado = 2
+//         LIMIT 1
+//     ";
+//     return $this->select($sql);
+
+// }
+
+
+// public function cancelarPedidoModel(
+//     int $idpedido,
+//     int $idcliente,
+//     int $idusuarioAcceso
+// ) {
+
+//     $sql = "UPDATE ped_pedidos
+
+//         SET
+//             estatus = 'CANCELADO',
+//             ultima_modificacion_por = ?,
+//             fecha_ultima_modificacion = NOW(),
+//             fecha_actualizacion = NOW(),
+//             version = version + 1
+//         WHERE idpedido = $idpedido
+//           AND idcliente = $idcliente
+//           AND estado = 2
+//           AND estatus = 'PENDIENTE'
+//     ";
+
+//     $arrData = [$idusuarioAcceso];
+//     $request =
+//         $this->update(
+//             $sql,
+//             $arrData
+//         );
+
+//     return $request;
+
+// }
+
+
+public function selectMotivosCancelacion()
+{
+    $sql = "SELECT
+                idmotivo_cancelacion,
+                clave,
+                nombre,
+                descripcion,
+                requiere_comentario
+            FROM ped_motivos_cancelacion
+            WHERE estado = 2
+            ORDER BY orden ASC, nombre ASC";
+
+    return $this->select_all($sql);
+}
+
+
+public function selectMotivoCancelacion(int $idmotivo)
+{
+    $sql = "SELECT
+                idmotivo_cancelacion,
+                clave,
+                nombre,
+                descripcion,
+                requiere_comentario
+            FROM ped_motivos_cancelacion
+            WHERE idmotivo_cancelacion = $idmotivo
+              AND estado = 2
+            LIMIT 1";
+
+    return $this->select($sql);
+}
+
+
+
+public function selectPedidoParaCancelar(string $clave, int $idcliente)
+{
+    $clave = strClean($clave);
+
+    $sql = "SELECT
+                idpedido,
+                idcliente,
+                idusuario_acceso,
+                folio_pedido,
+                clave,
+                estatus,
+                estado
+            FROM ped_pedidos
+            WHERE clave = '{$clave}'
+              AND idcliente = $idcliente
+              AND estado = 2
+            LIMIT 1";
+
+    return $this->select($sql);
+}
+
+
+public function cancelarPedidoModel(
+    int $idpedido,
+    int $idcliente,
+    int $idusuarioAcceso,
+    int $idmotivoCancelacion,
+    string $motivoOtro = ''
+) {
+
+    $sql = "UPDATE ped_pedidos
+            SET
+                estatus = 'CANCELADO',
+                idmotivo_cancelacion = ?,
+                motivo_cancelacion_otro = ?,
+                fecha_cancelacion = NOW(),
+                cancelado_por = ?,
+                ultima_modificacion_por = ?,
+                fecha_ultima_modificacion = NOW(),
+                fecha_actualizacion = NOW(),
+                version = version + 1
+            WHERE idpedido = $idpedido
+              AND idcliente = $idcliente
+              AND estado = 2
+              AND estatus = 'PENDIENTE'";
+
+    $arrData = [
+        $idmotivoCancelacion,
+        $motivoOtro,
+        $idusuarioAcceso,
+        $idusuarioAcceso
+    ];
+
+    return $this->update(
+        $sql,
+        $arrData
+    );
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+    /** 2026-11-04 | Propuestas comerciales pendientes para el cliente autenticado. */
+    public function selectSolicitudesComercialesCliente(int $idcliente): array
+    {
+        if ($idcliente <= 0) return [];
+        $sql = "SELECT r.idrevision, r.numero_revision, r.fecha_envio, r.total,
+                       r.observaciones_comercial, (SELECT GROUP_CONCAT(DISTINCT wi.cve_articulo ORDER BY wi.cve_articulo SEPARATOR ', ') FROM ped_pedidos_revision_detalle rd INNER JOIN web_unidades wu ON wu.idunidad = rd.idunidad LEFT JOIN wms_inventario wi ON wi.idinventario = wu.inventarioid WHERE rd.idrevision = r.idrevision AND rd.cantidad_propuesta > 0 AND wi.cve_articulo IS NOT NULL) AS skus, p.folio_pedido, p.clave,
+                       p.fecha_pedido
+                FROM ped_pedidos_revisiones r
+                INNER JOIN ped_pedidos p ON p.idpedido = r.idpedido
+                WHERE p.idcliente = {$idcliente}
+                  AND p.estado = 2
+                  AND r.estatus = 'PENDIENTE_ACEPTACION'
+                ORDER BY r.fecha_envio DESC, r.idrevision DESC";
+        $resultado = $this->select_all($sql);
+        return is_array($resultado) ? $resultado : [];
+    }
+
+    /** 2026-11-04 | Consulta una propuesta usando únicamente la clave pública y el cliente. */
+    public function selectPropuestaComercialCliente(int $idcliente, string $clave): ?array
+    {
+        if ($idcliente <= 0 || !preg_match('/^[a-zA-Z0-9_-]{1,150}$/', $clave)) return null;
+        $claveSegura = $clave;
+        $sql = "SELECT r.*, p.folio_pedido, p.clave, p.fecha_pedido,
+                       p.observaciones AS observaciones_originales
+                FROM ped_pedidos_revisiones r
+                INNER JOIN ped_pedidos p ON p.idpedido = r.idpedido
+                WHERE p.idcliente = ? AND p.clave = ?
+                  AND p.estado = 2 AND r.estatus = 'PENDIENTE_ACEPTACION'
+                ORDER BY r.numero_revision DESC LIMIT 1";
+        $fila = $this->select($sql, [$idcliente, $claveSegura]);
+        return is_array($fila) && $fila ? $fila : null;
+    }
+
+    /** 2026-11-04 | Detalles de una versión congelada, con colores originales y propuestos. */
+    public function selectDetallePropuestaComercial(int $idrevision): array
+    {
+        if ($idrevision <= 0) return [];
+        $sql = "SELECT d.idrevision_detalle, d.tipo_cambio, d.cantidad_solicitada_original,
+                       d.cantidad_propuesta, d.precio_unitario_original, d.precio_unitario,
+                       d.descuento, d.descuento_tipo, d.descuento_valor, d.fondo_publicidad_unitario, d.fondo_publicidad_total, d.subtotal, d.iva, d.total, d.motivo_ajuste,
+                       d.idunidad_color, d.idunidad_color_original,
+                       u.nombre AS nombre_unidad, u.modelo, u.version, wi.cve_articulo AS sku,
+                       co.nombre AS color_propuesto, cor.nombre AS color_original
+                FROM ped_pedidos_revision_detalle d
+                LEFT JOIN web_unidades u ON u.idunidad = d.idunidad
+                LEFT JOIN wms_inventario wi ON wi.idinventario = u.inventarioid
+                LEFT JOIN web_unidades_colores uc ON uc.idunidad_color = d.idunidad_color
+                LEFT JOIN web_colores co ON co.idcolor = uc.idcolor
+                LEFT JOIN web_unidades_colores uco ON uco.idunidad_color = d.idunidad_color_original
+                LEFT JOIN web_colores cor ON cor.idcolor = uco.idcolor
+                WHERE d.idrevision = {$idrevision}
+                ORDER BY d.orden ASC, d.idrevision_detalle ASC";
+        $filas = $this->select_all($sql);
+        return is_array($filas) ? $filas : [];
+    }
 }

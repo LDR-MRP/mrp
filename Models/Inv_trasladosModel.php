@@ -61,6 +61,7 @@ class Inv_trasladosModel extends Mysql
     LEFT JOIN wms_almacenes a
         ON a.idalmacen = ns.almacenid
     WHERE va.estado = 1
+    AND ns.estado = '2' -- solo VINs tatuados (estampados en Planeación)
     AND i.tipo_elemento = 'P'
     AND ns.almacenid = $idalmacen
     AND NOT EXISTS (
@@ -133,7 +134,14 @@ class Inv_trasladosModel extends Mysql
         $vigencia_licencia,
         $archivoLicencia
     ) {
+        // Transacción: si alguna unidad falla (VIN no tatuado, llave ya
+        // entregada, etc.) no queda el encabezado con unidades a medias.
+        // También lo usa la carga masiva (Inv_trascargamasiva).
+        $pdo = $this->getConexion();
+
         try {
+
+            $pdo->beginTransaction();
 
             $folio = 'TRU-' . date('YmdHis') . '-' . rand(100, 999);
 
@@ -172,6 +180,10 @@ class Inv_trasladosModel extends Mysql
 
             foreach ($unidades as $unidad) {
 
+                if (!$this->esUnidadTatuada($unidad['vinid'])) {
+                    throw new Exception("El VIN " . $unidad['vin'] . " no está asignado/tatuado a ninguna unidad");
+                }
+
                 if ($this->validarUnidadEnTraslado($unidad['vinid'])) {
                     throw new Exception("La unidad " . $unidad['vin'] . " ya tiene un traslado pendiente");
                 }
@@ -184,13 +196,17 @@ class Inv_trasladosModel extends Mysql
 
                 $iddetalle = $this->insert(
                     "INSERT INTO wms_traslados_unidades_detalle
-                 (trasladoid, vinid, inventarioid, vin)
-                 VALUES (?,?,?,?)",
-                    [$idtraslado, $unidad['vinid'], $unidad['inventarioid'], $unidad['vin']]
+                 (trasladoid, vinid, inventarioid, vin, kit)
+                 VALUES (?,?,?,?,?)",
+                    [$idtraslado, $unidad['vinid'], $unidad['inventarioid'], $unidad['vin'], !empty($unidad['kit']) ? 1 : 0]
                 );
 
                 // Llave de esta unidad (opcional, viene del form)
                 if (!empty($unidad['entrega_llave'])) {
+
+                    if (!in_array($unidad['tipo_llave'] ?? '', ['principal', 'duplicado', 'juego'], true)) {
+                        throw new Exception("Tipo de llave inválido para el VIN " . $unidad['vin']);
+                    }
 
                     $llaveid = $this->getOrCreateLlave(
                         $unidad['vinid'],
@@ -208,10 +224,34 @@ class Inv_trasladosModel extends Mysql
                 }
             }
 
+            $pdo->commit();
+
             return true;
         } catch (Exception $e) {
+
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
             return ["error" => $e->getMessage()];
         }
+    }
+
+    /**
+     * Un VIN pertenece a una unidad cuando tiene asignación activa en
+     * mrp_vin_asignaciones (estampado en Planeación) y quedó como
+     * No disponible (estado 2) en wms_numeros_series.
+     */
+    public function esUnidadTatuada($vinid): bool
+    {
+        $row = $this->select(
+            "SELECT COUNT(*) AS total
+             FROM mrp_vin_asignaciones va
+             INNER JOIN wms_numeros_series ns ON ns.id_numeros_serie = va.numero_serie_id
+             WHERE va.numero_serie_id = ? AND va.estado = 1 AND ns.estado = '2'",
+            [intval($vinid)]
+        );
+        return !empty($row) && intval($row['total']) > 0;
     }
 
     public function validarUnidadEnTraslado($vinid, $excludeTrasladoId = null)
@@ -331,7 +371,9 @@ AND t.estado IN (1,2,3)
 
             i.descripcion AS modelo,
 
-            d.color
+            d.color,
+
+            d.kit
 
 
         FROM wms_traslados_unidades_detalle d
@@ -387,6 +429,8 @@ ON a.idalmacen = ns.almacenid
 
 
 WHERE va.estado=1
+
+AND ns.estado='2' -- solo VINs tatuados
 
 AND i.tipo_elemento='P'
 
@@ -514,16 +558,37 @@ LIMIT 1
 
     SELECT
 
+        d.iddetalle,
+
         d.vin,
 
-        i.descripcion AS modelo
+        d.color,
+
+        i.descripcion AS modelo,
+
+        i.cve_articulo,
+
+        d.kit,
+
+        tl.llaves
 
     FROM wms_traslados_unidades_detalle d
 
     INNER JOIN wms_inventario i
         ON i.idinventario = d.inventarioid
 
+    LEFT JOIN (
+        SELECT iddetalle,
+               GROUP_CONCAT(DISTINCT tipo_llave ORDER BY tipo_llave SEPARATOR ', ') AS llaves
+        FROM wms_traslados_llaves
+        WHERE trasladoid = $idTraslado
+          AND entrega_llave = 1
+        GROUP BY iddetalle
+    ) tl ON tl.iddetalle = d.iddetalle
+
     WHERE d.trasladoid = $idTraslado
+
+    ORDER BY d.iddetalle
 
     ";
 
@@ -588,7 +653,8 @@ LIMIT 1
                 ns.almacenid,
                 a.descripcion AS almacen,
                 CASE WHEN tl.iddetalle IS NULL THEN 0 ELSE 1 END AS entrega_llave,
-                tl.tipo_llave
+                tl.tipo_llave,
+                d.kit
             FROM wms_traslados_unidades_detalle d
             INNER JOIN wms_inventario i ON i.idinventario = d.inventarioid
             LEFT JOIN wms_numeros_series ns ON ns.id_numeros_serie = d.vinid
@@ -730,6 +796,10 @@ LIMIT 1
 
             foreach ($unidades as $unidad) {
 
+                if (!$this->esUnidadTatuada($unidad['vinid'])) {
+                    throw new Exception("El VIN " . $unidad['vin'] . " no está asignado/tatuado a ninguna unidad");
+                }
+
                 if ($this->validarUnidadEnTraslado($unidad['vinid'], $idtraslado)) {
                     throw new Exception("La unidad " . $unidad['vin'] . " ya tiene un traslado pendiente");
                 }
@@ -742,12 +812,16 @@ LIMIT 1
 
                 $iddetalle = $this->insert(
                     "INSERT INTO wms_traslados_unidades_detalle
-                     (trasladoid, vinid, inventarioid, vin)
-                     VALUES (?,?,?,?)",
-                    [$idtraslado, $unidad['vinid'], $unidad['inventarioid'], $unidad['vin']]
+                     (trasladoid, vinid, inventarioid, vin, kit)
+                     VALUES (?,?,?,?,?)",
+                    [$idtraslado, $unidad['vinid'], $unidad['inventarioid'], $unidad['vin'], !empty($unidad['kit']) ? 1 : 0]
                 );
 
                 if (!empty($unidad['entrega_llave'])) {
+
+                    if (!in_array($unidad['tipo_llave'] ?? '', ['principal', 'duplicado', 'juego'], true)) {
+                        throw new Exception("Tipo de llave inválido para el VIN " . $unidad['vin']);
+                    }
 
                     $llaveid = $this->getOrCreateLlave(
                         $unidad['vinid'],
@@ -1018,4 +1092,19 @@ public function getKpisTraslados()
 }
 
 
+
+    /** Evidencias (fotos) de salida y recepción de todo el traslado. */
+    public function selectEvidenciasTraslado($idtraslado)
+    {
+        return $this->select_all(
+            "SELECT ev.idevidencia, ev.iddetalle, ev.vin, ev.etapa, ev.archivo,
+                    ev.observaciones, ev.fecha,
+                    TRIM(CONCAT(COALESCE(u.nombres, ''), ' ', COALESCE(u.apellidos, ''))) AS usuario
+             FROM wms_traslados_evidencias ev
+             LEFT JOIN usuarios u ON u.idusuario = ev.usuarioid
+             WHERE ev.trasladoid = ? AND ev.estado = 1
+             ORDER BY ev.vin, ev.etapa, ev.idevidencia",
+            [intval($idtraslado)]
+        );
+    }
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login EMR</title>
+  <title>Login MRP</title>
 
   <!-- Bootstrap CSS -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -203,13 +203,6 @@
           </div>
 
           <button class="btn btn-primary-custom w-100 mb-1" type="submit">Iniciar sesión</button>
-
-          <div class="mt-4 text-center">
-              <p>¿Tienes problemas con tu contraseña?</p>
-              <a href="<?= base_url() ?>/login/sso_login" class="btn btn-outline-primary">
-                  <i class="fas fa-id-card"></i> Iniciar sesión con mi cuenta de RRHH
-              </a>
-          </div>
 
           <div class="small-footer">
              © <?= date('Y') ?> LDR Solutions · MRP

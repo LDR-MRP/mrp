@@ -1,3 +1,20 @@
+/** Fechas mínimas del portal (Ciudad de México). Los valores históricos no se sobrescriben. */
+function configurarFechasMinimasPortal(prefijo) {
+  const hoy = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const fecha = document.getElementById(prefijo === 'edit' ? 'editRequiredDate' : 'orderRequiredDate');
+  const mes = document.getElementById(prefijo === 'edit' ? 'editBillingMonth' : 'orderMonth');
+  if (fecha) fecha.min = hoy;
+  if (mes) mes.min = hoy.slice(0, 7);
+}
+function verificarFechasVigentesPortal(fecha, mes, editar = false) {
+  const hoy = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const fechaOriginal = editar ? (document.getElementById('editRequiredDate')?.defaultValue || '') : '';
+  const mesOriginal = editar ? (document.getElementById('editBillingMonth')?.defaultValue || '') : '';
+  if (fecha && fecha < hoy && fecha !== fechaOriginal) return 'La fecha requerida no puede ser anterior a hoy.';
+  if (mes && mes < hoy.slice(0,7) && mes !== mesOriginal) return 'El mes de facturación no puede ser anterior al mes actual.';
+  return '';
+}
+
 "use strict";
 
 /* ============================================================
@@ -27,6 +44,26 @@ const CART_STORAGE_KEY =
 const IVA_RATE = 0.16;
 
 let sucursalesEntrega = [];
+let solicitudEnProceso = false;
+const SOLICITUD_GUARDADA_KEY = `pedido_pendiente_${portalIdCliente}`;
+
+function tokenPedidoUnico() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function obtenerTokenSolicitud(payload) {
+  const firma = JSON.stringify(payload);
+  try {
+    const anterior = JSON.parse(sessionStorage.getItem(SOLICITUD_GUARDADA_KEY) || 'null');
+    if (anterior?.firma === firma && anterior?.token) return anterior.token;
+  } catch (_) {}
+  const token = tokenPedidoUnico();
+  sessionStorage.setItem(SOLICITUD_GUARDADA_KEY, JSON.stringify({firma, token}));
+  return token;
+}
 
 /* ============================================================
  * UTILIDADES
@@ -348,14 +385,17 @@ function calculateCartTotals(cart) {
     0
   );
 
-  const iva = subtotal * IVA_RATE;
-
-  const total = subtotal + iva;
+  // Tanto la unidad como el fondo de publicidad ya incluyen IVA.
+  const publicidad = cart.reduce((acc, item) => acc + parsePrice(item.fondo_publicidad) * Math.max(1, Number(item.qty || 1)), 0);
+  const total = Math.round((subtotal + publicidad) * 100) / 100;
+  const baseSinIva = Math.round(total / (1 + IVA_RATE) * 100) / 100;
+  const iva = Math.round((total - baseSinIva) * 100) / 100;
 
   return {
     totalModels,
     totalUnits,
-    subtotal,
+    subtotal: baseSinIva,
+    fondo_publicidad: Math.round(publicidad * 100) / 100,
     iva,
     total,
   };
@@ -413,6 +453,9 @@ function renderCartSummary(cart) {
     totalUnits.textContent =
       String(totals.totalUnits);
   }
+
+  const fondoEl = document.getElementById('fondoPublicidadEstimated');
+  if (fondoEl) fondoEl.textContent = formatMoney(totals.fondo_publicidad);
 
   if (subtotalEstimated) {
     subtotalEstimated.textContent =
@@ -505,7 +548,7 @@ function renderCart() {
 
   container.innerHTML = cart
     .map((item) => {
-      const id = Number(item.id);
+      const id = cartItemKey(item);
 
       const quantity = Math.max(
         1,
@@ -516,8 +559,8 @@ function renderCart() {
         item.precio
       );
 
-      const subtotal =
-        price * quantity;
+      const publicidad = parsePrice(item.fondo_publicidad) * quantity;
+      const subtotal = price * quantity + publicidad;
 
       /*
        * Datos de entrega almacenados
@@ -608,6 +651,7 @@ function renderCart() {
 
               </div>
 
+              <div class="small text-muted mb-1">${item.nombre_color ? 'Color: '+escapeHtml(item.nombre_color) : 'Sin color especificado'}</div>
               <p class="cart-product-description">
                 ${escapeHtml(
                   item.desc || ""
@@ -625,7 +669,7 @@ function renderCart() {
                 </div>
 
                 <div>
-                  <span>Subtotal estimado</span>
+                  <span>Importe con publicidad (IVA incluido)</span>
 
                   <strong>
                     ${formatMoney(subtotal)}
@@ -633,6 +677,8 @@ function renderCart() {
                 </div>
 
               </div>
+
+              <div class="cart-product-details"><div><span>Fondo de publicidad (IVA incluido)</span><strong>${formatMoney(publicidad)}</strong></div></div>
 
               <!-- CANTIDAD -->
               <div class="cart-product-actions">
@@ -772,8 +818,8 @@ function getCartItem(id) {
 
   return cart.find(
     (item) =>
-      Number(item.id)
-      === Number(id)
+      cartItemKey(item)
+      === String(id)
   );
 }
 
@@ -785,8 +831,8 @@ function changeCartQty(id, change) {
 
   const item = cart.find(
     (product) =>
-      Number(product.id)
-      === Number(id)
+      cartItemKey(product)
+      === String(id)
   );
 
   if (!item) {
@@ -821,8 +867,8 @@ function setCartQty(id, value) {
 
   const item = cart.find(
     (product) =>
-      Number(product.id)
-      === Number(id)
+      cartItemKey(product)
+      === String(id)
   );
 
   if (!item) {
@@ -857,8 +903,8 @@ function setCartQty(id, value) {
 function removeCart(id) {
   const cart = getCart().filter(
     (item) =>
-      Number(item.id)
-      !== Number(id)
+      cartItemKey(item)
+      !== String(id)
   );
 
   setCart(cart);
@@ -876,8 +922,8 @@ function setDeliveryDestination(
 
   const item = cart.find(
     (product) =>
-      Number(product.id)
-      === Number(id)
+      cartItemKey(product)
+      === String(id)
   );
 
   if (!item) {
@@ -922,8 +968,8 @@ function setOtherAddress(id, value) {
 
   const item = cart.find(
     (product) =>
-      Number(product.id)
-      === Number(id)
+      cartItemKey(product)
+      === String(id)
   );
 
   if (!item) {
@@ -954,7 +1000,7 @@ function validateDeliveryDestinations(
   cart
 ) {
   for (const item of cart) {
-    const id = Number(item.id);
+    const id = cartItemKey(item);
 
     const name =
       item.nombre
@@ -1097,6 +1143,16 @@ function unlockRequestButton(button) {
  * Genera la solicitud real.
  */
 async function generateRequest() {
+  if (solicitudEnProceso) return;
+  solicitudEnProceso = true;
+  try {
+    await ejecutarGeneracionPedido();
+  } finally {
+    solicitudEnProceso = false;
+  }
+}
+
+async function ejecutarGeneracionPedido() {
   const cart = getCart();
 
   if (!cart.length) {
@@ -1148,6 +1204,12 @@ async function generateRequest() {
       "orderNotes"
     )?.value?.trim() || "";
 
+  const errorFechas = verificarFechasVigentesPortal(requiredDate, month);
+  if (errorFechas) {
+    showCartMessage('warning', 'Fecha no permitida', errorFechas);
+    return;
+  }
+
   const confirmation =
     await confirmRequest();
 
@@ -1169,6 +1231,7 @@ async function generateRequest() {
     productos: cart.map(
       (item) => ({
         idproducto: Number(item.id),
+        idunidad_color: Number(item.idunidad_color || 0),
 
         cantidad: Math.max(
           1,
@@ -1198,6 +1261,7 @@ async function generateRequest() {
     ),
   };
 
+  payload.solicitud_idempotencia = obtenerTokenSolicitud(payload);
   const button =
     document.getElementById(
       "btnGenerateRequest"
@@ -1205,6 +1269,16 @@ async function generateRequest() {
 
   try {
     lockRequestButton(button);
+    if (typeof Swal !== 'undefined') {
+      Swal.fire({
+        title: 'Estamos generando tu pedido',
+        html: 'Estamos registrando tu solicitud. Por favor, no cierres ni actualices esta página.',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false,
+        didOpen: () => Swal.showLoading()
+      });
+    }
 
     const response = await fetch(
       `${portalBaseUrl}/orders/generarSolicitudPedido`,
@@ -1238,6 +1312,7 @@ async function generateRequest() {
       response.status === 401
       || response.status === 403
     ) {
+      if (typeof Swal !== 'undefined') Swal.close();
       await showCartMessage(
         "warning",
         "Sesión finalizada",
@@ -1263,6 +1338,8 @@ async function generateRequest() {
     }
 
     clearCurrentCart();
+    sessionStorage.removeItem(SOLICITUD_GUARDADA_KEY);
+    if (typeof Swal !== 'undefined') Swal.close();
 
     updateCartCount();
     renderCart();
@@ -1278,6 +1355,7 @@ async function generateRequest() {
         result.data.redirect;
     }
   } catch (error) {
+    if (typeof Swal !== 'undefined') Swal.close();
     console.error(
       "Error al generar pedido:",
       error
@@ -1555,3 +1633,7 @@ document.addEventListener(
   "DOMContentLoaded",
   initCart
 );
+// Identidad del renglón: modelo y color; evita fusionar unidades de distinto color.
+function cartItemKey(item) { return String(Number(item.idunidad||item.id||0))+':'+String(Number(item.idunidad_color||0)); }
+
+document.addEventListener('DOMContentLoaded', () => configurarFechasMinimasPortal('cart'));

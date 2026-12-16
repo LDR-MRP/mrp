@@ -44,6 +44,7 @@ class Com_requisicionCotizacionModel extends Mysql
                     c.precio_unitario,
                     -- NUEVOS CAMPOS DE INTELIGENCIA RETAIL
                     c.pago_inmediato,
+                    c.sin_cotizacion,
                     c.url_referencia,
                     c.url_pdf_cotizacion,
                     c.url_foto_producto,
@@ -101,9 +102,10 @@ class Com_requisicionCotizacionModel extends Mysql
                     comentarios_comprador,
                     specs_particulares_proveedor,
                     pago_inmediato,
+                    sin_cotizacion,
                     url_referencia,
                     created_by
-                ) VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                ) VALUES (?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         /**
          * MAPEO SEGURO: 
@@ -127,6 +129,7 @@ class Com_requisicionCotizacionModel extends Mysql
             $data['comentarios_comprador'] ?? null,
             $data['specs_particulares_proveedor'] ?? '',
             (int)($data['pago_inmediato'] ?? 0),
+            (int)($data['sin_cotizacion'] ?? 0),
             $data['url_referencia'] ?? null,
             $data['created_by'] ?? null
         ];
@@ -252,6 +255,38 @@ class Com_requisicionCotizacionModel extends Mysql
         ];
 
         // Usamos updateAffected para asegurar consistencia
+        return $this->updateAffected($query, $params) > 0;
+    }
+
+    /**
+     * Actualiza las rutas de los documentos de evidencia de una cotización.
+     * Solo actualiza los campos que se proporcionan (null = no cambiar).
+     *
+     * @param int $idCotizacion ID de la cotización.
+     * @param string|null $pdfPath Nueva ruta del PDF (null para conservar).
+     * @param string|null $fotoPath Nueva ruta de la foto (null para conservar).
+     * @return bool
+     */
+    public function updateQuotationDocuments(int $idCotizacion, ?string $pdfPath, ?string $fotoPath): bool
+    {
+        $sets = [];
+        $params = [];
+
+        if ($pdfPath !== null) {
+            $sets[] = 'url_pdf_cotizacion = ?';
+            $params[] = $pdfPath;
+        }
+        if ($fotoPath !== null) {
+            $sets[] = 'url_foto_producto = ?';
+            $params[] = $fotoPath;
+        }
+        if (empty($sets)) return false;
+
+        $sets[] = 'updated_at = NOW()';
+        $params[] = $idCotizacion;
+
+        $query = "UPDATE com_requisicion_cotizaciones SET " . implode(', ', $sets) . " WHERE idcotizacion = ?";
+
         return $this->updateAffected($query, $params) > 0;
     }
 }

@@ -57,7 +57,10 @@
                                         <th>DIRECCIÓN</th>
                                         <th>ENCARGADO</th>
                                         <th>TELÉFONO</th>
+                                        <th>PLANTA</th>
                                         <th>PRECIO ASIGNADO</th>
+                                        <th>PT</th>
+                                        <th>FACTURABLE</th>
                                         <th>ESTATUS</th>
                                         <th>ACCIÓN</th>
 
@@ -163,6 +166,50 @@
                                                 <select class="form-control" id="listPrecios" name="listPrecios" required=""></select>
                                                 <div class="invalid-feedback">El campo de precios es obligatorio</div>
                                             </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- PLANTA -->
+                                    <div class="col-lg-4 col-sm-6">
+                                        <div class="mb-3">
+                                            <label class="form-label" for="planta-select">PLANTA</label>
+                                            <div class="input-group mb-3">
+                                                <span class="input-group-text" id="planta-addon">Pla</span>
+                                                <select class="form-select" id="planta-select" name="planta-select" aria-describedby="planta-addon">
+                                                    <option value="">-- Sin planta --</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-text">Planta a la que pertenece el almacén. Se usa en Unidades PT, Control de Llaves y Traslados.</div>
+                                        </div>
+                                    </div>
+
+                                    <!-- PRODUCTO TERMINADO -->
+                                    <div class="col-lg-4 col-sm-6">
+                                        <div class="mb-3">
+                                            <label class="form-label" for="pt-select">PRODUCTO TERMINADO</label>
+                                            <div class="input-group mb-3">
+                                                <span class="input-group-text" id="pt-addon">PT</span>
+                                                <select class="form-select" id="pt-select" name="pt-select" aria-describedby="pt-addon">
+                                                    <option value="0" selected>No</option>
+                                                    <option value="1">Sí</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-text">Indica si es un almacén de Producto Terminado.</div>
+                                        </div>
+                                    </div>
+
+                                    <!-- FACTURABLE -->
+                                    <div class="col-lg-4 col-sm-6">
+                                        <div class="mb-3">
+                                            <label class="form-label" for="facturable-select">FACTURABLE</label>
+                                            <div class="input-group mb-3">
+                                                <span class="input-group-text" id="facturable-addon">Fac</span>
+                                                <select class="form-select" id="facturable-select" name="facturable-select" aria-describedby="facturable-addon">
+                                                    <option value="0" selected>No</option>
+                                                    <option value="1">Sí</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-text">Indica si las unidades de este almacén se pueden facturar.</div>
                                         </div>
                                     </div>
 
@@ -284,8 +331,20 @@
                         </tr>
                         <tr>
                         <tr>
+                            <td>Planta:</td>
+                            <td id="celplanta"></td>
+                        </tr>
+                        <tr>
                             <td>Precio asignado:</td>
                             <td id="cellistaprecio"></td>
+                        </tr>
+                        <tr>
+                            <td>Producto terminado:</td>
+                            <td id="celpt"></td>
+                        </tr>
+                        <tr>
+                            <td>Facturable:</td>
+                            <td id="celfacturable"></td>
                         </tr>
                         <tr>
                             <td>Fecha Registro:</td>

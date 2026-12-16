@@ -165,7 +165,7 @@ class Inv_movimientosalmacenesModel extends Mysql
     public function selectInventarioPredictivo()
     {
         return $this->select_all("
-        SELECT idinventario, cve_articulo, descripcion
+        SELECT idinventario, cve_articulo, descripcion, tipo_elemento
         FROM wms_inventario
         WHERE estado = 2
     ");
@@ -310,7 +310,8 @@ class Inv_movimientosalmacenesModel extends Mysql
         string $referencia,
         array $inventarios,
         array $cantidades,
-        array $costos
+        array $costos,
+        ?string $lote = null
     ) {
 
         $folio = 'TRF-' . date('YmdHis') . '-' . rand(100, 999);
@@ -341,9 +342,9 @@ class Inv_movimientosalmacenesModel extends Mysql
         // 🔥 2. INSERTAR ENCABEZADO
         $movimientoid = $this->insert(
             "INSERT INTO wms_movimientos_almacenes
-        (folio, almacen_origenid, almacen_destinoid, referencia, fecha, estado)
-        VALUES (?,?,?,?,NOW(),2)",
-            [$folio, $almacen_origenid, $almacen_destinoid, $referencia]
+        (folio, almacen_origenid, almacen_destinoid, referencia, lote, fecha, estado)
+        VALUES (?,?,?,?,?,NOW(),2)",
+            [$folio, $almacen_origenid, $almacen_destinoid, $referencia, $lote]
         );
 
         // 🔥 3. PROCESAR TODO
@@ -400,15 +401,16 @@ class Inv_movimientosalmacenesModel extends Mysql
             $this->insert("
             INSERT INTO wms_movimientos_inventario
             (inventarioid, almacenid, numero_movimiento, concepmovid,
-             referencia, cantidad, costo_cantidad, existencia, signo,
+             referencia, lote, cantidad, costo_cantidad, existencia, signo,
              fecha_movimiento, estado)
-            VALUES (?,?,?,?,?,?,?,?,?,NOW(),2)
+            VALUES (?,?,?,?,?,?,?,?,?,?,NOW(),2)
         ", [
                 $inventarioid,
                 $almacen_origenid,
                 $folio,
                 15,
                 $referencia,
+                $lote,
                 $cantidad,
                 $costo,
                 $nuevoOrigen,
@@ -419,15 +421,16 @@ class Inv_movimientosalmacenesModel extends Mysql
             $this->insert("
             INSERT INTO wms_movimientos_inventario
             (inventarioid, almacenid, numero_movimiento, concepmovid,
-             referencia, cantidad, costo_cantidad, existencia, signo,
+             referencia, lote, cantidad, costo_cantidad, existencia, signo,
              fecha_movimiento, estado)
-            VALUES (?,?,?,?,?,?,?,?,?,NOW(),2)
+            VALUES (?,?,?,?,?,?,?,?,?,?,NOW(),2)
         ", [
                 $inventarioid,
                 $almacen_destinoid,
                 $folio,
                 7,
                 $referencia,
+                $lote,
                 $cantidad,
                 $costo,
                 $nuevoDestino,
@@ -440,22 +443,28 @@ class Inv_movimientosalmacenesModel extends Mysql
 
     public function selectTransferencias($origen = 0, $destino = 0, $fechaInicio = '', $fechaFin = '')
     {
-        $where = "WHERE m.estado = 2";
+        // Filtros con parámetros (antes las fechas iban directo en el SQL)
+        $where  = "WHERE m.estado = 2";
+        $params = [];
 
-        if ($origen > 0) {
-            $where .= " AND m.almacen_origenid = $origen";
+        if ((int)$origen > 0) {
+            $where .= " AND m.almacen_origenid = ?";
+            $params[] = (int)$origen;
         }
 
-        if ($destino > 0) {
-            $where .= " AND m.almacen_destinoid = $destino";
+        if ((int)$destino > 0) {
+            $where .= " AND m.almacen_destinoid = ?";
+            $params[] = (int)$destino;
         }
 
-        if (!empty($fechaInicio)) {
-            $where .= " AND DATE(m.fecha) >= '$fechaInicio'";
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fechaInicio)) {
+            $where .= " AND DATE(m.fecha) >= ?";
+            $params[] = $fechaInicio;
         }
 
-        if (!empty($fechaFin)) {
-            $where .= " AND DATE(m.fecha) <= '$fechaFin'";
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$fechaFin)) {
+            $where .= " AND DATE(m.fecha) <= ?";
+            $params[] = $fechaFin;
         }
 
         $sql = "SELECT 
@@ -464,6 +473,7 @@ class Inv_movimientosalmacenesModel extends Mysql
         ao.descripcion AS almacen_origen,
         ad.descripcion AS almacen_destino,
         m.referencia,
+        m.lote,
         m.fecha
     FROM wms_movimientos_almacenes m
     INNER JOIN wms_almacenes ao ON ao.idalmacen = m.almacen_origenid
@@ -471,7 +481,7 @@ class Inv_movimientosalmacenesModel extends Mysql
     $where
     ORDER BY m.idmovimientoalmacen DESC";
 
-        return $this->select_all($sql);
+        return $this->select_all($sql, $params);
     }
 
     public function getDetalleTransferencia($id)
@@ -495,14 +505,15 @@ class Inv_movimientosalmacenesModel extends Mysql
             d.iddetalle,
             i.cve_articulo,
             i.descripcion,
+            i.tipo_elemento,
             d.cantidad,
             d.costo_unitario,
             (d.cantidad * d.costo_unitario) AS total
         FROM wms_movimientos_almacenes_detalle d
         INNER JOIN wms_inventario i 
             ON i.idinventario = d.inventarioid
-        WHERE d.movimientoalmacenid = $id
-    ");
+        WHERE d.movimientoalmacenid = ?
+    ", [(int)$id]);
     }
 
     public function selectTraspasos($almacen = 0, $fechaInicio = '', $fechaFin = '')

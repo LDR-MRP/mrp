@@ -442,6 +442,10 @@
                                     Duplicado
                                 </option>
 
+                                <option value="juego">
+                                    Juego
+                                </option>
+
                             </select>
 
                         </div>
@@ -625,6 +629,13 @@
                             </option>
 
                         </select>
+
+                        <input
+                            type="text"
+                            class="form-control form-control-sm mt-1"
+                            id="scanRecibeDevolucion"
+                            placeholder="O escanee el gafete de quién recibe..."
+                            autocomplete="off">
 
                     </div>
 

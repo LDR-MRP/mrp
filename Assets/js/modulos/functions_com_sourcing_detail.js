@@ -9,6 +9,7 @@ const SourcingDetail = {
         endpoints: {
             // Nuevo: Carga el workspace completo por ID de Evento
             workspace: (id) => `${Sys_Core.Config.baseUrl}/api/v1/sourcing/events/${id}/workspace`,
+            eventDocument: (id) => `${Sys_Core.Config.baseUrl}/api/v1/sourcing/events/${id}/document`,
             // Para cambiar entre partidas en la lista izquierda
             getItem: (id) => `${Sys_Core.Config.baseUrl}/api/v1/sourcing/comparison/${id}`,
             saveQuote: `${Sys_Core.Config.baseUrl}/api/v1/sourcing/quotations`,
@@ -26,7 +27,12 @@ const SourcingDetail = {
         quotes: [],
         sidebarItems: [],
         productLines: [],
-        suppliers: []
+        suppliers: [],
+        // Visualización multi-moneda (MXN / USD)
+        displayCurrency: localStorage.getItem('sourcing_view_currency') || 'MXN',
+        usdRate: null,          // TC global USD/MXN (catálogo de tipos de cambio)
+        currentSpecs: null,
+        isCataloged: false
     },
 
     dom: {},
@@ -37,6 +43,7 @@ const SourcingDetail = {
         this.state.activeItem = targetItem ? parseInt(targetItem) : null;
         Sys_Core.Auth.validateSession();
         this.cacheDOM();
+        $('#sel-view-currency').val(this.state.displayCurrency);
         this.bindEvents();
         this.loadCatalogs(); 
         this.loadWorkspace();
@@ -61,6 +68,27 @@ const SourcingDetail = {
             if(isMXN) $('#txt-tc').val('1.0000');
         });
 
+        // Selector de moneda de visualización (MXN / USD) - aplica a todo el módulo
+        $('#sel-view-currency').on('change', function() {
+            self.setDisplayCurrency($(this).val());
+        });
+
+        // Estado "Sin cotización": fuerza precio 0 y libera el PDF obligatorio
+        $('#check-sin-cotizacion').on('change', function() {
+            const sinCot = $(this).is(':checked');
+            $('#txt-price').val(sinCot ? '0' : '').prop('disabled', sinCot).prop('required', !sinCot);
+            $('#file-pdf').prop('required', !sinCot);
+            // Solo con "sin cotización" se fija MXN / TC 1; en flujo normal no se toca
+            if (sinCot) {
+                $('#sel-currency').val('MXN').prop('disabled', true);
+                $('#txt-tc').val('1.0000').prop('disabled', true);
+                $('#check-iva-inc').prop('checked', false).prop('disabled', true);
+            } else {
+                $('#sel-currency, #txt-tc, #check-iva-inc').prop('disabled', false);
+                $('#sel-currency').trigger('change'); // Reevalúa visibilidad del tipo de cambio
+            }
+        });
+
         // Cambio de Partida en el menú lateral
         this.dom.$sidebar.on('click', '.item-negotiation', function() {
             const idReqArt = $(this).data('id');
@@ -74,6 +102,68 @@ const SourcingDetail = {
             const action = $(this).data('action');
             if (action === 'select') self.executeSelectWinner(id);
             if (action === 'promote') self.openPromoteModal(id);
+        });
+
+        // Reemplazar documento (PDF o foto) de una cotización
+        this.dom.$grid.on('click', '.btn-replace-doc', function () {
+            const idCot = $(this).data('id');
+            const doc = $(this).data('doc'); // 'pdf' | 'foto'
+
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = doc === 'pdf' ? 'application/pdf' : 'image/*';
+            input.onchange = () => {
+                if (!input.files.length) return;
+                const fd = new FormData();
+                fd.append(doc === 'pdf' ? 'cotizacion_pdf' : 'foto_producto', input.files[0]);
+                Sys_Core.Net.post({
+                    url: `${Sys_Core.Config.baseUrl}/api/v1/sourcing/quotations/${idCot}/documents`,
+                    payload: fd,
+                    contentType: false,
+                    processData: false,
+                    onDone: () => self.switchItem(self.state.activeItem)
+                });
+            };
+            input.click();
+        });
+
+        // Cargar / reemplazar el PDF de referencia del evento
+        $('#event-doc-actions').on('click', '#btn-upload-event-doc, #btn-replace-event-doc', function () {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = 'application/pdf';
+            input.onchange = () => {
+                if (!input.files.length) return;
+                const fd = new FormData();
+                fd.append('documento_evento', input.files[0]);
+                Sys_Core.Net.post({
+                    url: self.config.endpoints.eventDocument(self.state.eventId),
+                    payload: fd,
+                    contentType: false,
+                    processData: false,
+                    onDone: () => self.loadWorkspace()
+                });
+            };
+            input.click();
+        });
+
+        // Dar de baja (soft delete) una cotización
+        this.dom.$grid.on('click', '.btn-delete-quote', function () {
+            const idCot = $(this).data('id');
+            Sys_Core.UI.confirm({
+                title: '¿Dar de baja cotización?',
+                text: 'La propuesta se ocultará del cuadro comparativo. Esta acción no se puede deshacer.',
+                icon: 'warning',
+                confirmText: 'Sí, dar de baja'
+            }).then((res) => {
+                if (!res.isConfirmed) return;
+                Sys_Core.Net.post({
+                    url: `${Sys_Core.Config.baseUrl}/api/v1/sourcing/quotations/${idCot}`,
+                    method: 'DELETE',
+                    payload: {},
+                    onDone: () => self.switchItem(self.state.activeItem)
+                });
+            });
         });
 
         this.dom.$btnPromote.on('click', () => this.submitFinalPromotion());
@@ -189,6 +279,10 @@ const SourcingDetail = {
             url: url,
             onSuccess: function (res) {
                 const { event, items, initial_item } = res.data;
+                if (res.data.tipo_cambio_usd) {
+                    self.state.usdRate = parseFloat(res.data.tipo_cambio_usd);
+                    self.updateCurrencyChrome();
+                }
 
                 self.state.sidebarItems = items; 
                 
@@ -197,6 +291,9 @@ const SourcingDetail = {
                 $('#lbl-event-title').text(event.titulo);
                 $('#lbl-comprador-name').html(`<i class="ri-user-star-line me-1 text-primary"></i> ${event.comprador_nombre}`);
                 $('#lbl-status-header').text(event.estatus_evento);
+
+                // 1.5. PDF de referencia del evento (ver / cargar / reemplazar)
+                self.renderEventDocument(event.url_documento);
 
                 // 2. Renderizar Menú Lateral (Partidas)
                 self.renderSidebar(items, initial_item.specs.idrequisicionarticulo);
@@ -210,6 +307,27 @@ const SourcingDetail = {
                 }
             }
         });
+    },
+
+    /**
+     * Renderiza las acciones del PDF de referencia del evento en el hero header.
+     */
+    renderEventDocument: function (docPath) {
+        const $box = $('#event-doc-actions');
+        if (docPath) {
+            $box.html(`
+                <a href="${Sys_Core.Config.baseUrl}/${docPath}" target="_blank" class="btn btn-soft-primary btn-sm border" title="Ver dibujo técnico">
+                    <i class="ri-file-pdf-line me-1"></i> Dibujo Técnico
+                </a>
+                <button class="btn btn-soft-secondary btn-sm border" id="btn-replace-event-doc" title="Reemplazar dibujo técnico">
+                    <i class="ri-refresh-line"></i>
+                </button>`);
+        } else {
+            $box.html(`
+                <button class="btn btn-soft-secondary btn-sm border" id="btn-upload-event-doc" title="Cargar dibujo técnico">
+                    <i class="ri-upload-2-line me-1"></i> Dibujo Técnico
+                </button>`);
+        }
     },
 
     /**
@@ -239,6 +357,10 @@ const SourcingDetail = {
                 // 4. Actualizar Estado Interno
                 self.state.targetPrice = parseFloat(item.precio_objetivo);
                 self.state.quotes = cotizaciones;
+                if (res.data.tipo_cambio_usd) {
+                    self.state.usdRate = parseFloat(res.data.tipo_cambio_usd);
+                    self.updateCurrencyChrome();
+                }
 
                 self.processItemData(item, cotizaciones);
                 self.updateSidebarUI(idReqArt); // Marca el ítem como activo en la izquierda
@@ -258,7 +380,9 @@ const SourcingDetail = {
         this.state.activeItem = specs.idrequisicionarticulo;
         this.state.targetPrice = parseFloat(specs.precio_objetivo);
         this.state.quotes = quotations;
+        this.state.currentSpecs = specs;
         const isCataloged = (specs.inventarioid !== null && specs.inventarioid !== undefined);
+        this.state.isCataloged = isCataloged;
 
         this.toggleReadOnlyMode(isCataloged);        
         this.renderSpecs(specs);
@@ -317,7 +441,7 @@ const SourcingDetail = {
                     </div>
                     <div class="text-end flex-shrink-0">
                         <small class="text-muted d-block fs-9 text-uppercase ls-1 mb-1">Presupuesto (Neto)</small>
-                        <b class="text-primary fs-14">${Sys_Core.Format.toCurrency(i.precio_objetivo)}</b>
+                        <b class="text-primary fs-14">${this.fmtMxn(i.precio_objetivo)}</b>
                     </div>
                 </div>
             </div>`;
@@ -327,11 +451,88 @@ const SourcingDetail = {
 
     renderSpecs: function(specs) {
         // Actualizamos el Precio Objetivo en el header del cuadro comparativo
-        $('#lbl-target-price').text(Sys_Core.Format.toCurrency(specs.precio_objetivo));
+        $('#lbl-target-price').text(this.fmtMxn(specs.precio_objetivo));
     },
 
     getNormalizedPrice: function(q) {
         return parseFloat(q.precio_base_mxn || 0);
+    },
+
+    // --- Conversión de visualización MXN / USD ---
+    // Regla: si la cotización capturó su propio tipo de cambio (>1) se usa el de la
+    // card; si no, se usa la tasa global USD/MXN del catálogo de tipos de cambio.
+
+    quoteRate: function(q) {
+        const tc = parseFloat(q.tipo_cambio) || 0;
+        if ((q.moneda === 'USD') && tc > 1) return tc;
+        return this.state.usdRate || 1;
+    },
+
+    quoteDisplayPrice: function(q) {
+        const mxn = this.getNormalizedPrice(q);
+        if (this.state.displayCurrency !== 'USD') return mxn;
+        return mxn / this.quoteRate(q);
+    },
+
+    toDisplay: function(amountMxn) {
+        if (this.state.displayCurrency !== 'USD' || !this.state.usdRate) return amountMxn;
+        return amountMxn / this.state.usdRate;
+    },
+
+    fmtValue: function(val) {
+        const isUsd = this.state.displayCurrency === 'USD';
+        return Sys_Core.Format.toCurrency(val, isUsd ? 'en-US' : undefined, this.state.displayCurrency);
+    },
+
+    fmtMxn: function(amountMxn) {
+        return this.fmtValue(this.toDisplay(amountMxn));
+    },
+
+    fmtQuote: function(q) {
+        return this.fmtValue(this.quoteDisplayPrice(q));
+    },
+
+    // "Oferta Original": precio_unitario tal como se capturó, convertido a la moneda de vista.
+    // USD usa el TC de la card; MXN usa la tasa global.
+    fmtOriginal: function(q) {
+        const price = parseFloat(q.precio_unitario) || 0;
+        const isUsd = this.state.displayCurrency === 'USD';
+        if (isUsd) {
+            if (q.moneda === 'USD') return this.fmtValue(price);
+            return this.state.usdRate ? this.fmtValue(price / this.state.usdRate) : this.fmtValue(price);
+        }
+        // Vista MXN: convertir la oferta original a pesos
+        if (q.moneda === 'USD') {
+            const tc = parseFloat(q.tipo_cambio) || this.state.usdRate || 1;
+            return this.fmtValue(price * tc);
+        }
+        return this.fmtValue(price);
+    },
+
+    setDisplayCurrency: function(currency) {
+        if (currency === 'USD' && !this.state.usdRate) {
+            Sys_Core.UI.notify('No hay tipo de cambio USD registrado. Captúrelo en Inventario > Tipos de Cambio.', 'warning');
+            $('#sel-view-currency').val('MXN');
+            return;
+        }
+        this.state.displayCurrency = currency;
+        localStorage.setItem('sourcing_view_currency', currency);
+        this.updateCurrencyChrome();
+        this.renderDisplay();
+    },
+
+    updateCurrencyChrome: function() {
+        const isUsd = this.state.displayCurrency === 'USD';
+        $('#lbl-view-tc').text(isUsd && this.state.usdRate ? `TC: ${parseFloat(this.state.usdRate).toFixed(4)}` : '');
+        $('#lbl-target-tag').text('Neto ' + this.state.displayCurrency);
+    },
+
+    renderDisplay: function() {
+        this.renderSidebar(this.state.sidebarItems, this.state.activeItem);
+        if (this.state.currentSpecs) {
+            this.renderSpecs(this.state.currentSpecs);
+            this.renderComparison(this.state.isCataloged);
+        }
     },
 
     renderComparison: function (isCataloged) {
@@ -340,9 +541,11 @@ const SourcingDetail = {
             html = `<div class="col-12 text-center p-5 text-muted opacity-50"><p>Sin propuestas para esta partida.</p></div>`;
         } else {
             this.state.quotes.forEach(q => {
-                const priceBaseMXN = this.getNormalizedPrice(q);
-                const diff = this.state.targetPrice - priceBaseMXN;
+                const priceDisplay = this.quoteDisplayPrice(q);
+                const targetDisplay = this.toDisplay(this.state.targetPrice);
+                const diff = targetDisplay - priceDisplay;
                 const isWinner = q.es_ganadora == 1;
+                const isSinCot = parseInt(q.sin_cotizacion) === 1;
                 const cardClass = isWinner ? 'border-success bg-success-subtle bg-opacity-10' : 'border-light-subtle';
                 const taxLabel = (parseInt(q.iva_inc) === 1) 
                     ? '<span class="text-info">IVA Incluido</span>' 
@@ -350,7 +553,6 @@ const SourcingDetail = {
 
                 // Lógica de etiquetas de impuestos para la oferta original
                 const originalTaxLabel = (parseInt(q.iva_inc) === 1) ? 'IVA Incluido' : 'Precio Neto';
-                const originalPriceFormatted = `${q.moneda} ${parseFloat(q.precio_unitario).toLocaleString('es-MX', {minimumFractionDigits: 2})}`;
                 let actionButton = '';
 
                 if (isCataloged) {
@@ -363,9 +565,15 @@ const SourcingDetail = {
                     } else {
                         actionButton = `<button class="btn btn-light w-100 disabled opacity-50">SIN SELECCIÓN</button>`;
                     }
+                } else if (isSinCot) {
+                    // Cotización marcada como "sin cotización": no puede ser ganadora
+                    actionButton = `
+                        <div class="alert alert-warning border-0 shadow-sm mb-0 text-center py-2">
+                            <i class="ri-close-circle-line me-1"></i> SIN COTIZACIÓN
+                        </div>`;
                 } else {
                     // Si sigue abierto, mostramos los botones de acción normales (Elegir o Promover)
-                    actionButton = q.es_ganadora == 1 
+                    actionButton = q.es_ganadora == 1
                         ? `<button class="btn btn-success w-100 btn-sm fw-bold btn-action shadow" data-id="${q.idcotizacion}" data-action="promote">
                             <i class="ri-rocket-2-line me-1"></i> PROMOVER A SKU
                         </button>`
@@ -388,13 +596,13 @@ const SourcingDetail = {
                             <!-- Números -->
                             <div class="row align-items-center mb-4">
                                 <div class="col-7">
-                                    <h4 class="mb-0 fw-bold text-primary">${Sys_Core.Format.toCurrency(priceBaseMXN)}</h4>
+                                    <h4 class="mb-0 fw-bold text-primary">${this.fmtQuote(q)}</h4>
                                     <small class="text-muted text-uppercase fs-10 fw-bold ls-1">Subtotal</small>
                                 </div>
                                 <div class="col-5 text-end">
                                     <span class="fw-bold fs-12 d-block ${diff >= 0 ? 'text-success' : 'text-danger'}">
                                         <i class="${diff >= 0 ? 'ri-arrow-down-s-fill' : 'ri-arrow-up-s-fill'}"></i>
-                                        ${Sys_Core.Format.toCurrency(Math.abs(diff))}
+                                        ${this.fmtValue(Math.abs(diff))}
                                     </span>
                                     <small class="text-muted fs-10 text-uppercase">${diff >= 0 ? 'Ahorro' : 'Déficit'}</small>
                                 </div>
@@ -404,7 +612,7 @@ const SourcingDetail = {
                             <div class="bg-light-subtle rounded p-2 mb-4 border border-dashed border-light">
                                 <div class="d-flex justify-content-between fs-11 text-muted mb-1">
                                     <span>Oferta Original:</span>
-                                    <span class="text-body fw-bold">${originalPriceFormatted}</span>
+                                    <span class="text-body fw-bold">${this.fmtOriginal(q)}</span>
                                 </div>
                                 <div class="d-flex justify-content-between fs-11 text-muted">
                                     <span>Condición:</span>
@@ -415,14 +623,32 @@ const SourcingDetail = {
                                     <span>Tipo de Cambio:</span>
                                     <span>x ${parseFloat(q.tipo_cambio).toFixed(4)}</span>
                                 </div>` : ''}
+                                ${this.state.displayCurrency !== q.moneda ? `
+                                <div class="d-flex justify-content-between fs-10 text-muted mt-1">
+                                    <span>Captura original (${q.moneda}):</span>
+                                    <span>${q.moneda} ${parseFloat(q.precio_unitario).toLocaleString('es-MX', {minimumFractionDigits: 2})}</span>
+                                </div>` : ''}
                             </div>
 
                             <!-- Evidencias -->
                             <div class="d-flex justify-content-between align-items-center mb-4">
                                 <span class="fs-11 text-muted text-uppercase fw-bold ls-1">Evidencias:</span>
-                                <div>
-                                    ${q.url_pdf_cotizacion ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_pdf_cotizacion}" target="_blank" class="me-2 text-danger" title="Ver Cotización PDF"><i class="ri-file-pdf-line fs-18"></i></a>` : ''}
-                                    ${q.url_foto_producto ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_foto_producto}" target="_blank" class="text-info" title="Ver Evidencia Física"><i class="ri-image-line fs-18"></i></a>` : ''}
+                                <div class="d-flex align-items-center gap-1">
+                                    ${q.url_pdf_cotizacion ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_pdf_cotizacion}" target="_blank" class="me-1 text-danger" title="Ver Cotización PDF"><i class="ri-file-pdf-line fs-18"></i></a>` : ''}
+                                    ${q.url_foto_producto ? `<a href="${Sys_Core.Config.baseUrl}/${q.url_foto_producto}" target="_blank" class="me-1 text-info" title="Ver Evidencia Física"><i class="ri-image-line fs-18"></i></a>` : ''}
+                                    ${!isCataloged ? `
+                                    <span class="vr mx-1"></span>
+                                    <button class="btn btn-sm btn-light border btn-replace-doc" data-id="${q.idcotizacion}" data-doc="pdf" title="Reemplazar PDF">
+                                        <i class="ri-refresh-line text-danger"></i>
+                                    </button>
+                                    <button class="btn btn-sm btn-light border btn-replace-doc" data-id="${q.idcotizacion}" data-doc="foto" title="Reemplazar Foto">
+                                        <i class="ri-image-edit-line text-info"></i>
+                                    </button>
+                                    ${q.es_ganadora != 1 ? `
+                                    <button class="btn btn-sm btn-light border btn-delete-quote text-danger" data-id="${q.idcotizacion}" title="Dar de baja cotización">
+                                        <i class="ri-delete-bin-line"></i>
+                                    </button>` : ''}
+                                    ` : ''}
                                 </div>
                             </div>
 
@@ -462,6 +688,16 @@ const SourcingDetail = {
         // Usamos ternario para asegurar que el backend reciba '1' o '0'
         formData.append('iva_inc', $('#check-iva-inc').is(':checked') ? '1' : '0');
 
+        // Estado "Sin cotización": precio forzado a 0 en backend
+        const sinCotizacion = $('#check-sin-cotizacion').is(':checked');
+        formData.append('sin_cotizacion', sinCotizacion ? '1' : '0');
+        if (sinCotizacion) {
+            formData.set('precio_unitario', '0');
+            // Los campos moneda/tipo de cambio quedan deshabilitados; forzamos MXN/1
+            formData.set('moneda', 'MXN');
+            formData.set('tipo_cambio', '1');
+        }
+
         Sys_Core.Net.post({
             url: this.config.endpoints.saveQuote,
             payload: formData,
@@ -471,6 +707,7 @@ const SourcingDetail = {
             onDone: () => {
                 // LIMPIEZA: Reset del formulario y ocultar campos condicionales
                 self.dom.$form[0].reset();
+                $('#check-sin-cotizacion').prop('checked', false).trigger('change'); // Restaura precio/PDF
                 $('#group-tc, #container-url-referencia, #container-spot-buy').addClass('d-none');
                 $('#wrapper-select-provider').removeClass('d-none');
                 $('#wrapper-input-prospect').addClass('d-none');
@@ -513,7 +750,7 @@ const SourcingDetail = {
         // Estos son <h6>, usamos .text()
         $('#mdl-item-name').text(itemData.descripcion); 
         $('#mdl-provider-name').text(quote.razon_social); // Asegúrate que este ID exista en tu HTML
-        $('#mdl-winner-price').text(Sys_Core.Format.toCurrency(this.getNormalizedPrice(quote)));
+        $('#mdl-winner-price').text(this.fmtQuote(quote));
 
         // 3. PREPARACIÓN DEL FORMULARIO (Campos editables)
         $('#mdl-txt-sku').val('').focus();

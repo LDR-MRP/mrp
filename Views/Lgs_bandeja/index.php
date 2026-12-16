@@ -1,8 +1,14 @@
 <?php headerAdmin($data); ?>
+<?php include __DIR__ . '/../Lgs_envios/_partial_envios_styles.php'; ?>
+<script>
+    window.LGS_ENVIOS_CONFIG = { modoPreEnvio: true };
+    window.LGS_BANDEJA_SEDES_INIT = <?= json_encode($data['catalogos_sedes_cli'] ?? ['sedes_por_cliente' => [], 'clientes' => []], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
+</script>
 <div id="contentAjax"></div>
 <div class="main-content">
     <div class="page-content">
         <div class="container-fluid">
+            <div id="tabsBandejaWrapper">
             <section id="view-index-bandeja">
                 <!-- 1. BREADCRUMBS -->
                 <div class="row align-items-center mb-4">
@@ -37,6 +43,28 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- NAVEGACIÓN POR PESTAÑAS: BANDEJA OPERATIVA vs PRE-ENVÍOS (PE-) + UNIDADES PT -->
+                <ul class="nav nav-pills nav-customs nav-danger mb-4 gap-2 bg-white p-2 rounded-3 shadow-sm" id="tabsBandejaLogistica" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link active fw-semibold rounded-3 px-3 py-2" id="tab-bandeja-operativa-btn"
+                                data-bs-toggle="tab" data-bs-target="#tabPaneBandejaOperativa" type="button" role="tab"
+                                aria-controls="tabPaneBandejaOperativa" aria-selected="true">
+                            <i class="ri-inbox-archive-line me-1 align-bottom"></i> Bandeja Operativa de Logística
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link fw-semibold rounded-3 px-3 py-2" id="tab-preenvios-btn"
+                                data-bs-toggle="tab" data-bs-target="#tabPanePreEnvios" type="button" role="tab"
+                                aria-controls="tabPanePreEnvios" aria-selected="false" onclick="onAbrirTabPreEnvios();">
+                            <i class="ri-route-line me-1 align-bottom"></i> Pre-envíos / Envíos Ficticios (PE-)
+                            <span class="badge bg-info text-white ms-1" id="badgeTotalPreEnviosTab">0</span>
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content" id="tabsBandejaLogisticaContent">
+                    <div class="tab-pane fade show active" id="tabPaneBandejaOperativa" role="tabpanel" aria-labelledby="tab-bandeja-operativa-btn">
 
                 <!-- 3. BLOQUE DE KPIS CIRCULARES -->
                 <div class="row mb-4">
@@ -121,10 +149,18 @@
                 <div class="card border-0 shadow-xl">
                     <div class="bg-primary" style="height: 4px;"></div>
                     <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
+                            <span class="fs-12 fw-bold text-muted text-uppercase ls-1">
+                                <i class="ri-filter-3-line text-primary me-1"></i> Filtros de Bandeja Operativa
+                            </span>
+                            <button type="button" class="btn btn-success btn-sm shadow-sm" onclick="exportarExcelBandeja()">
+                                <i class="ri-file-excel-2-line me-1"></i> Exportar Excel
+                            </button>
+                        </div>
                         <!-- Filtros Rápidos -->
-                        <div class="row g-3 mb-4">
+                        <div class="row g-3 mb-3">
                             <div class="col-md-3">
-                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Estado</label>
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Estado Logístico</label>
                                 <select id="filtroEstado" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Estado: Todos</option>
                                     <option value="1">Pendiente</option>
@@ -133,15 +169,59 @@
                                 </select>
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Destino</label>
-                                <select id="filtroDestino" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Comercial (Facturación)</label>
+                                <select id="filtroActivacionComercial" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Comercial: Todos</option>
+                                    <option value="1">Facturado</option>
+                                    <option value="0">No facturado</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Estatus Planta</label>
+                                <select id="filtroEstatusPlanta" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Planta: Todos</option>
+                                    <option value="LIBERADO">Liberado</option>
+                                    <option value="PRELIBERADO">Preliberado</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Estatus Finanzas (Punto 8)</label>
+                                <select id="filtroFinanzas" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Finanzas: Todos</option>
+                                    <option value="PAGADO">Pagado</option>
+                                    <option value="CREDITO_AUTORIZADO">Crédito Autorizado</option>
+                                    <option value="PARCIAL_AUTORIZADO">Parcialmente Pagado</option>
+                                    <option value="PENDIENTE">Pendiente Finanzas</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Confirmación Destino Comercial</label>
+                                <select id="filtroConfirmacionComercial" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Conf. Comercial: Todos</option>
+                                    <option value="1">✅ Confirmado Comercial</option>
+                                    <option value="0">⏳ Pendiente Comercial</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Confirmación Destino (Logística)</label>
+                                <select id="filtroDestinoConfirmado" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Destino: Todos</option>
+                                    <option value="1">✅ Destino Confirmado</option>
+                                    <option value="0">⚠️ Pendiente de Confirmar</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Destino Logístico</label>
+                                <select id="filtroDestino" class="form-select bg-light border-0" onchange="recargarBandeja()">
+                                    <option value="">Destino: Todos los Catálogos</option>
                                     <?php foreach ($data['destinos'] as $dest): ?>
                                         <option value="<?= intval($dest['id_destino']); ?>"><?= htmlspecialchars($dest['descripcion'], ENT_QUOTES, 'UTF-8'); ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
-                            <div class="col-md-3">
+                            <div class="col-md-2">
                                 <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Filtrar por Motivo</label>
                                 <select id="filtroMotivo" class="form-select bg-light border-0" onchange="recargarBandeja()">
                                     <option value="">Motivo: Todos</option>
@@ -150,9 +230,9 @@
                                     <?php endforeach; ?>
                                 </select>
                             </div>
-                            <div class="col-md-3">
+                            <div class="col-md-2">
                                 <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-1">Búsqueda Rápida</label>
-                                <input type="text" id="filtroBusqueda" class="form-control bg-light border-0" placeholder="Buscar VIN o N/S..." oninput="recargarBandeja()">
+                                <input type="text" id="filtroBusqueda" class="form-control bg-light border-0" placeholder="Buscar VIN, pedido o destino..." oninput="recargarBandeja()">
                             </div>
                         </div>
 
@@ -161,15 +241,16 @@
                                 <thead class="bg-light">
                                     <tr>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">ID</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">VIN</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">N/S</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">VIN / N/S</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Modelo</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Motivo Envío</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Tipo Destino</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Destino</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Pedido</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Destino de Pedidos (Punto 5)</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Conf. Comercial</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Destino Confirmado</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Estatus Planta</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Finanzas (Punto 8)</th>
+                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Comercial</th>
                                         <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Estado</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Salida</th>
-                                        <th scope="col" class="text-uppercase text-muted fs-11 fw-bold ls-1 py-3">Llegada</th>
                                         <th scope="col" class="text-end text-uppercase text-muted fs-11 fw-bold ls-1 py-3 pe-4">Acciones</th>
                                     </tr>
                                 </thead>
@@ -185,7 +266,24 @@
                         </div>
                     </div>
                 </div>
+                    </div><!-- /#tabPaneBandejaOperativa -->
+
+                    <!-- PESTAÑA 2 UNIFICADA: UNA SOLA TABLA BASE DE PRE-ENVÍOS (PE-) DONDE VIVEN TODAS LAS PT -->
+                    <div class="tab-pane fade" id="tabPanePreEnvios" role="tabpanel" aria-labelledby="tab-preenvios-btn">
+                        <?php
+                            $esModoPreEnvio = true;
+                            $ocultarBreadcrumbsGrid = true;
+                            include __DIR__ . '/../Lgs_envios/_partial_envios_grid.php';
+                        ?>
+                    </div><!-- /#tabPanePreEnvios -->
+                </div><!-- /.tab-content -->
             </section>
+            </div><!-- /#tabsBandejaWrapper -->
+
+            <?php
+                $esModoPreEnvio = true;
+                include __DIR__ . '/../Lgs_envios/_partial_envios_form.php';
+            ?>
         </div>
     </div>
 </div>
@@ -285,6 +383,57 @@
             <div class="modal-footer bg-light border-top-0 pt-3">
                 <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
                 <button type="button" class="btn btn-warning px-4 shadow-sm" onclick="fntGuardarFechas()"><i class="ri-save-line me-1"></i> Guardar Fechas</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL SELECCIÓN DIRECTA DE SEDE PARA UNIDAD PT (RESTRINGIDA AL CLIENTE DEL VIN) -->
+<div class="modal fade" id="modalSeleccionarSedePT" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-md">
+        <div class="modal-content border-0 shadow-lg rounded-3">
+            <div class="modal-header bg-light border-bottom-0 pb-3">
+                <div>
+                    <h5 class="modal-title fw-bold text-primary mb-0"><i class="ri-store-2-line me-2"></i>Seleccionar Sede de Entrega</h5>
+                    <small class="text-muted">Solo se muestran sedes y direcciones registradas para el cliente de la unidad.</small>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <input type="hidden" id="sedePTVin">
+                <input type="hidden" id="sedePTIdNs">
+
+                <div class="bg-light rounded p-2 mb-3 border">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <span class="fs-11 text-muted text-uppercase fw-bold d-block">Unidad / VIN</span>
+                            <span class="font-monospace fw-bold text-primary fs-13" id="sedePTVinLabel">-</span>
+                        </div>
+                        <div class="text-end" id="sedePTPedidoFactBadge"></div>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="sedePTClienteSelect" class="form-label text-uppercase fs-11 fw-bold text-muted mb-1">Cliente / Distribuidor</label>
+                    <select id="sedePTClienteSelect" class="form-select" onchange="poblarSedesModalPT(this.value);">
+                        <option value="">-- Seleccionar cliente --</option>
+                    </select>
+                    <small class="text-muted fs-11" id="sedePTClienteHint"></small>
+                </div>
+
+                <div class="mb-2">
+                    <label for="sedePTSelect" class="form-label text-uppercase fs-11 fw-bold text-muted mb-1">Sede / Dirección de Entrega <span class="text-danger">*</span></label>
+                    <select id="sedePTSelect" class="form-select">
+                        <option value="">Primero seleccione un cliente...</option>
+                    </select>
+                    <small class="text-muted fs-11 d-block mt-1" id="sedePTDireccionPreview"></small>
+                </div>
+            </div>
+            <div class="modal-footer bg-light border-top-0 pt-3">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary px-4 shadow-sm" onclick="guardarSedeUnidadPT();">
+                    <i class="ri-check-line me-1"></i> Guardar Sede
+                </button>
             </div>
         </div>
     </div>

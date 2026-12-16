@@ -13,6 +13,7 @@ class SourcingService
     private \Inv_inventarioModel $inventarioModel;
     private Models\Src_eventoSourcingModel $eventoSourcingModel;  
     private Prv_proveedorModel $proveedorModel;  
+    private Inv_tipo_cambio_monedaModel $tipoCambioModel;
     private object $db;
 
     public function __construct() {
@@ -21,7 +22,22 @@ class SourcingService
         $this->inventarioModel = new \Inv_inventarioModel();
         $this->eventoSourcingModel = new Models\Src_eventoSourcingModel();
         $this->proveedorModel = new Prv_proveedorModel();
+        $this->tipoCambioModel = new Inv_tipo_cambio_monedaModel();
         $this->db = $this->requisicionModel->getConexion();
+    }
+
+    /**
+     * Tipo de cambio global USD/MXN vigente (catálogo wms_tipo_cambio_moneda).
+     * Se usa como tasa de respaldo para visualizar precios en dólares.
+     */
+    private function getUsdExchangeRate(): ?float
+    {
+        try {
+            return $this->tipoCambioModel->getLatestTipoCambioByClave('USD');
+        } catch (\Throwable $e) {
+            $this->logMessage($e, \LogLevel::WARNING, ['action' => 'getUsdExchangeRate']);
+            return null;
+        }
     }
 
     /**
@@ -71,6 +87,7 @@ class SourcingService
             return ServiceResponse::success([
                 'event' => $eventHeader,
                 'items' => $items, // Esto alimentará la columna izquierda (33%)
+                'tipo_cambio_usd' => $this->getUsdExchangeRate(),
                 'initial_item' => [
                     'specs'      => $specs,
                     'quotations' => $quotations // Esto alimentará la columna derecha (66%)
@@ -125,6 +142,7 @@ class SourcingService
         return ServiceResponse::success([
             'context'    => $lineItem,   // Datos de la REQ y el Evento Sourcing
             'item'      => $specs,      // Datos técnicos y Precio Objetivo
+            'tipo_cambio_usd' => $this->getUsdExchangeRate(),
             'cotizaciones' => $quotations  // Array de ofertas side-by-side
         ]);
     }
@@ -139,7 +157,10 @@ class SourcingService
             $plantaId = (int)$userContext['plantaid'];
             $items = $this->eventoSourcingModel->getPendingSourcingItems($plantaId);
 
-            return ServiceResponse::success($items, "Pendientes recuperados correctamente.");
+            return ServiceResponse::success([
+                'items' => $items,
+                'tipo_cambio_usd' => $this->getUsdExchangeRate()
+            ], "Pendientes recuperados correctamente.");
         } catch (\Exception $e) {
             $this->logMessage($e, \LogLevel::ERROR);
             return ServiceResponse::error("Error al recuperar los ítems pendientes.");
@@ -153,11 +174,28 @@ class SourcingService
     public function createEvent(array $userContext): ServiceResponse
     {
         $request = new StoreSourcingEventRequest();
+        $uploadedDocPath = null;
         try {
             $request->validate();
             $payload = $request->all();
             $userId = (int)$userContext['id'];
             $userPlantaId = (int)$userContext['plantaid'];
+
+            // 0. Dibujo técnico opcional (plano / ficha de lo solicitado)
+            if (!empty($_FILES['documento_evento']['tmp_name']) && $_FILES['documento_evento']['error'] === UPLOAD_ERR_OK) {
+                $finfo = new \finfo(FILEINFO_MIME_TYPE);
+                if ($finfo->file($_FILES['documento_evento']['tmp_name']) !== 'application/pdf') {
+                    throw new \InvalidArgumentException(json_encode([
+                        'status' => false,
+                        'errors' => ['documento_evento' => 'El archivo debe ser un PDF válido.']
+                    ]));
+                }
+                $dir = 'Assets/uploads/sourcing/events/';
+                if (!is_dir($dir)) mkdir($dir, 0755, true);
+                $uploadedDocPath = $dir . 'EVT_' . time() . '_' . bin2hex(random_bytes(4)) . '.pdf';
+                move_uploaded_file($_FILES['documento_evento']['tmp_name'], $uploadedDocPath);
+            }
+
             $this->db->beginTransaction();
 
             // 1. Generar Folio Único (Regla de Negocio: SOUR-AAMMDD-XXXX)
@@ -167,6 +205,7 @@ class SourcingService
             $eventData = [
                 'folio'        => $folio,
                 'titulo'       => $payload['titulo'] ?? 'Negociación de Compras',
+                'url_documento' => $uploadedDocPath,
                 'comprador_id' => $userId,
                 'planta_id'    => $userPlantaId,
                 'created_by'   => $userId,
@@ -215,6 +254,7 @@ class SourcingService
             {
                 $this->db->rollBack();
             }
+            if ($uploadedDocPath && is_file($uploadedDocPath)) @unlink($uploadedDocPath);
             return ServiceResponse::validation($i->getMessage());
         }
         catch (\PDOException $p)
@@ -223,11 +263,12 @@ class SourcingService
             {
                 $this->db->rollBack();
             }
+            if ($uploadedDocPath && is_file($uploadedDocPath)) @unlink($uploadedDocPath);
             $this->logMessage($p, \LogLevel::CRITICAL, [
                 'action' => 'createEvent',
                 'id_user' => $userId
             ]);
-            return ServiceResponse::error(message: "Ocurrió un error de integridad en la base de datos.");            
+            return ServiceResponse::error(message: "Ocurrió un error de integridad en la base de datos.");
         }
         catch (\Exception $e)
         {
@@ -235,8 +276,63 @@ class SourcingService
             {
                 $this->db->rollBack();
             }
+            if ($uploadedDocPath && is_file($uploadedDocPath)) @unlink($uploadedDocPath);
             $this->logMessage($e, \LogLevel::CRITICAL, ['payload' => $payload]);
             return ServiceResponse::error($e->getMessage());
+        }
+    }
+
+    /**
+     * Sube o reemplaza el dibujo técnico (PDF) del evento de sourcing.
+     *
+     * @param int $eventId ID del evento (src_eventos_sourcing.id).
+     * @param array $userContext Usuario autenticado.
+     */
+    public function updateEventDocument(int $eventId, array $userContext): ServiceResponse
+    {
+        $newDocPath = null;
+        try {
+            $event = $this->eventoSourcingModel->getEventHeader($eventId);
+            if (!$event) return ServiceResponse::error("El evento de negociación no existe.", 404);
+
+            if (empty($_FILES['documento_evento']['tmp_name']) || $_FILES['documento_evento']['error'] !== UPLOAD_ERR_OK) {
+                return ServiceResponse::error("No se recibió ningún archivo PDF.", 422);
+            }
+
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            if ($finfo->file($_FILES['documento_evento']['tmp_name']) !== 'application/pdf') {
+                return ServiceResponse::error("El archivo debe ser un PDF válido.", 422);
+            }
+
+            $dir = 'Assets/uploads/sourcing/events/';
+            if (!is_dir($dir)) mkdir($dir, 0755, true);
+            $newDocPath = $dir . 'EVT_' . time() . '_' . bin2hex(random_bytes(4)) . '.pdf';
+            move_uploaded_file($_FILES['documento_evento']['tmp_name'], $newDocPath);
+
+            $this->eventoSourcingModel->updateEventDocument($eventId, $newDocPath, (int)$userContext['id']);
+
+            // Eliminar PDF anterior si existía
+            if (!empty($event['url_documento']) && is_file($event['url_documento'])) {
+                @unlink($event['url_documento']);
+            }
+
+            $this->eventoSourcingModel->logAudit(
+                $eventId,
+                AuditAction::UPDATED,
+                "Dibujo técnico del evento cargado/reemplazado.",
+                (int)$userContext['id']
+            );
+
+            return ServiceResponse::success(['url_documento' => $newDocPath], "Documento cargado correctamente.");
+
+        } catch (\Throwable $e) {
+            if ($newDocPath && is_file($newDocPath)) @unlink($newDocPath);
+            $this->logMessage($e, \LogLevel::ERROR, [
+                'action' => 'updateEventDocument',
+                'idevento' => $eventId,
+                'id_user' => $userContext['id'] ?? null
+            ]);
+            return ServiceResponse::error($e->getMessage(), 500);
         }
     }
 
@@ -254,6 +350,7 @@ class SourcingService
             $payload = $request->all();
             $userId = (int)$userContext['id'];
             $idReqArt = (int)$payload['idrequisicionarticulo'];
+            $sinCotizacion = ($payload['sin_cotizacion'] ?? '0') === '1';
 
             $this->db->beginTransaction();
 
@@ -261,20 +358,21 @@ class SourcingService
             $specs = $this->requisicionModel->getItemSpecs($idReqArt);
             $item = $this->requisicionModel->getLineItemContext($idReqArt);
             $eventId = $item['src_evento_sourcing_id'] ?? null;
-            
-            // 2. Gestionar PDF
+
+            // 2. Gestionar PDF (opcional cuando la cotización es "sin cotización")
             $path = "Assets/uploads/quotations/art_{$idReqArt}/";
-            if (!is_dir($path)) mkdir($path, 0755, true);
-            
-            // 2. Gestionar PDF (Standard)
-            $pdfFile = $_FILES['cotizacion_pdf'];
-            $pdfName = "COT_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
-            $pdfPath = $path . $pdfName;
-            move_uploaded_file($pdfFile['tmp_name'], $pdfPath);
+            $pdfPath = null;
+            if (!$sinCotizacion && !empty($_FILES['cotizacion_pdf']['tmp_name'])) {
+                if (!is_dir($path)) mkdir($path, 0755, true);
+                $pdfName = "COT_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
+                $pdfPath = $path . $pdfName;
+                move_uploaded_file($_FILES['cotizacion_pdf']['tmp_name'], $pdfPath);
+            }
 
             // 3. NUEVO: Gestionar Foto con Redimensionamiento (GD Library)
             $photoPath = null;
             if (isset($_FILES['foto_producto']) && $_FILES['foto_producto']['error'] === UPLOAD_ERR_OK) {
+                if (!is_dir($path)) mkdir($path, 0755, true);
                 $photoFile = $_FILES['foto_producto'];
                 $photoName = "IMG_" . time() . "_" . bin2hex(random_bytes(4)) . ".jpg";
                 $photoPath = $path . $photoName;
@@ -285,14 +383,15 @@ class SourcingService
             $incluyeIva = ($payload['iva_inc'] ?? '0') === '1';
 
             // --- INICIO CÁLCULO DE NORMALIZACIÓN ---
-            $precioOriginal = (float)$payload['precio_unitario'];
-            $tc = (float)($payload['tipo_cambio'] ?? 1.0);
+            // "Sin cotización": el proveedor no surte; precio forzado a 0 y moneda base MXN
+            $precioOriginal = $sinCotizacion ? 0.0 : (float)$payload['precio_unitario'];
+            $tc = $sinCotizacion ? 1.0 : (float)($payload['tipo_cambio'] ?? 1.0);
 
             // Si incluye IVA, bajamos al subtotal (Normalización)
             $subtotalMXN = $incluyeIva ? ($precioOriginal / 1.16) : $precioOriginal;
 
             // Precio final comparable (Subtotal en Moneda Local)
-            $precioBaseMXN = $subtotalMXN * $tc;
+            $precioBaseMXN = $sinCotizacion ? 0.0 : ($subtotalMXN * $tc);
             // --- FIN CÁLCULO ---
 
             // 4. Persistencia en DB
@@ -302,8 +401,8 @@ class SourcingService
                 'id_proveedor'               => $esProspecto ? null : $payload['id_proveedor'],
                 'tipo_fuente'                => $payload['tipo_fuente'],
                 'nombre_prospecto'           => $esProspecto ? $payload['nombre_prospecto'] : null,
-                'precio_unitario'            => (float)$payload['precio_unitario'],
-                'moneda'                     => $payload['moneda'] ?? 'MXN',
+                'precio_unitario'            => $precioOriginal,
+                'moneda'                     => $sinCotizacion ? 'MXN' : ($payload['moneda'] ?? 'MXN'),
                 'tipo_cambio'                => $tc,
                 'iva_inc'                    => $incluyeIva ? 1 : 0, // <--- GUARDAR ESTADO
                 'precio_base_mxn'            => $precioBaseMXN,     // <--- CAMPO PARA EL ORDER BY
@@ -312,6 +411,7 @@ class SourcingService
                 'comentarios_comprador'      => $payload['comentarios_comprador'] ?? '',
                 'specs_particulares_proveedor' => $payload['specs_particulares_proveedor'],
                 'pago_inmediato'             => (int)($payload['pago_inmediato'] ?? 0),
+                'sin_cotizacion'             => $sinCotizacion ? 1 : 0,
                 'url_referencia'             => $payload['url_referencia'] ?? null,
                 'created_by'                 => $userId,
             ];
@@ -319,11 +419,14 @@ class SourcingService
             $this->requisicionCotizacionModel->insertQuotation($cotData);
 
             // 5. Cálculo de Ahorro para el mensaje de éxito
-            $ahorro = (float)$specs['precio_objetivo'] - $precioBaseMXN;
-            
-            $msg = $ahorro >= 0 
-                ? "Cotización guardada. ¡Ahorro detectado!" 
-                : "Cotización guardada. NOTA: Excede el Precio Objetivo.";
+            if ($sinCotizacion) {
+                $msg = "Se registró la respuesta SIN COTIZACIÓN para este proveedor.";
+            } else {
+                $ahorro = (float)$specs['precio_objetivo'] - $precioBaseMXN;
+                $msg = $ahorro >= 0
+                    ? "Cotización guardada. ¡Ahorro detectado!"
+                    : "Cotización guardada. NOTA: Excede el Precio Objetivo.";
+            }
 
             $this->db->commit();
             return ServiceResponse::success(null, $msg);
@@ -364,6 +467,11 @@ class SourcingService
             // 1. Obtener datos de la cotización
             $cotizacion = $this->requisicionCotizacionModel->getQuotationById($idCotizacion);
             if (!$cotizacion) throw new \Exception("La cotización no existe.", 404);
+
+            // Una cotización marcada como "sin cotización" no puede ser ganadora
+            if (!empty($cotizacion['sin_cotizacion'])) {
+                throw new \Exception("Esta cotización está marcada como SIN COTIZACIÓN y no puede ser seleccionada como ganadora.", 409);
+            }
 
             // --- REGLA DE NEGOCIO: Mínimo 3 Cotizaciones ---
             $count = $this->requisicionCotizacionModel->countActiveQuotations((int)$cotizacion['idrequisicionarticulo']);
@@ -452,32 +560,82 @@ class SourcingService
             $request->validate();
             $payload = $request->all();
             $userId = (int)$userContext['id'];
-            $idReqArt = (int)$payload['idrequisicionarticulo'];            
+            $idReqArt = (int)$payload['idrequisicionarticulo'];
+
+            $this->logMessage('promoteToCatalog - validación OK, payload recibido', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:payload',
+                'id_user' => $userId,
+                'payload' => $payload
+            ]);
+
             $item = $this->requisicionModel->getItemSpecs($idReqArt);
             $eventId = isset($item['src_evento_sourcing_id']) ? (int)$item['src_evento_sourcing_id'] : null;
 
+            if (!$item) {
+                $this->logMessage('promoteToCatalog - partida sin ficha técnica', \LogLevel::WARNING, [
+                    'action' => 'promoteToCatalog:item',
+                    'idrequisicionarticulo' => $idReqArt
+                ]);
+                throw new \Exception("La partida #{$idReqArt} no existe o no tiene ficha técnica registrada.", 404);
+            }
+
+            $this->logMessage('promoteToCatalog - partida consultada', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:item',
+                'idrequisicionarticulo' => $idReqArt,
+                'item_found' => true,
+                'inventarioid' => $item['inventarioid'] ?? null,
+                'sku_oficial' => $item['sku_oficial'] ?? null,
+                'src_evento_sourcing_id' => $eventId
+            ]);
+
             if (!empty($item['inventarioid'])) {
+                $this->logMessage('promoteToCatalog - rechazada: artículo ya catalogado', \LogLevel::WARNING, [
+                    'action' => 'promoteToCatalog:item',
+                    'idrequisicionarticulo' => $idReqArt,
+                    'sku_oficial' => $item['sku_oficial'] ?? null
+                ]);
                 throw new \Exception("Operación inválida: El artículo ya cuenta con el SKU {$item['sku_oficial']} en el catálogo maestro.", 409);
             }
-            
+
             // 1. Obtener la cotización ganadora para heredar el costo real
             $winner = $this->requisicionCotizacionModel->getWinnerQuotation($idReqArt);
-            if (!$winner) throw new \Exception("Debe seleccionar una cotización ganadora antes de promover el artículo.", 409);
-            
+
+            $this->logMessage('promoteToCatalog - cotización ganadora', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:winner',
+                'idrequisicionarticulo' => $idReqArt,
+                'winner_found' => !empty($winner),
+                'idcotizacion' => $winner['idcotizacion'] ?? null,
+                'id_proveedor' => $winner['id_proveedor'] ?? null,
+                'tipo_fuente' => $winner['tipo_fuente'] ?? null
+            ]);
+
+            if (!$winner) {
+                $this->logMessage('promoteToCatalog - rechazada: sin cotización ganadora', \LogLevel::WARNING, [
+                    'action' => 'promoteToCatalog:winner',
+                    'idrequisicionarticulo' => $idReqArt
+                ]);
+                throw new \Exception("Debe seleccionar una cotización ganadora antes de promover el artículo.", 409);
+            }
+
             $this->db->beginTransaction();
 
             $finalProviderId = $this->resolveProviderId($winner);
 
+            $this->logMessage('promoteToCatalog - proveedor resuelto', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:provider',
+                'idrequisicionarticulo' => $idReqArt,
+                'final_provider_id' => $finalProviderId
+            ]);
+
             // 3. PREPARAR DATA PARA EL MAESTRO (Consistente con DDL)
             $inventoryData = [
                 'cve_articulo'    => strtoupper(trim($payload['cve_articulo'])),
-                'descripcion'     => $payload['descripcion'] ?? 'Artículo nuevo de sourcing',
+                'descripcion'     => $payload['descripcion_final'] ?? $payload['descripcion'] ?? 'Artículo nuevo de sourcing',
                 'lineaproductoid' => (int)$payload['lineaproductoid'],
                 'tipo_elemento'   => $payload['tipo_elemento'], // K,P,S,H,C
                 'ultimo_costo'    => (float)$winner['precio_base_mxn'],
                 'unidad_salida'   => $payload['unidad_salida'],
                 'unidad_empaque'  => 1,
-                'control_almacen' => ($payload['tipo_elemento'] === 'S') ? 'NONE' : 'FIFO',
                 'factor_unidades' => 1,
                 'serie'           => 'N',
                 'lote'            => 'N',
@@ -485,7 +643,22 @@ class SourcingService
             ];
 
             $newInventoryId = $this->inventarioModel->insertOfficialItem($inventoryData);
-            if (!$newInventoryId) throw new \Exception("Error al crear el SKU en el inventario.");
+
+            $this->logMessage('promoteToCatalog - SKU insertado en inventario', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:inventory',
+                'idrequisicionarticulo' => $idReqArt,
+                'cve_articulo' => $inventoryData['cve_articulo'],
+                'idinventario' => $newInventoryId
+            ]);
+
+            if (!$newInventoryId) {
+                $this->logMessage('promoteToCatalog - falló insertOfficialItem', \LogLevel::ERROR, [
+                    'action' => 'promoteToCatalog:inventory',
+                    'idrequisicionarticulo' => $idReqArt,
+                    'cve_articulo' => $inventoryData['cve_articulo']
+                ]);
+                throw new \Exception("Error al crear el SKU en el inventario.");
+            }
 
             // --- INICIO CAMBIO: VÍNCULO PROVEEDOR-ARTÍCULO ---
             // Creamos el convenio oficial para que Compras ya tenga este dato a futuro
@@ -511,11 +684,19 @@ class SourcingService
 
             // 5. AUDITORÍA
             $this->requisicionCotizacionModel->logAudit(
-                (int)$winner['requisicionid'], 
-                AuditAction::CREATED, 
-                "Artículo promovido a Catálogo Maestro. Nuevo SKU: {$inventoryData['cve_articulo']}", 
+                (int)$winner['requisicionid'],
+                AuditAction::CREATED,
+                "Artículo promovido a Catálogo Maestro. Nuevo SKU: {$inventoryData['cve_articulo']}",
                 $userId
             );
+
+            $this->logMessage('promoteToCatalog - vínculo proveedor-artículo y requisición actualizados', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:link',
+                'idrequisicionarticulo' => $idReqArt,
+                'idinventario' => $newInventoryId,
+                'id_proveedor' => $finalProviderId,
+                'idcotizacion' => (int)$winner['idcotizacion']
+            ]);
 
             // Solo si la partida estaba vinculada a un evento, disparamos la verificación de cierre
             if ($eventId) {
@@ -529,14 +710,25 @@ class SourcingService
             }
 
             $this->db->commit();
+
+            $this->logMessage('promoteToCatalog - commit exitoso', \LogLevel::INFO, [
+                'action' => 'promoteToCatalog:commit',
+                'idrequisicionarticulo' => $idReqArt,
+                'idinventario' => $newInventoryId
+            ]);
+
             return ServiceResponse::success(['idinventario' => $newInventoryId], "Artículo catalogado exitosamente. Ya puede generar la Orden de Compra.");
 
         } catch (\InvalidArgumentException $i) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
+            $this->logMessage($i, \LogLevel::WARNING, [
+                'action' => 'promoteToCatalog:validation',
+                'id_user' => $userContext['id'] ?? null
+            ]);
             return ServiceResponse::validation(errors: $i->getMessage());
-            
+
         } catch (\PDOException $p) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
@@ -546,9 +738,13 @@ class SourcingService
                 'id_user' => $userContext['id']
             ]);
             return ServiceResponse::error(message: "Ocurrió un error de integridad en la base de datos.");
-            
-        } catch (\Exception $e) {
+
+        } catch (\Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
+            $this->logMessage($e, \LogLevel::ERROR, [
+                'action' => 'promoteToCatalog',
+                'id_user' => $userContext['id'] ?? null
+            ]);
             return ServiceResponse::error($e->getMessage(), (int)$e->getCode() ?: 500);
         }
     }
@@ -639,6 +835,75 @@ class SourcingService
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             return ServiceResponse::error($e->getMessage(), (int)$e->getCode() ?: 500);
+        }
+    }
+
+    /**
+     * Reemplaza los documentos de evidencia (PDF / foto) de una cotización existente.
+     * No modifica precios ni condición de ganadora.
+     *
+     * @param int $idCotizacion ID de la cotización.
+     * @param array $userContext Usuario autenticado.
+     */
+    public function updateQuotationDocuments(int $idCotizacion, array $userContext): ServiceResponse
+    {
+        try {
+            $cot = $this->requisicionCotizacionModel->getQuotationById($idCotizacion);
+            if (!$cot) return ServiceResponse::error("La cotización no existe.", 404);
+
+            $idReqArt = (int)$cot['idrequisicionarticulo'];
+            $partida = $this->requisicionModel->getLineItemContext($idReqArt);
+            if (!empty($partida['inventarioid'])) {
+                return ServiceResponse::error("La partida ya fue catalogada en el WMS. Los documentos son inmutables.", 409);
+            }
+
+            // 1. Gestionar archivos (mismo esquema de rutas que storeQuotation)
+            $path = "Assets/uploads/quotations/art_{$idReqArt}/";
+            if (!is_dir($path)) mkdir($path, 0755, true);
+
+            $newPdf = null;
+            $newFoto = null;
+
+            if (!empty($_FILES['cotizacion_pdf']['tmp_name'])) {
+                $newPdf = $path . "COT_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
+                move_uploaded_file($_FILES['cotizacion_pdf']['tmp_name'], $newPdf);
+            }
+            if (!empty($_FILES['foto_producto']['tmp_name'])) {
+                $newFoto = $path . "IMG_" . time() . "_" . bin2hex(random_bytes(4)) . ".jpg";
+                $this->resizeImage($_FILES['foto_producto']['tmp_name'], $newFoto, 1200);
+            }
+
+            if (!$newPdf && !$newFoto) {
+                return ServiceResponse::error("No se recibió ningún archivo para reemplazar.", 422);
+            }
+
+            // 2. Persistir nuevas rutas
+            $this->requisicionCotizacionModel->updateQuotationDocuments($idCotizacion, $newPdf, $newFoto);
+
+            // 3. Eliminar archivos físicos reemplazados
+            foreach (['url_pdf_cotizacion' => $newPdf, 'url_foto_producto' => $newFoto] as $campo => $nuevo) {
+                if ($nuevo && !empty($cot[$campo]) && is_file($cot[$campo])) {
+                    @unlink($cot[$campo]);
+                }
+            }
+
+            // 4. Auditoría
+            $this->requisicionCotizacionModel->logAudit(
+                (int)$cot['requisicionid'],
+                AuditAction::UPDATED,
+                "Documentos de cotización #{$idCotizacion} reemplazados.",
+                (int)$userContext['id']
+            );
+
+            return ServiceResponse::success(null, "Documentos actualizados correctamente.");
+
+        } catch (\Throwable $e) {
+            $this->logMessage($e, \LogLevel::ERROR, [
+                'action' => 'updateQuotationDocuments',
+                'idcotizacion' => $idCotizacion,
+                'id_user' => $userContext['id'] ?? null
+            ]);
+            return ServiceResponse::error($e->getMessage(), 500);
         }
     }
 

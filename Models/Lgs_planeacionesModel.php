@@ -34,6 +34,12 @@ class Lgs_planeacionesModel extends Mysql
         return $this->table;
     }
 
+    public function getPlaneacion(int $idPlaneacion): array
+    {
+        $sql = "SELECT * FROM lgs_planeaciones WHERE id_planeacion = ?";
+        return $this->select($sql, [$idPlaneacion]) ?: [];
+    }
+
     public function getConexion(): PDO {
         return $this->conexion;
     }
@@ -52,7 +58,7 @@ class Lgs_planeacionesModel extends Mysql
             return 'EX-000001';
         }
         
-        $num = intval(substr($ultimo, 3)) + 1;
+        $num = preg_match('/\d+$/', $ultimo, $matches) ? ((int)$matches[0] + 1) : 1;
         return 'EX-' . str_pad($num, 6, '0', STR_PAD_LEFT);
     }
 
@@ -68,6 +74,8 @@ class Lgs_planeacionesModel extends Mysql
                     p.km_total,
                     p.costo_total,
                     p.id_estado,
+                    p.obs_operador,
+                    p.obs_aprobador,
                     p.created_at,
                     (SELECT COUNT(*) FROM lgs_planeaciones_envios WHERE id_planeacion = p.id_planeacion) AS total_rutas
                 FROM lgs_planeaciones p
@@ -103,22 +111,74 @@ class Lgs_planeacionesModel extends Mysql
     }
 
     /**
-     * Obtiene los envíos listos para ser planeados (Estado 1 - Creado)
+     * Elimina los envíos vinculados a la planeación y devuelve los IDs de los envíos eliminados.
      */
-    public function getEnviosDisponiblesPlan(): array
+    public function deletePlanEnvios(PDO $db, int $idPlaneacion): array
     {
+        $sqlSelect = "SELECT id_envio FROM lgs_planeaciones_envios WHERE id_planeacion = ?";
+        $stmtSelect = $db->prepare($sqlSelect);
+        $stmtSelect->execute([$idPlaneacion]);
+        $enviosIds = $stmtSelect->fetchAll(PDO::FETCH_COLUMN);
+
+        if (!empty($enviosIds)) {
+            $sqlDelete = "DELETE FROM lgs_planeaciones_envios WHERE id_planeacion = ?";
+            $stmtDelete = $db->prepare($sqlDelete);
+            $stmtDelete->execute([$idPlaneacion]);
+        }
+
+        return $enviosIds;
+    }
+
+    /**
+     * Actualiza la cabecera de la planeación
+     */
+    public function updatePlaneacion(PDO $db, int $idPlaneacion, array $data): void
+    {
+        $campos = $this->prepararCampos(self::SCHEMA['lgs_planeaciones'], $data);
+        
+        $setValues = [];
+        foreach (array_keys($campos) as $key) {
+            $setValues[] = "{$key} = :{$key}";
+        }
+        $setValuesStr = implode(', ', $setValues);
+        
+        $campos['id_planeacion_where'] = $idPlaneacion;
+        
+        $sql = "UPDATE lgs_planeaciones SET {$setValuesStr} WHERE id_planeacion = :id_planeacion_where";
+        $stmt = $db->prepare($sql);
+        $stmt->execute($campos);
+    }
+
+    /**
+     * Obtiene los envíos listos para ser planeados (Estado 8 - En Planeación), 
+     * o los envíos que ya están en la planeación indicada.
+     */
+    public function getEnviosDisponiblesPlan(int $idPlaneacion = 0): array
+    {
+        $whereClause = "e.id_estado = 8";
+        if ($idPlaneacion > 0) {
+            $whereClause = "(e.id_estado = 8 OR e.id_envio IN (SELECT id_envio FROM lgs_planeaciones_envios WHERE id_planeacion = " . (int)$idPlaneacion . "))";
+        }
+
         $sql = "SELECT 
                     e.id_envio, 
                     e.folio,
                     e.costo_total,
                     e.km_total,
-                    o.nombre AS origen,
+                    e.es_monto_abierto,
+                    e.monto_pactado,
+                    e.motivo_monto_abierto,
+                    COALESCE(
+                        (SELECT u0.nombre FROM lgs_envios_nodos n0 LEFT JOIN lgs_cat_ubicaciones u0 ON n0.id_ubicacion = u0.id_ubicacion WHERE n0.id_envio = e.id_envio AND n0.orden = 0 LIMIT 1),
+                        o.nombre,
+                        'Origen'
+                    ) AS origen,
                     pr.razon_social AS trasladista,
                     (SELECT COUNT(*) FROM lgs_envios_vins WHERE id_envio = e.id_envio) AS total_vins
                 FROM lgs_envios e
                 LEFT JOIN lgs_cat_origenes o ON e.id_origen = o.id_origen
                 LEFT JOIN prv_cat_proveedores pr ON e.id_proveedor = pr.id_proveedor
-                WHERE e.id_estado = 8 AND e.deleted_at IS NULL";
+                WHERE {$whereClause} AND COALESCE(e.es_preenvio, 0) = 0 AND e.deleted_at IS NULL";
         
         return $this->select_all($sql);
     }
@@ -152,11 +212,20 @@ class Lgs_planeacionesModel extends Mysql
                         e.folio,
                         e.km_total,
                         e.costo_total,
+                        e.es_monto_abierto,
+                        e.monto_pactado,
+                        e.motivo_monto_abierto,
                         e.id_tipo_traslado,
                         tt.nombre AS tipo_traslado,
                         pr.razon_social AS trasladista,
-                        o.nombre AS origen,
-                        e.id_estado
+                        COALESCE(
+                            (SELECT u0.nombre FROM lgs_envios_nodos n0 LEFT JOIN lgs_cat_ubicaciones u0 ON n0.id_ubicacion = u0.id_ubicacion WHERE n0.id_envio = e.id_envio AND n0.orden = 0 LIMIT 1),
+                            o.nombre,
+                            'Origen'
+                        ) AS origen,
+                        e.id_estado,
+                        (SELECT COUNT(*) FROM lgs_tra_incidencias inc WHERE inc.id_envio = e.id_envio AND inc.deleted_at IS NULL) AS total_incidencias,
+                        (SELECT COALESCE(SUM(g.monto_final), 0) FROM lgs_tra_gastos_adicionales g WHERE g.id_envio = e.id_envio AND g.deleted_at IS NULL AND g.id_estado IN (3, 5)) AS total_gastos
                       FROM lgs_planeaciones_envios pe
                       INNER JOIN lgs_envios e ON pe.id_envio = e.id_envio
                       LEFT JOIN lgs_cat_tipo_traslado tt ON e.id_tipo_traslado = tt.id_tipo_traslado
@@ -206,25 +275,26 @@ class Lgs_planeacionesModel extends Mysql
     }
 
     /**
-     * Reabre una planeación rechazada, regresándola y a sus envíos a estado borrador (1)
+     * Registra la solicitud de reapertura (estado 6) dejando los envíos bloqueados hasta su aprobación
      */
-    public function reabrirPlaneacion(PDO $db, int $idPlaneacion): void
+    public function reabrirPlaneacion(PDO $db, int $idPlaneacion, string $motivo = ''): array
     {
-        // 1. Cambiar estado de la planeación a 1 (Borrador / Reabierto)
+        // 0. Obtener datos de la planeación antes de actualizar
+        $stmtPlan = $db->prepare("SELECT folio, descripcion, (SELECT COUNT(*) FROM lgs_planeaciones_envios WHERE id_planeacion = lgs_planeaciones.id_planeacion) AS total_rutas, costo_total FROM lgs_planeaciones WHERE id_planeacion = ?");
+        $stmtPlan->execute([$idPlaneacion]);
+        $planData = $stmtPlan->fetch(PDO::FETCH_ASSOC) ?: [];
+
+        // 1. Cambiar estado de la planeación a 6 (Solicitud de Reapertura) y guardar motivo en obs_operador
+        $obsSolicitud = !empty($motivo) ? " [Solicitud de Reapertura: {$motivo}]" : " [Solicitud de Reapertura]";
         $sql = "UPDATE lgs_planeaciones 
-                SET id_estado = 1, 
-                    obs_aprobador = CONCAT(COALESCE(obs_aprobador, ''), ' [Reabierto para corrección]')
+                SET id_estado = 6, 
+                    obs_operador = CONCAT(COALESCE(obs_operador, ''), ?),
+                    updated_at = NOW()
                 WHERE id_planeacion = ?";
         $stmt = $db->prepare($sql);
-        $stmt->execute([$idPlaneacion]);
+        $stmt->execute([$obsSolicitud, $idPlaneacion]);
 
-        // 2. Desbloquear los envíos para que vuelvan a estado 1 (Creado / Editable)
-        $sqlEnvios = "UPDATE lgs_envios e
-                      INNER JOIN lgs_planeaciones_envios pe ON e.id_envio = pe.id_envio
-                      SET e.id_estado = 1
-                      WHERE pe.id_planeacion = ?";
-        $stmtEnv = $db->prepare($sqlEnvios);
-        $stmtEnv->execute([$idPlaneacion]);
+        return $planData;
     }
 
     /**
@@ -339,6 +409,30 @@ class Lgs_planeacionesModel extends Mysql
         } catch (Exception $e) {
             // Si la tabla no existe, no bloquear la operación principal
         }
+    }
+
+    /**
+     * Actualiza el costo y km total de la planeación basado en sus envíos
+     */
+    public function actualizarCostoYKmPlan(int $idPlaneacion): void
+    {
+        $db = $this->getConexion();
+        $sql = "UPDATE lgs_planeaciones p
+                SET p.km_total = (
+                    SELECT COALESCE(SUM(e.km_total), 0)
+                    FROM lgs_envios e
+                    INNER JOIN lgs_planeaciones_envios pe ON e.id_envio = pe.id_envio
+                    WHERE pe.id_planeacion = p.id_planeacion
+                ),
+                p.costo_total = (
+                    SELECT COALESCE(SUM(e.costo_total), 0)
+                    FROM lgs_envios e
+                    INNER JOIN lgs_planeaciones_envios pe ON e.id_envio = pe.id_envio
+                    WHERE pe.id_planeacion = p.id_planeacion
+                )
+                WHERE p.id_planeacion = ?";
+        $stmt = $db->prepare($sql);
+        $stmt->execute([$idPlaneacion]);
     }
 
 }

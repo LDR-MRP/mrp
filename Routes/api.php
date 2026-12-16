@@ -41,18 +41,26 @@ Route::post('api/v1/suppliers', [SupplierController::class, 'store'])->middlewar
 // Listado y Detalle
 Route::get('api/v1/suppliers', [SupplierController::class, 'index'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/suppliers/kpis', [SupplierController::class, 'kpis'])->middleware([AuthMiddleware::class]);
-Route::get('api/v1/suppliers/{id}', [SupplierController::class, 'show'])->middleware([AuthMiddleware::class]);
 
-// Expediente Digital
+// Expediente Digital (Rutas específicas primero)
 Route::post('api/v1/suppliers/documents', [SupplierController::class, 'uploadDocument'])->middleware([AuthMiddleware::class]);
+
+// ->middleware([AuthMiddleware::class]);
 Route::get('api/v1/suppliers/{id}/documents', [SupplierController::class, 'getDocuments'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/suppliers/audit-document', [SupplierController::class, 'auditDocument'])->middleware([AuthMiddleware::class]);
+
+// Detalle de proveedor (Ruta general después)
+Route::get('api/v1/suppliers/{id}', [SupplierController::class, 'show'])->middleware([AuthMiddleware::class]);
 
 // --- GESTIÓN BANCARIA DE PROVEEDORES ---
 // Listar cuentas de un proveedor específico
 Route::get('api/v1/suppliers/{id}/banks', [SupplierController::class, 'getBanks'])->middleware([AuthMiddleware::class]);
 // Registrar nueva cuenta
 Route::post('api/v1/suppliers/store-bank', [SupplierController::class, 'storeBank'])->middleware([AuthMiddleware::class]);
+// Verificar estado de CLABE (para reactivación)
+Route::get('api/v1/suppliers/check-clabe/{clabe}', [SupplierController::class, 'checkClabe'])->middleware([AuthMiddleware::class]);
+// Reactivar cuenta bancaria
+Route::post('api/v1/suppliers/reactivate-bank', [SupplierController::class, 'reactivateBank'])->middleware([AuthMiddleware::class]);
 // Aprobar o Rechazar cuenta (Compliance L2)
 Route::post('api/v1/suppliers/audit-bank', [SupplierController::class, 'auditBankAccount'])->middleware([AuthMiddleware::class]);
 // Eliminar cuenta (Soft Delete)
@@ -114,6 +122,8 @@ Route::get('api/v1/sourcing/events', [SourcingController::class, 'index'])->midd
 Route::get('api/v1/sourcing/pending-items', [SourcingController::class, 'getPendingItems'])->middleware([AuthMiddleware::class]);
 // Crear evento
 Route::post('api/v1/sourcing/events', [SourcingController::class, 'createEvent'])->middleware([AuthMiddleware::class]);
+// Subir o reemplazar el PDF de referencia del evento
+Route::post('api/v1/sourcing/events/{id}/document', [SourcingController::class, 'updateEventDocument'])->middleware([AuthMiddleware::class]);
 // Obtener el Workspace completo del evento (Para la carga inicial de la pantalla de detalle)
 Route::get('api/v1/sourcing/events/{id}/workspace', [SourcingController::class, 'showWorkspace'])->middleware([AuthMiddleware::class]);
 // Obtener tabla comparativa
@@ -124,6 +134,8 @@ Route::post('api/v1/sourcing/quotations', [SourcingController::class, 'addQuotat
 Route::post('api/v1/sourcing/quotations/{id}/select-winner', [SourcingController::class, 'selectWinner'])->middleware([AuthMiddleware::class]);
 // Realiza el borrado lógico de una cotización de sourcing. DELETE /api/v1/sourcing/quotations/{id}
 Route::delete('api/v1/sourcing/quotations/{id}', [SourcingController::class, 'deleteQuotation'])->middleware([AuthMiddleware::class]);
+// Reemplaza los documentos (PDF / foto) de una cotización existente
+Route::post('api/v1/sourcing/quotations/{id}/documents', [SourcingController::class, 'updateQuotationDocuments'])->middleware([AuthMiddleware::class]);
 // Convierte una partida de sourcing en un artículo oficial del catálogo maestro. Requiere que previamente se haya seleccionado una cotización ganadora.
 Route::post('api/v1/sourcing/promote-to-catalog', [SourcingController::class, 'promoteToCatalog'])->middleware([AuthMiddleware::class]);
 
@@ -185,10 +197,15 @@ Route::get('api/v1/currencies', [CurrencyController::class, 'index'])->middlewar
 Route::get('api/v1/catalogs/product-lines', [Catalogo::class, 'productLines'])->middleware([AuthMiddleware::class]);
 
 // -- PAYMENT METHODS --
-Route::get('api/v1/catalogs/payment-methods', [Catalogo::class, 'paymentMethods'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/catalogs/payment-methods', ['Catalogo', 'paymentMethods'])->middleware([AuthMiddleware::class]);
 
-// -- 
+// -- BANCOS --
+Route::get('api/v1/catalogs/bancos', ['Catalogo', 'bancos'])->middleware([AuthMiddleware::class]);
+
+// -- Plantas
 Route::get('api/v1/catalogs/plants', [Catalogo::class, 'plants'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/suppliers/{id}/plantas', [SupplierController::class, 'getPlantas'])->middleware([AuthMiddleware::class]);
+
 
 /**
  * ==============================================================================

@@ -100,6 +100,10 @@ headerOrders($data);
                     Consulta modelos disponibles y utiliza los filtros
                     para encontrar rápidamente la unidad que necesitas.
                 </p>
+                <p class="small mt-2 mb-0" style="color:#866313;font-weight:600" role="note">
+                    <i class="ri-information-line me-1" aria-hidden="true"></i>
+                    Los precios publicados ya incluyen IVA (16 %). Consulta el desglose de impuestos en cada unidad.
+                </p>
 
             </div>
 
@@ -140,13 +144,9 @@ headerOrders($data);
                             Precio: mayor a menor
                         </option>
 
-                        <option value="anio_desc">
-                            Año: más reciente
-                        </option>
-
-                        <option value="stock_desc">
+                        <!-- <option value="stock_desc">
                             Mayor disponibilidad
-                        </option>
+                        </option> -->
 
                     </select>
 
@@ -214,18 +214,18 @@ headerOrders($data);
                     </div>
 
 
-                    <!-- MARCA -->
+                    <!-- SEGMENTO -->
 
                     <div class="filter-group">
 
                         <label for="brandFilter">
-                            Marca
+                            Segmento
                         </label>
 
                         <select id="brandFilter">
 
                             <option value="todos">
-                                Todas las marcas
+                                Todos los segmentos
                             </option>
 
                         </select>
@@ -248,37 +248,6 @@ headerOrders($data);
                             </option>
 
                         </select>
-
-                    </div>
-
-
-                    <!-- AÑO -->
-
-                    <div class="filter-group">
-
-                        <label>
-                            Año
-                        </label>
-
-                        <div class="filter-grid-two">
-
-                            <select id="yearFromFilter">
-
-                                <option value="">
-                                    Desde
-                                </option>
-
-                            </select>
-
-                            <select id="yearToFilter">
-
-                                <option value="">
-                                    Hasta
-                                </option>
-
-                            </select>
-
-                        </div>
 
                     </div>
 
@@ -326,7 +295,7 @@ headerOrders($data);
 
                     <!-- DISPONIBILIDAD -->
 
-                    <div class="filter-group">
+                    <!-- <div class="filter-group">
 
                         <label for="stockFilter">
                             Disponibilidad
@@ -348,7 +317,7 @@ headerOrders($data);
 
                         </select>
 
-                    </div>
+                    </div> -->
 
 
                     <!-- BOTÓN -->

@@ -1,3 +1,20 @@
+/** Fechas mínimas del portal (Ciudad de México). Los valores históricos no se sobrescriben. */
+function configurarFechasMinimasPortal(prefijo) {
+  const hoy = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const fecha = document.getElementById(prefijo === 'edit' ? 'editRequiredDate' : 'orderRequiredDate');
+  const mes = document.getElementById(prefijo === 'edit' ? 'editBillingMonth' : 'orderMonth');
+  if (fecha) fecha.min = hoy;
+  if (mes) mes.min = hoy.slice(0, 7);
+}
+function verificarFechasVigentesPortal(fecha, mes, editar = false) {
+  const hoy = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const fechaOriginal = editar ? (document.getElementById('editRequiredDate')?.defaultValue || '') : '';
+  const mesOriginal = editar ? (document.getElementById('editBillingMonth')?.defaultValue || '') : '';
+  if (fecha && fecha < hoy && fecha !== fechaOriginal) return 'La fecha requerida no puede ser anterior a hoy.';
+  if (mes && mes < hoy.slice(0,7) && mes !== mesOriginal) return 'El mes de facturación no puede ser anterior al mes actual.';
+  return '';
+}
+
 'use strict';
 
 
@@ -109,7 +126,7 @@ function cargarNuevasUnidadesPedido() {
        * Verificaos si esa unidad YA existe
        * dentro del pedido original.
        */
-      const cardExistente =container.querySelector(`.edit-order-item[data-unit-id="${idunidad}"]`);
+      const cardExistente =container.querySelector(`.edit-order-item[data-unit-id="${idunidad}"][data-color-id="${Number(item.idunidad_color||0)}"]`);
 
 
       /*
@@ -156,7 +173,8 @@ function generarHTMLNuevaUnidad(
 
   const precioUnitario =Number(item.precio_unitario || item.precio_estimado || item.precio || 0);
   const cantidad =Math.max(1,Number(item.qty || 1));
-  const importeEstimado = precioUnitario * cantidad;
+  const fondoUnitario = Number(item.fondo_publicidad_unitario ?? item.fondo_publicidad ?? item.fondo_publicidad_catalogo ?? 0);
+  const importeEstimado = (precioUnitario + fondoUnitario) * cantidad;
   const imagen =String(item.img || `${base_url}/Assets/images/no-image.png`);
 
   return `
@@ -168,7 +186,8 @@ function generarHTMLNuevaUnidad(
       "
       data-detail-id="0"
       data-unit-id="${idunidad}"
-      data-price="${precioUnitario}"
+      data-color-id="${Number(item.idunidad_color||0)}"
+      data-price="${precioUnitario}" data-fondo="${fondoUnitario}"
       data-new-item="1"
     >
 
@@ -192,6 +211,15 @@ function generarHTMLNuevaUnidad(
 
 
       <div class="edit-item-content">
+      <div class="edit-item-color-control"><label class="form-label fw-semibold">Color solicitado</label>
+        <select class="form-select" data-color-select>
+        ${!Number(item.idunidad_color||0) && (window.EDIT_ORDER?.colores||[]).some(c=>Number(c.idunidad)===idunidad) ? '<option value="0" selected disabled>Selecciona un color</option>' : ''}
+        ${((window.EDIT_ORDER?.colores||[]).filter(c=>Number(c.idunidad)===idunidad).map(c=>`<option value="${Number(c.idunidad_color)}" data-image="${escapeHtmlEdit(c.imagen_color ? (String(c.imagen_color).startsWith('http') ? c.imagen_color : `${base_url}/${String(c.imagen_color).replace(/^\/+/, '')}`) : '')}" ${Number(c.idunidad_color)===Number(item.idunidad_color||0)?'selected':''}>${escapeHtmlEdit(c.nombre_color)}</option>`).join(''))||'<option value="0">Sin variantes</option>'}
+        </select></div>
+
+        <!-- El selector es parte del contenido para respetar CSS Grid. -->
+        <div class="edit-item-color-slot"></div>
+
 
         <div class="edit-item-heading">
 
@@ -665,7 +693,7 @@ function configurarDetalle(
       const idunidad =Number(card.dataset.unitId || 0);
 
       if (esNueva) {
-        eliminarUnidadTemporalEdicion(idunidad);
+        eliminarUnidadTemporalEdicion(idunidad,Number(card.dataset.colorId||0));
       }
       card.remove();
       recalcularResumen();
@@ -686,7 +714,7 @@ function configurarDetalle(
   actualizarEntrega(card);
 }
 
-function eliminarUnidadTemporalEdicion(idunidad) {
+function eliminarUnidadTemporalEdicion(idunidad,idunidadColor=0) {
 
   const storageKey =getPedidoEdicionStorageKey();
 
@@ -702,9 +730,7 @@ function eliminarUnidadTemporalEdicion(idunidad) {
           item.idunidad
           || item.id
         )
-        !== Number(
-          idunidad
-        )
+        !== Number(idunidad) || Number(item.idunidad_color||0)!==Number(idunidadColor)
     );
 
   if (actualizadas.length) {
@@ -824,6 +850,7 @@ function recalcularResumen() {
   const cards =Array.from(document.querySelectorAll('.edit-order-item'));
   let totalUnits =0;
   let subtotal =0;
+  let fondoTotal = 0;
   cards.forEach(
     card => {
       /*
@@ -857,9 +884,8 @@ function recalcularResumen() {
       /*
        * Total estimado de la línea.
        */
-      const lineTotal =
-        price
-        * qty;
+      const fondo = Math.max(0, Number(card.dataset.fondo || 0));
+      const lineTotal = (price + fondo) * qty;
 
 
       /*
@@ -885,6 +911,7 @@ function recalcularResumen() {
        */
       totalUnits +=qty;
       subtotal +=lineTotal;
+      fondoTotal += Math.max(0, Number(card.dataset.fondo || 0)) * qty;
     }
   );
 
@@ -892,19 +919,21 @@ function recalcularResumen() {
   /*
    * IVA 16%.
    */
-  const iva =subtotal * 0.16;
+  const baseSinIva = Math.round(subtotal / 1.16 * 100) / 100;
+  const iva = Math.round((subtotal - baseSinIva)*100)/100;
 
   /*
    * Total final.
    */
-  const total =subtotal+ iva;
+  const total = subtotal;
 
   actualizarTexto('editTotalModels',cards.length);
   actualizarTexto('editTotalUnits',totalUnits);
   actualizarTexto('editSubtotal',
-  formatMoneyEdit(subtotal)
+  formatMoneyEdit(baseSinIva)
   );
 
+  actualizarTexto('editFondoPublicidad',formatMoneyEdit(fondoTotal));
   actualizarTexto('editIva',formatMoneyEdit(iva));
   actualizarTexto('editTotal',formatMoneyEdit(total));
 }
@@ -933,6 +962,7 @@ function obtenerProductosEditar() {
       return {
         idpedido_detalle:Number(card.dataset.detailId || 0),
         idunidad:Number(card.dataset.unitId || 0),
+        idunidad_color:Number(card.querySelector("[data-color-select]")?.value || 0),
         cantidad:Math.max(1,Number(card.querySelector('[data-qty]')?.value || 1)),
         tipo_entrega:card.querySelector('[data-delivery-type]')?.value || '',
         idsucursal_entrega:card.querySelector('[data-sucursal]')?.value || null,
@@ -1012,6 +1042,12 @@ async function guardarCambiosPedido() {
 
     productos:obtenerProductosEditar()
   };
+
+  const errorFechas = verificarFechasVigentesPortal(payload.fecha_requerida, payload.mes_facturacion_deseado, true);
+  if (errorFechas) {
+    if (typeof Swal !== 'undefined') Swal.fire('Fecha no permitida', errorFechas, 'warning'); else alert(errorFechas);
+    return;
+  }
 
   if (!validarPedidoEditar(payload)) {
     return;
@@ -1189,3 +1225,30 @@ function mostrarAlertaEditar(icon,title,text) {
 
   return Promise.resolve();
 }
+// 2026-11-02: Mantener el selector dentro del contenido y mostrar foto principal por color.
+document.addEventListener('change', function(event) {
+  const select = event.target.closest('.edit-order-item [data-color-select]');
+  if (!select) return;
+  const card = select.closest('.edit-order-item');
+  const image = card?.querySelector('.edit-item-image img');
+  const selected = select.selectedOptions?.[0];
+  if (image && selected?.dataset.image) image.src = selected.dataset.image;
+  if (card) card.dataset.colorId = String(select.value || 0);
+});
+function sincronizarColoresEdicion() {
+  document.querySelectorAll('.edit-order-item').forEach(card => {
+    const selector = card.querySelector('[data-color-select]');
+    const content = card.querySelector('.edit-item-content');
+    if (!selector || !content) return;
+    const wrapper = selector.closest('.edit-item-color-control');
+    if (wrapper && wrapper.parentElement !== content) content.prepend(wrapper);
+    const image = card.querySelector('.edit-item-image img');
+    const selected = selector.selectedOptions?.[0];
+    if (image && selected?.dataset.image) image.src = selected.dataset.image;
+  });
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', sincronizarColoresEdicion);
+} else { sincronizarColoresEdicion(); }
+
+document.addEventListener('DOMContentLoaded', () => configurarFechasMinimasPortal('edit'));

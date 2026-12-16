@@ -1,4 +1,5 @@
 let g_madrinasProveedor = [];
+let g_plataformasProveedor = [];
 let g_choferesProveedor = [];
 let g_envioData = null;
 let g_paradasEnvio = [];
@@ -15,22 +16,121 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const inputBuscar = document.getElementById('buscar-vin-pool');
     if (inputBuscar) {
-        inputBuscar.addEventListener('input', function (e) {
-            const term = e.target.value.toLowerCase().trim();
-            const items = document.querySelectorAll('#vins-disponibles li');
-            items.forEach(item => {
-                const vin = (item.getAttribute('data-vin') || '').toLowerCase();
-                const numSerie = (item.getAttribute('data-num-serie') || '').toLowerCase();
-                const modelo = (item.getAttribute('data-modelo') || '').toLowerCase();
-                if (vin.includes(term) || numSerie.includes(term) || modelo.includes(term)) {
-                    item.style.setProperty('display', '', 'important');
-                } else {
-                    item.style.setProperty('display', 'none', 'important');
-                }
-            });
-        });
+        inputBuscar.addEventListener('input', aplicarFiltrosPoolVins);
     }
 });
+
+function poblarFiltrosPoolVins(vins) {
+    const selCli = document.getElementById('filtro-vin-cliente');
+    if (!selCli) return;
+    const prev = selCli.value;
+    const map = new Map();
+    (vins || []).forEach(v => {
+        const idc = parseInt(v.id_cliente || 0, 10);
+        const nom = (v.cliente_nombre || '').trim();
+        if (idc > 0 && nom && !map.has(String(idc))) {
+            map.set(String(idc), nom);
+        }
+    });
+    const ord = Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+    let html = '<option value="">Cliente: Todos</option>';
+    ord.forEach(([id, nom]) => {
+        html += `<option value="${escapeHtml(id)}">${escapeHtml(nom)}</option>`;
+    });
+    selCli.innerHTML = html;
+    if (prev && map.has(prev)) selCli.value = prev;
+}
+
+function aplicarFiltrosPoolVins() {
+    const term   = (document.getElementById('buscar-vin-pool')?.value || '').toLowerCase().trim();
+    const fAut   = document.getElementById('filtro-vin-autorizacion')?.value || '';
+    const fCli   = document.getElementById('filtro-vin-cliente')?.value || '';
+    const fCob   = document.getElementById('filtro-vin-cobranza')?.value || '';
+    const items  = document.querySelectorAll('#vins-disponibles li');
+    let visibles = 0;
+    let visiblesElegibles = 0;
+
+    items.forEach(item => {
+        if (!item.getAttribute('data-vin')) return;
+        const hay = [
+            item.getAttribute('data-vin'),
+            item.getAttribute('data-num-serie'),
+            item.getAttribute('data-modelo'),
+            item.getAttribute('data-cliente'),
+            item.getAttribute('data-pedido'),
+            item.getAttribute('data-factura'),
+            item.getAttribute('data-destino'),
+            item.getAttribute('data-preenvios'),
+        ].filter(Boolean).join(' ').toLowerCase();
+
+        const seEnvia   = parseInt(item.getAttribute('data-se-envia') || '0', 10) === 1;
+        const cumFac    = parseInt(item.getAttribute('data-cumple-factura') || '0', 10) === 1;
+        const cumPag    = parseInt(item.getAttribute('data-cumple-pago') || '0', 10) === 1;
+        const cumAut    = parseInt(item.getAttribute('data-cumple-aut') || '0', 10) === 1;
+        const idCliente = String(item.getAttribute('data-id-cliente') || '');
+        const pagoCod   = String(item.getAttribute('data-pago-cod') ?? '-1');
+
+        let match = true;
+        if (term && !hay.includes(term)) match = false;
+        if (match && fCli && idCliente !== String(fCli)) match = false;
+        if (match && fCob !== '' && pagoCod !== String(fCob)) match = false;
+        if (match && fAut) {
+            if (fAut === 'SI' && !seEnvia) match = false;
+            else if (fAut === 'NO' && seEnvia) match = false;
+            else if (fAut === 'FAC_PAG_SIN_AUT' && !(cumFac && cumPag && !cumAut)) match = false;
+            else if (fAut === 'AUT_SIN_FAC_PAG' && !(cumAut && (!cumFac || !cumPag))) match = false;
+        }
+
+        if (match) {
+            item.style.setProperty('display', '', 'important');
+            visibles++;
+            if (!item.classList.contains('disabled-vin')) {
+                visiblesElegibles++;
+            }
+        } else {
+            item.style.setProperty('display', 'none', 'important');
+        }
+    });
+
+    const lblPool = document.getElementById('badge-total-pool-vins');
+    if (lblPool) {
+        lblPool.textContent = (visiblesElegibles < visibles)
+            ? `${visiblesElegibles} elegibles / ${visibles} total`
+            : `${visibles} disponibles`;
+    }
+}
+
+function renderBannerSolicitudExcepcion(sol) {
+    const el = document.getElementById('banner-solicitud-excepcion-detalle');
+    if (!el) return;
+    if (!sol || !sol.estatus) {
+        el.classList.add('d-none');
+        el.innerHTML = '';
+        return;
+    }
+    const est = String(sol.estatus).toUpperCase();
+    let cls = 'alert-soft-info border-info-subtle';
+    let icon = 'ri-information-line text-info';
+    let msg = '';
+    if (est === 'PENDIENTE') {
+        cls = 'alert-soft-warning border-warning-subtle';
+        icon = 'ri-time-line text-warning';
+        msg = `<strong>Solicitud de Autorización Pendiente (${escapeHtml(sol.folio_solicitud)}):</strong> Enviada por ${escapeHtml(sol.solicitante_nombre || 'Operador')} el ${escapeHtml(sol.solicitado_at || '')}. En espera de dictamen en <a href="${base_url}/Lgs_aprobaciones?tab=preenvios" class="fw-bold text-decoration-underline">Aprobaciones</a>.`;
+    } else if (est === 'APROBADA') {
+        cls = 'alert-soft-success border-success-subtle';
+        icon = 'ri-checkbox-circle-line text-success';
+        msg = `<strong>Autorización Excepcional Aprobada (${escapeHtml(sol.folio_solicitud)}):</strong> Aprobada por ${escapeHtml(sol.aprobador_nombre || 'Aprobador')}. ${sol.obs_aprobador ? 'Obs: ' + escapeHtml(sol.obs_aprobador) : ''}`;
+    } else if (est === 'RECHAZADA') {
+        cls = 'alert-soft-danger border-danger-subtle';
+        icon = 'ri-close-circle-line text-danger';
+        msg = `<strong>Solicitud Rechazada (${escapeHtml(sol.folio_solicitud)}):</strong> ${escapeHtml(sol.obs_aprobador || 'Sin comentarios del aprobador.')}`;
+    } else {
+        el.classList.add('d-none');
+        return;
+    }
+    el.className = `alert ${cls} border rounded-3 mb-3 d-flex align-items-center gap-2 fs-12`;
+    el.innerHTML = `<i class="${icon} fs-20 flex-shrink-0"></i><div>${msg}</div>`;
+}
 
 function cargarDatosDetalle() {
     const idEnvio = document.getElementById('id_envio') ? document.getElementById('id_envio').value : 0;
@@ -45,9 +145,10 @@ function cargarDatosDetalle() {
         if (request.readyState == 4 && request.status == 200) {
             try {
                 let objData = JSON.parse(request.responseText);
-                if (objData.status) {
+                if (objData.status === 'success' || objData.status === true) {
                     g_envioData = objData.data.envio || {};
                     g_madrinasProveedor = objData.data.madrinas || [];
+                    g_plataformasProveedor = objData.data.plataformas || [];
                     g_choferesProveedor = objData.data.choferes || [];
                     g_paradasEnvio = objData.data.paradas || [];
                     g_nodosEnvio = objData.data.nodos || [];
@@ -70,7 +171,7 @@ function cargarDatosDetalle() {
                             if (idx === 0) {
                                 desgloseTramos.push(`🟢 Salida: ${n.nombre || 'Origen'}`);
                             } else {
-                                desgloseTramos.push(`P${n.orden} (${n.nombre || 'Nodo'}: +${kmT.toFixed(1)}km)`);
+                                desgloseTramos.push(`P${n.orden} (${n.nombre || 'Nodo'}: +${kmT.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}km)`);
                             }
                         });
                     } else {
@@ -78,7 +179,7 @@ function cargarDatosDetalle() {
                             const kmT = parseFloat(p.km_tramo || 0);
                             acumRuta += kmT;
                             p.km_acumulado = acumRuta;
-                            desgloseTramos.push(`P${p.orden} (${p.destino_nombre || 'Parada'}: +${kmT.toFixed(1)}km)`);
+                            desgloseTramos.push(`P${p.orden} (${p.destino_nombre || 'Parada'}: +${kmT.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}km)`);
                         });
                     }
 
@@ -89,24 +190,47 @@ function cargarDatosDetalle() {
 
                     const primerNodo = g_nodosEnvio.length > 0 ? g_nodosEnvio[0].nombre : g_envioData.origen;
                     if (lblOrig) lblOrig.innerText = primerNodo || '-';
-                    if (lblKm)   lblKm.innerText   = (parseFloat(g_envioData.km_total || acumRuta).toFixed(1)) + ' km Total';
+                    if (lblKm)   lblKm.innerText   = (parseFloat(g_envioData.km_total || acumRuta).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })) + ' km Total';
                     
                     const numTramos = g_nodosEnvio.length > 1 ? (g_nodosEnvio.length - 1) : (g_paradasEnvio.length || 0);
                     if (lblPar)  lblPar.innerHTML  = `<strong>${numTramos} tramo(s) (${g_nodosEnvio.length || (g_paradasEnvio.length + 1)} puntos)</strong><small class="d-block text-muted fs-10 mt-1">${desgloseTramos.join(' ➔ ')}</small>`;
-                    if (lblCost) lblCost.innerText = g_envioData.costo_total ? '$' + parseFloat(g_envioData.costo_total).toFixed(2) : '$0.00';
+                    const tieneVinsAsignados = objData.data.existentes && objData.data.existentes.length > 0;
+                    const costoInicial = tieneVinsAsignados ? (parseFloat(g_envioData.costo_total || 0)) : 0;
+                    if (lblCost) lblCost.innerText = costoInicial > 0 ? '$' + costoInicial.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$0.00';
+
+                    // Indicador de Monto Abierto en el Detalle
+                    const badgeAbierto = document.getElementById('badge-monto-abierto-detalle');
+                    const lblMotivo = document.getElementById('lbl-motivo-monto-abierto');
+                    if (parseInt(g_envioData.es_monto_abierto || 0) === 1) {
+                        if (badgeAbierto) badgeAbierto.classList.remove('d-none');
+                        if (lblMotivo && g_envioData.motivo_monto_abierto) {
+                            lblMotivo.style.display = 'block';
+                            lblMotivo.innerHTML = `<i class="ri-information-line me-1 text-warning"></i>${g_envioData.motivo_monto_abierto}`;
+                        }
+                    } else {
+                        if (badgeAbierto) badgeAbierto.classList.add('d-none');
+                        if (lblMotivo) lblMotivo.style.display = 'none';
+                    }
 
                     const idTipoTraslado = parseInt(g_envioData.id_tipo_traslado || 1);
                     const btnAdd = document.getElementById('btn-agregar-vehiculo');
                     if (btnAdd) {
                         if (idTipoTraslado === 1) {
                             btnAdd.innerHTML = '<i class="ri-truck-line me-1"></i> Agregar Madrina';
+                        } else if (idTipoTraslado === 3) {
+                            btnAdd.innerHTML = '<i class="ri-truck-line me-1"></i> Agregar Plataforma';
                         } else {
                             btnAdd.innerHTML = '<i class="ri-steering-2-line me-1"></i> Seleccionar Chofer (Rodando)';
                         }
                     }
 
-                    // 2. Renderizar VINs Disponibles en el pool izquierdo
+                    // 1b. Mostrar banner de solicitud excepcional si existe
+                    renderBannerSolicitudExcepcion(objData.data.solicitud_excepcion || null);
+
+                    // 2. Renderizar VINs Disponibles en el pool izquierdo y poblar filtros
+                    poblarFiltrosPoolVins(objData.data.vins || []);
                     renderPoolVins(objData.data.vins || []);
+                    aplicarFiltrosPoolVins();
 
                     // 3. Renderizar asignaciones existentes si las hay
                     renderAcomodoExistente(objData.data.existentes || []);
@@ -114,21 +238,75 @@ function cargarDatosDetalle() {
                     // 4. Inicializar Sortables
                     initSortables();
 
-                    // 5. Recalcular costo si ya existen asignaciones cargadas
-                    if (objData.data.existentes && objData.data.existentes.length > 0) {
+                    // 5. Actualizar tarjetas KPI y desglose de Auditoría Financiera
+                    if (objData.data.auditoria_financiera) {
+                        actualizarAuditoriaFinancieraUI(objData.data.auditoria_financiera);
+                    }
+
+                    // 6. Recalcular costo solo en modo editable si quedó sin calcular en BD
+                    const esSoloLectura = (typeof ENVIO_READONLY !== 'undefined' && ENVIO_READONLY === true);
+                    if (!esSoloLectura && tieneVinsAsignados && parseFloat(g_envioData.costo_total || 0) <= 0) {
                         guardarAcomodoAuto();
                     }
+                } else {
+                    Swal.fire("Error", objData.message || "No se pudieron cargar los datos del envío.", "error").then(() => {
+                        window.location.href = base_url + '/Lgs_envios';
+                    });
                 }
             } catch (e) {
                 console.error("Error al procesar datos de detalle: ", e);
+                Swal.fire("Error", "Ocurrió un error al cargar la información.", "error");
             }
         }
     }
 }
 
+function buildBadgesEstatusUnidad(meta) {
+    const pagoClsMap = { 3: 'bg-success text-white', 2: 'bg-warning text-dark', 1: 'bg-info text-white', 0: 'bg-soft-danger text-danger', '-1': 'bg-light text-muted border' };
+    const pCod   = meta.estatus_pago_cod !== undefined && meta.estatus_pago_cod !== null ? String(meta.estatus_pago_cod) : '-1';
+    const pTxt   = meta.estatus_pago_texto || 'Sin Facturar';
+    const pCls   = pagoClsMap[pCod] || pagoClsMap['-1'];
+    const seEnvia = parseInt(meta.se_envia || 0, 10) === 1;
+    const cumFac  = parseInt(meta.cumple_factura || 0, 10) === 1;
+    const cumPag  = parseInt(meta.cumple_pago || 0, 10) === 1;
+    const cumAut  = parseInt(meta.cumple_autorizacion || 0, 10) === 1;
+    const autExc  = parseInt(meta.autorizado_excepcion || 0, 10) === 1;
+    const motivo  = meta.estado_envio_motivo || (seEnvia ? 'Autorizada' : 'Pendiente de autorización');
+
+    const badges = [];
+    if (seEnvia || autExc) {
+        badges.push(`<span class="badge bg-success text-white fs-10" title="${escapeHtml(motivo)}"><i class="ri-check-double-line me-1"></i>Envío: SÍ</span>`);
+    } else {
+        badges.push(`<span class="badge bg-danger text-white fs-10" title="${escapeHtml(motivo)}"><i class="ri-close-circle-line me-1"></i>Envío: NO</span>`);
+    }
+
+    if (cumAut) {
+        badges.push(`<span class="badge bg-soft-success text-success border border-success-subtle fs-10" title="Con autorización de movimiento (Bandeja)">Aut. Mov.: SÍ</span>`);
+    } else {
+        const titleAut = (cumFac && cumPag) ? 'Cumple Factura y Pago, falta Autorización de Movimiento en Bandeja' : 'Sin Autorización de Movimiento';
+        badges.push(`<span class="badge bg-soft-warning text-dark border border-warning-subtle fs-10" title="${titleAut}">Aut. Mov.: NO</span>`);
+    }
+
+    if (meta.cliente_nombre) badges.push(`<span class="badge bg-soft-primary text-primary fs-10">${escapeHtml(meta.cliente_nombre)}</span>`);
+    if (meta.folio_pedido) badges.push(`<span class="badge bg-soft-warning text-warning fs-10">Ped: ${escapeHtml(meta.folio_pedido)}</span>`);
+    if (meta.factura) {
+        badges.push(`<span class="badge bg-soft-secondary text-dark fs-10">Fac: ${escapeHtml(meta.factura)}</span>`);
+    }
+    badges.push(`<span class="badge ${pCls} fs-10">${escapeHtml(pTxt)}</span>`);
+    if (!seEnvia && !autExc && cumFac && cumPag && !cumAut) {
+        badges.push(`<span class="badge bg-warning-subtle text-dark border border-warning fs-10"><i class="ri-shield-keyhole-line me-1"></i>Cumple Fac+Pago · Falta Aut.</span>`);
+    }
+    if (meta.preenvio_folios) {
+        badges.push(`<span class="badge bg-soft-info text-info fs-10" title="En pre-envío ficticio (no bloquea)">PE: ${escapeHtml(meta.preenvio_folios)}</span>`);
+    }
+    return badges.join('');
+}
+
 function renderPoolVins(vins) {
     const poolUl = document.getElementById('vins-disponibles');
+    const lblPool = document.getElementById('badge-total-pool-vins');
     if (!poolUl) return;
+    if (lblPool) lblPool.textContent = Array.isArray(vins) ? (vins.length + ' disponibles') : '0 disponibles';
 
     if (!Array.isArray(vins) || vins.length === 0) {
         poolUl.innerHTML = `<li class="list-group-item text-center text-muted py-4 border-0">
@@ -143,48 +321,127 @@ function renderPoolVins(vins) {
         const mod = v.modelo || 'Unidad';
         const orig = v.origen || 'Origen';
         const dest = v.destino || 'Destino';
+        const cliNom = v.cliente_nombre || '';
+        const pedFol = v.folio_pedido || '';
+        const facFol = v.factura || '';
+        const peFol  = v.preenvio_folios || '';
+        const pCod   = v.estatus_pago_cod !== undefined && v.estatus_pago_cod !== null ? String(v.estatus_pago_cod) : '-1';
+        const pTxt   = v.estatus_pago_texto || 'Sin Facturar';
+        const seEnvia = parseInt(v.se_envia || 0, 10) === 1;
+
+        let coincide = (v.coincide_destino !== false);
+        let estaAsignado = Boolean(v.asignado_folio);
+        let puedeArrastrar = (v.puede_arrastrar === undefined) ? !estaAsignado : (parseInt(v.puede_arrastrar, 10) === 1);
+        let motivoBloqueo = v.motivo_bloqueo_arrastre || (estaAsignado
+            ? `Esta unidad ya se encuentra asignada al envío ${v.asignado_folio}`
+            : 'No elegible para Envío Oficial: requiere Bandeja disponible, Factura vigente, Autorización de Movimiento o Solicitud Excepcional aprobada.');
+
+        // Deshabilitamos el arrastre si ya está asignada a otro envío oficial o no cumple las condiciones de elegibilidad
+        let isDraggable = !estaAsignado && puedeArrastrar;
+
+        let liClass = isDraggable
+            ? "cursor-move shadow-sm bg-white"
+            : (estaAsignado ? "disabled-vin bg-light opacity-50" : "disabled-vin bg-light opacity-75");
+        let dragger = isDraggable
+            ? '<i class="ri-draggable fs-18 text-muted"></i>'
+            : (estaAsignado
+                ? `<i class="ri-close-circle-line fs-18 text-danger" title="${escapeHtml(motivoBloqueo)}"></i>`
+                : `<i class="ri-lock-line fs-18 text-secondary" title="${escapeHtml(motivoBloqueo)}"></i>`);
+        let borderColor = isDraggable ? (seEnvia ? 'border-success' : 'border-primary') : 'border-secondary';
+
+        let badgeWarn = '';
+        let btnAsignar = '';
+
+        if (estaAsignado) {
+            badgeWarn = `<span class="badge bg-danger ms-2" title="Esta unidad ya se encuentra asignada al envío ${escapeHtml(v.asignado_folio)}">Oficial ${escapeHtml(v.asignado_folio)}</span>`;
+        } else if (!puedeArrastrar) {
+            badgeWarn = `<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle ms-1" title="${escapeHtml(motivoBloqueo)}"><i class="ri-lock-line me-1"></i>No elegible</span>`;
+        } else {
+            if (!coincide) {
+                badgeWarn = '<span class="badge bg-warning-subtle text-warning border border-warning ms-1" title="El destino registrado en la unidad difiere textualmente de las paradas del envío. Puede asignarse con normalidad."><i class="ri-alert-line me-1"></i>Otro Dest.</span>';
+            }
+            if (!ENVIO_READONLY) {
+                btnAsignar = `<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 fs-11 ms-1" onclick="asignarVinRapido(this)" title="Asignar al vehículo activo"><i class="ri-arrow-right-line me-1"></i>Asignar</button>`;
+            }
+        }
+
+        const badgesHtml = buildBadgesEstatusUnidad(v);
+
         html += `
-        <li class="list-group-item cursor-move shadow-sm mb-2 rounded border-start border-3 border-primary bg-white" 
-            data-id-unidad="${v.id_unidad}"
-            data-vin="${v.vin}"
-            data-num-serie="${v.num_serie || ''}"
-            data-modelo="${mod}"
-            data-origen="${orig}"
-            data-destino="${dest}">
+        <li class="list-group-item mb-2 rounded border-start border-3 ${borderColor} ${liClass}" 
+            data-id-unidad="${v.id_unidad || 0}"
+            data-id-numeros-serie="${v.id_numeros_serie || 0}"
+            data-id-cliente="${v.id_cliente || 0}"
+            data-vin="${escapeHtml(v.vin)}"
+            data-num-serie="${escapeHtml(v.num_serie || '')}"
+            data-modelo="${escapeHtml(mod)}"
+            data-origen="${escapeHtml(orig)}"
+            data-destino="${escapeHtml(dest)}"
+            data-cliente="${escapeHtml(cliNom)}"
+            data-pedido="${escapeHtml(pedFol)}"
+            data-factura="${escapeHtml(facFol)}"
+            data-pago-cod="${escapeHtml(pCod)}"
+            data-pago-texto="${escapeHtml(pTxt)}"
+            data-cumple-factura="${v.cumple_factura ? 1 : 0}"
+            data-cumple-pago="${v.cumple_pago ? 1 : 0}"
+            data-cumple-aut="${v.cumple_autorizacion ? 1 : 0}"
+            data-autorizado-excepcion="${v.autorizado_excepcion ? 1 : 0}"
+            data-se-envia="${seEnvia ? 1 : 0}"
+            data-estado-motivo="${escapeHtml(v.estado_envio_motivo || '')}"
+            data-preenvios="${escapeHtml(peFol)}"
+            data-puede-arrastrar="${isDraggable ? 1 : 0}"
+            data-motivo-bloqueo="${escapeHtml(motivoBloqueo)}">
             <div class="d-flex align-items-center">
                 <div class="flex-shrink-0 me-2">
-                    <i class="ri-draggable fs-18 text-muted"></i>
+                    ${dragger}
                 </div>
                 <div class="flex-grow-1">
-                    <div class="d-flex justify-content-between align-items-center mb-1">
-                        <h6 class="mb-0 fs-13 text-primary fw-bold">${v.vin}</h6>
-                        <span class="badge bg-soft-info text-info fs-11">${mod}</span>
+                    <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                        <h6 class="mb-0 fs-13 text-primary fw-bold font-monospace">${escapeHtml(v.vin)}</h6>
+                        <div class="d-flex align-items-center flex-wrap gap-1">
+                            <span class="badge bg-soft-info text-info fs-11">${escapeHtml(mod)}</span>
+                            ${badgeWarn}
+                            ${btnAsignar}
+                        </div>
                     </div>
-                    <p class="text-dark mb-0 fs-11 fw-semibold">
-                        <i class="ri-map-pin-line text-danger me-1"></i>${orig} 
+                    <p class="text-dark mb-1 fs-11 fw-semibold">
+                        <i class="ri-map-pin-line text-danger me-1"></i>${escapeHtml(orig)} 
                         <i class="ri-arrow-right-line mx-1 text-muted"></i> 
-                        <i class="ri-map-pin-2-fill text-success me-1"></i>${dest}
+                        <i class="ri-map-pin-2-fill text-success me-1"></i>${escapeHtml(dest)}
                     </p>
-                    <small class="text-muted fs-11">N/S: ${v.num_serie || 'N/A'}</small>
+                    <div class="d-flex flex-wrap gap-1">${badgesHtml}</div>
                 </div>
             </div>
         </li>`;
     });
     poolUl.innerHTML = html;
+    if (typeof actualizarContadorPoolVins === 'function') {
+        actualizarContadorPoolVins();
+    }
 }
 
 function renderAcomodoExistente(existentes) {
     if (!Array.isArray(existentes) || existentes.length === 0) return;
 
-    // Agrupar por Madrina o Chofer
+    // Agrupar por Madrina, Plataforma o Chofer
     const grupos = {};
     existentes.forEach(item => {
-        let key = item.id_madrina ? 'madrina_' + item.id_madrina : 'chofer_' + item.id_chofer;
+        let key = item.id_madrina 
+            ? 'madrina_' + item.id_madrina 
+            : (item.id_plataforma || item.plataforma_nombre 
+                ? 'plataforma_' + (item.id_plataforma || 'sub_' + (item.posicion_acomodo || 1)) 
+                : 'chofer_' + item.id_chofer);
+
         if (!grupos[key]) {
+            let nombre = 'Chofer: ' + (item.chofer_nombre || 'Rodando');
+            if (item.id_madrina) nombre = 'Madrina: ' + (item.madrina_nombre || 'S/N');
+            if (item.id_plataforma || item.plataforma_nombre) nombre = 'Plataforma: ' + (item.plataforma_nombre || 'Subcontratada');
+            
             grupos[key] = {
                 id_madrina: item.id_madrina,
+                id_plataforma: item.id_plataforma,
                 id_chofer: item.id_chofer,
-                nombre: item.madrina_nombre ? 'Madrina: ' + item.madrina_nombre : 'Chofer: ' + (item.chofer_nombre || 'Rodando'),
+                nombre: nombre,
                 vins: []
             };
         }
@@ -196,13 +453,24 @@ function renderAcomodoExistente(existentes) {
             let m = g_madrinasProveedor.find(x => x.id_madrina == grupo.id_madrina);
             inyectarContenedorVehiculo({
                 id_madrina: grupo.id_madrina,
+                id_plataforma: null,
                 id_chofer: null,
                 titulo: grupo.nombre + (m && m.placas ? ' (' + m.placas + ')' : ''),
                 capacidad: m ? m.capacidad_vehiculos : 99
             }, grupo.vins);
+        } else if (grupo.id_plataforma || grupo.nombre.includes('Plataforma')) {
+            let p = g_plataformasProveedor.find(x => x.id_plataforma == grupo.id_plataforma);
+            inyectarContenedorVehiculo({
+                id_madrina: null,
+                id_plataforma: grupo.id_plataforma || null,
+                id_chofer: null,
+                titulo: grupo.nombre + (p && p.placas ? ' (' + p.placas + ')' : ''),
+                capacidad: p ? p.capacidad_vehiculos : Math.max(1, grupo.vins.length)
+            }, grupo.vins);
         } else if (grupo.id_chofer) {
             inyectarContenedorVehiculo({
                 id_madrina: null,
+                id_plataforma: null,
                 id_chofer: grupo.id_chofer,
                 titulo: grupo.nombre,
                 capacidad: 1
@@ -225,10 +493,13 @@ function initSortables() {
             group: 'shared',
             animation: 150,
             disabled: (typeof ENVIO_READONLY !== 'undefined' && ENVIO_READONLY),
+            filter: '.disabled-vin',
+            preventOnFilter: true,
             ghostClass: 'sortable-ghost',
             onAdd: function (evt) {
                 actualizarConteoYSecuencia(evt.from);
                 limpiarBadgesPool(evt.item);
+                actualizarContadorPoolVins();
             }
         });
     }
@@ -252,6 +523,7 @@ function initSortables() {
                     }
                     actualizarConteoYSecuencia(evt.to);
                     agruparYOrdenarParadas(evt.to);
+                    actualizarContadorPoolVins();
                     guardarAcomodoAuto();
                 },
                 onRemove: function (evt) {
@@ -283,7 +555,7 @@ function initSortables() {
 function actualizarConteoYSecuencia(listaUl) {
     if (!listaUl || listaUl.id === 'vins-disponibles') return;
 
-    const container = listaUl.closest('div.border');
+    const container = listaUl.closest('.envios-surface-card') || listaUl.closest('div.border');
     const items = listaUl.querySelectorAll('li');
     const cap = parseInt(listaUl.getAttribute('data-capacidad') || 99, 10);
     const tieneNodos = Array.isArray(g_nodosEnvio) && g_nodosEnvio.length > 0;
@@ -385,15 +657,65 @@ function actualizarConteoYSecuencia(listaUl) {
             });
 
             // Calcular KM y tramos a bordo
+            const esDirectoModalidad = (g_envioData && String(g_envioData.modalidad_calculo || '').toUpperCase() === 'DIRECTO');
             let kmVin = 0;
             let tramosVin = 0;
             g_nodosEnvio.forEach(n => {
                 const o = parseInt(n.orden || 0);
                 if (o > ordSub && o <= ordBaj) {
-                    kmVin += parseFloat(n.km_tramo || 0);
+                    if (!esDirectoModalidad) {
+                        kmVin += parseFloat(n.km_tramo || 0);
+                    }
                     tramosVin++;
                 }
             });
+            if (esDirectoModalidad) {
+                const kmDir = parseFloat((objBajada && (objBajada.km_directo || objBajada.km_tramo)) || 0);
+                if (kmDir > 0) {
+                    kmVin = kmDir;
+                } else {
+                    g_nodosEnvio.forEach(n => {
+                        const o = parseInt(n.orden || 0);
+                        if (o > ordSub && o <= ordBaj) {
+                            kmVin += parseFloat(n.km_tramo || 0);
+                        }
+                    });
+                }
+            }
+
+            // Determinar tipo de servicio y badge según distancia del VIN
+            const tipoServicioEnvio = (g_envioData && g_envioData.tipo_servicio ? g_envioData.tipo_servicio : 'AUTOMATICO').toUpperCase();
+            let tipoServicioVin = 'FORANEO';
+            let badgeServicio = '';
+
+            if (tipoServicioEnvio === 'SLC') {
+                tipoServicioVin = 'SLC';
+                badgeServicio = `<span class="badge bg-soft-success text-success border border-success fs-10 fw-bold ms-1" title="Servicio Local Corto (0-40 KM)"><i class="ri-map-pin-user-line me-1"></i>SLC (Local)</span>`;
+            } else if (tipoServicioEnvio === 'SLL') {
+                tipoServicioVin = 'SLL';
+                badgeServicio = `<span class="badge bg-soft-warning text-warning border border-warning fs-10 fw-bold ms-1" title="Servicio Local Largo (41-80 KM)"><i class="ri-map-pin-range-line me-1"></i>SLL (Local Largo)</span>`;
+            } else if (tipoServicioEnvio === 'FORANEO') {
+                tipoServicioVin = 'FORANEO';
+                badgeServicio = `<span class="badge bg-soft-primary text-primary border border-primary fs-10 fw-bold ms-1" title="Servicio Foráneo por KM"><i class="ri-road-map-line me-1"></i>FORÁNEO</span>`;
+            } else {
+                // AUTOMATICO / MIXTO
+                if (kmVin > 0 && kmVin <= 40) {
+                    tipoServicioVin = 'SLC';
+                    badgeServicio = `<span class="badge bg-soft-success text-success border border-success fs-10 fw-bold ms-1" title="Cálculo Automático: 0-40 KM (Tarifa Fija SLC)"><i class="ri-map-pin-user-line me-1"></i>SLC (Local)</span>`;
+                } else if (kmVin > 40 && kmVin <= 80) {
+                    tipoServicioVin = 'SLL';
+                    badgeServicio = `<span class="badge bg-soft-warning text-warning border border-warning fs-10 fw-bold ms-1" title="Cálculo Automático: 41-80 KM (Tarifa Fija SLL)"><i class="ri-map-pin-range-line me-1"></i>SLL (Local Largo)</span>`;
+                } else {
+                    tipoServicioVin = 'FORANEO';
+                    badgeServicio = `<span class="badge bg-soft-primary text-primary border border-primary fs-10 fw-bold ms-1" title="Cálculo Automático: >80 KM (Factor por KM)"><i class="ri-road-map-line me-1"></i>FORÁNEO</span>`;
+                }
+            }
+            li.setAttribute('data-tipo-servicio', tipoServicioVin);
+            const seEnviaCard = parseInt(li.getAttribute('data-se-envia') || '0', 10) === 1 || parseInt(li.getAttribute('data-autorizado-excepcion') || '0', 10) === 1;
+            const motivoCard  = li.getAttribute('data-estado-motivo') || (seEnviaCard ? 'Autorizada' : 'Pendiente de autorización');
+            const badgeEnvioCard = seEnviaCard
+                ? `<span class="badge bg-success text-white fs-10 me-1" title="${escapeHtml(motivoCard)}">Envío: SÍ</span>`
+                : `<span class="badge bg-danger text-white fs-10 me-1" title="${escapeHtml(motivoCard)}">Envío: NO</span>`;
 
             li.innerHTML = `
             <div class="d-flex align-items-center">
@@ -401,9 +723,10 @@ function actualizarConteoYSecuencia(listaUl) {
                     <i class="ri-draggable fs-18 text-muted"></i>
                 </div>
                 <div class="flex-grow-1">
-                    <div class="d-flex justify-content-between align-items-center mb-1">
+                    <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
                         <h6 class="mb-0 fs-13 text-success fw-bold">VIN: ${vin}</h6>
                         <div>
+                            ${badgeEnvioCard}
                             ${badgeSecuencia}
                             <span class="badge bg-soft-secondary text-dark fs-11">${modelo}</span>
                         </div>
@@ -434,10 +757,13 @@ function actualizarConteoYSecuencia(listaUl) {
                                 </select>
                             </div>
                         </div>
-                        <div class="d-flex justify-content-between align-items-center mt-1">
-                            <span class="badge bg-soft-info text-info border border-info fs-10 fw-bold">
-                                <i class="ri-route-line me-1"></i>${kmVin.toFixed(1)} km (${tramosVin} tramo${tramosVin > 1 ? 's' : ''} a bordo)
-                            </span>
+                        <div class="d-flex justify-content-between align-items-center mt-1 flex-wrap gap-1">
+                            <div>
+                                <span class="badge bg-soft-info text-info border border-info fs-10 fw-bold">
+                                    <i class="ri-route-line me-1"></i>${kmVin.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km (${tramosVin} tramo${tramosVin > 1 ? 's' : ''} a bordo)
+                                </span>
+                                ${badgeServicio}
+                            </div>
                             <small class="text-muted fs-10">N/S: ${numSerie || 'N/A'}</small>
                         </div>
                     </div>
@@ -463,14 +789,41 @@ function actualizarConteoYSecuencia(listaUl) {
             }
 
             const objParadaSel = (g_paradasEnvio || []).find(p => String(p.id_parada) === String(paradaAutoselect));
-            const kmTramo = objParadaSel ? parseFloat(objParadaSel.km_tramo || 0).toFixed(1) : null;
-            const kmAcum = objParadaSel ? parseFloat(objParadaSel.km_acumulado || objParadaSel.km_tramo || 0).toFixed(1) : null;
+            const kmTramo = objParadaSel ? parseFloat(objParadaSel.km_tramo || 0).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : null;
+            const kmAcum = objParadaSel ? parseFloat(objParadaSel.km_acumulado || objParadaSel.km_tramo || 0).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : null;
+
+            const kmAcumNum = objParadaSel ? parseFloat(objParadaSel.km_acumulado || objParadaSel.km_tramo || 0) : 0;
+            const tipoServicioEnvioLegacy = (g_envioData && g_envioData.tipo_servicio ? g_envioData.tipo_servicio : 'AUTOMATICO').toUpperCase();
+            let tipoServicioVinLegacy = 'FORANEO';
+            let badgeServicioLegacy = '';
+            if (tipoServicioEnvioLegacy === 'SLC') {
+                tipoServicioVinLegacy = 'SLC';
+                badgeServicioLegacy = `<span class="badge bg-soft-success text-success border border-success fs-10 fw-bold ms-1">SLC (Local)</span>`;
+            } else if (tipoServicioEnvioLegacy === 'SLL') {
+                tipoServicioVinLegacy = 'SLL';
+                badgeServicioLegacy = `<span class="badge bg-soft-warning text-warning border border-warning fs-10 fw-bold ms-1">SLL (Local Largo)</span>`;
+            } else if (tipoServicioEnvioLegacy === 'FORANEO') {
+                tipoServicioVinLegacy = 'FORANEO';
+                badgeServicioLegacy = `<span class="badge bg-soft-primary text-primary border border-primary fs-10 fw-bold ms-1">FORÁNEO</span>`;
+            } else {
+                if (kmAcumNum > 0 && kmAcumNum <= 40) {
+                    tipoServicioVinLegacy = 'SLC';
+                    badgeServicioLegacy = `<span class="badge bg-soft-success text-success border border-success fs-10 fw-bold ms-1">SLC (Local)</span>`;
+                } else if (kmAcumNum > 40 && kmAcumNum <= 80) {
+                    tipoServicioVinLegacy = 'SLL';
+                    badgeServicioLegacy = `<span class="badge bg-soft-warning text-warning border border-warning fs-10 fw-bold ms-1">SLL (Local Largo)</span>`;
+                } else {
+                    tipoServicioVinLegacy = 'FORANEO';
+                    badgeServicioLegacy = `<span class="badge bg-soft-primary text-primary border border-primary fs-10 fw-bold ms-1">FORÁNEO</span>`;
+                }
+            }
+            li.setAttribute('data-tipo-servicio', tipoServicioVinLegacy);
 
             let opts = '<option value="">-- Sin parada --</option>';
             if (g_paradasEnvio && g_paradasEnvio.length > 0) {
                 g_paradasEnvio.forEach(p => {
                     const sel = (String(p.id_parada) === String(paradaAutoselect)) ? 'selected' : '';
-                    const kmTxt = p.km_tramo ? ` (+${parseFloat(p.km_tramo).toFixed(1)}km)` : '';
+                    const kmTxt = p.km_tramo ? ` (+${parseFloat(p.km_tramo).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}km)` : '';
                     opts += `<option value="${p.id_parada}" ${sel}>Parada ${p.orden}: ${p.destino_nombre || p.destino_nombre_libre || 'Sin Nombre'}${kmTxt}</option>`;
                 });
             }
@@ -505,6 +858,7 @@ function actualizarConteoYSecuencia(listaUl) {
                         <span class="badge bg-soft-info text-info border border-info fs-11 fw-bold vin-km-tramo-badge" style="${kmTramo ? '' : 'display:none;'}">
                             <i class="ri-map-pin-distance-line me-1"></i>+${kmTramo || 0} km (Total: ${kmAcum || 0} km)
                         </span>
+                        ${badgeServicioLegacy}
                     </div>` : ''}
                     <small class="text-muted fs-11">N/S: ${numSerie || 'N/A'}</small>
                 </div>
@@ -560,10 +914,10 @@ function actualizarConteoYSecuencia(listaUl) {
 
                 if (tramoSobrecapacidad) {
                     badge.className = 'badge bg-danger rounded-pill me-2';
-                    badge.innerHTML = `<i class="ri-alert-line me-1"></i> Carga máx: ${maxCargaSimultanea} / ${cap} (Excede en ${tramoSobrecapacidad}) | ${kmTotalVehiculo.toFixed(1)} km`;
+                    badge.innerHTML = `<i class="ri-alert-line me-1"></i> Carga máx: ${maxCargaSimultanea} / ${cap} (Excede en ${tramoSobrecapacidad}) | ${kmTotalVehiculo.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km`;
                 } else {
                     badge.className = 'badge bg-primary rounded-pill me-2';
-                    const kmTxt = kmTotalVehiculo > 0 ? ` | 🛣️ ${kmTotalVehiculo.toFixed(1)} km` : '';
+                    const kmTxt = kmTotalVehiculo > 0 ? ` | 🛣️ ${kmTotalVehiculo.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} km` : '';
                     badge.innerHTML = `${items.length} VINs asignados (Carga máx: ${maxCargaSimultanea} / ${cap})${kmTxt}`;
                 }
             } else {
@@ -630,8 +984,8 @@ function li_setParada(selectEl) {
     const kmSpan = li.querySelector('.vin-km-tramo-badge');
     if (kmSpan) {
         if (objParadaSel && typeof objParadaSel.km_tramo !== 'undefined') {
-            const kmTramo = parseFloat(objParadaSel.km_tramo || 0).toFixed(1);
-            const kmAcum  = parseFloat(objParadaSel.km_acumulado || objParadaSel.km_tramo || 0).toFixed(1);
+            const kmTramo = parseFloat(objParadaSel.km_tramo || 0).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+            const kmAcum  = parseFloat(objParadaSel.km_acumulado || objParadaSel.km_tramo || 0).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
             kmSpan.innerHTML = `<i class="ri-map-pin-distance-line me-1"></i>+${kmTramo} km (Total: ${kmAcum} km)`;
             kmSpan.style.display = 'inline-block';
         } else {
@@ -692,16 +1046,92 @@ function agruparYOrdenarParadas(ul) {
     }
 }
 
+function asignarVinRapido(btn) {
+    if (typeof ENVIO_READONLY !== 'undefined' && ENVIO_READONLY) return;
+    const li = btn.closest('li');
+    if (!li) return;
+
+    if (li.classList.contains('disabled-vin') || li.getAttribute('data-puede-arrastrar') === '0') {
+        const motivo = li.getAttribute('data-motivo-bloqueo') || 'Esta unidad no cumple las condiciones de elegibilidad para asignarse a un Envío Oficial.';
+        Swal.fire("Unidad no elegible", motivo, "warning");
+        return;
+    }
+
+    // Buscar contenedores de vehículos en la columna derecha
+    const vehiculos = Array.from(document.querySelectorAll('.vehiculo-list'));
+    if (vehiculos.length === 0) {
+        Swal.fire("Atención", "Primero debes agregar un vehículo o conductor con el botón 'Agregar Vehículo' para poder asignarle unidades.", "warning");
+        return;
+    }
+
+    // Encontrar el primer vehículo con espacio disponible
+    let destinoUl = null;
+    for (const vUl of vehiculos) {
+        const cap = parseInt(vUl.getAttribute('data-capacidad') || '99', 10);
+        const asignados = vUl.querySelectorAll('li').length;
+        if (asignados < cap) {
+            destinoUl = vUl;
+            break;
+        }
+    }
+
+    if (!destinoUl) {
+        Swal.fire("Capacidad Llena", "Todos los vehículos agregados han alcanzado su capacidad máxima. Agrega otro vehículo si requieres asignar más unidades.", "warning");
+        return;
+    }
+
+    // Mover el elemento li
+    destinoUl.appendChild(li);
+    btn.remove();
+    actualizarConteoYSecuencia(destinoUl);
+    agruparYOrdenarParadas(destinoUl);
+    actualizarContadorPoolVins();
+    guardarAcomodoAuto();
+}
+
+function actualizarContadorPoolVins() {
+    if (typeof aplicarFiltrosPoolVins === 'function') {
+        aplicarFiltrosPoolVins();
+        return;
+    }
+    const pool = document.getElementById('vins-disponibles');
+    const lblPool = document.getElementById('badge-total-pool-vins');
+    if (pool && lblPool) {
+        const disponibles = pool.querySelectorAll('li:not(.disabled-vin)').length;
+        lblPool.innerText = `${disponibles} disponibles`;
+    }
+}
+
 function limpiarBadgesPool(li) {
     if (!li) return;
-    li.classList.remove('border-success');
-    li.classList.add('border-primary');
+    const seEnvia = parseInt(li.getAttribute('data-se-envia') || '0', 10) === 1;
+    li.classList.remove('border-success', 'border-primary');
+    li.classList.add(seEnvia ? 'border-success' : 'border-primary');
 
-    const vin = li.getAttribute('data-vin') || li.querySelector('h6')?.innerText.replace('VIN:', '').trim() || '';
+    const vin      = li.getAttribute('data-vin') || li.querySelector('h6')?.innerText.replace('VIN:', '').trim() || '';
     const numSerie = li.getAttribute('data-num-serie') || '';
-    const modelo = li.getAttribute('data-modelo') || 'Unidad';
-    const origen = li.getAttribute('data-origen') || 'Origen';
-    const destino = li.getAttribute('data-destino') || 'Destino';
+    const modelo   = li.getAttribute('data-modelo') || 'Unidad';
+    const origen   = li.getAttribute('data-origen') || 'Origen';
+    const destino  = li.getAttribute('data-destino') || 'Destino';
+
+    const badgesHtml = buildBadgesEstatusUnidad({
+        cliente_nombre:      li.getAttribute('data-cliente') || '',
+        folio_pedido:        li.getAttribute('data-pedido') || '',
+        factura:             li.getAttribute('data-factura') || '',
+        estatus_pago_cod:    li.getAttribute('data-pago-cod') ?? '-1',
+        estatus_pago_texto:  li.getAttribute('data-pago-texto') || 'Sin Facturar',
+        cumple_factura:      li.getAttribute('data-cumple-factura') || '0',
+        cumple_pago:         li.getAttribute('data-cumple-pago') || '0',
+        cumple_autorizacion: li.getAttribute('data-cumple-aut') || '0',
+        autorizado_excepcion:li.getAttribute('data-autorizado-excepcion') || '0',
+        se_envia:            li.getAttribute('data-se-envia') || '0',
+        estado_envio_motivo: li.getAttribute('data-estado-motivo') || '',
+        preenvio_folios:     li.getAttribute('data-preenvios') || '',
+    });
+
+    let btnAsignar = (typeof ENVIO_READONLY === 'undefined' || !ENVIO_READONLY)
+        ? `<button type="button" class="btn btn-sm btn-outline-success py-0 px-2 fs-11 ms-1" onclick="asignarVinRapido(this)" title="Asignar al vehículo activo"><i class="ri-arrow-right-line me-1"></i>Asignar</button>`
+        : '';
 
     li.innerHTML = `
     <div class="d-flex align-items-center">
@@ -709,16 +1139,22 @@ function limpiarBadgesPool(li) {
             <i class="ri-draggable fs-18 text-muted"></i>
         </div>
         <div class="flex-grow-1">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-                <h6 class="mb-0 fs-13 text-primary fw-bold">${vin}</h6>
-                <span class="badge bg-soft-info text-info fs-11">${modelo}</span>
+            <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                <h6 class="mb-0 fs-13 text-primary fw-bold font-monospace">${escapeHtml(vin)}</h6>
+                <div class="d-flex align-items-center flex-wrap gap-1">
+                    <span class="badge bg-soft-info text-info fs-11">${escapeHtml(modelo)}</span>
+                    ${btnAsignar}
+                </div>
             </div>
-            <p class="text-dark mb-0 fs-11 fw-semibold">
-                <i class="ri-map-pin-line text-danger me-1"></i>${origen} 
-                <i class="ri-arrow-right-line mx-1 text-muted"></i> 
-                <i class="ri-map-pin-2-fill text-success me-1"></i>${destino}
+            <p class="text-dark mb-1 fs-11 fw-semibold">
+                <i class="ri-map-pin-line text-danger me-1"></i>${escapeHtml(origen)}
+                <i class="ri-arrow-right-line mx-1 text-muted"></i>
+                <i class="ri-map-pin-2-fill text-success me-1"></i>${escapeHtml(destino)}
             </p>
-            <small class="text-muted fs-11">N/S: ${numSerie || 'N/A'}</small>
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+                ${badgesHtml}
+                <small class="text-muted fs-10 ms-auto">N/S: ${escapeHtml(numSerie || 'N/A')}</small>
+            </div>
         </div>
     </div>`;
 }
@@ -773,36 +1209,87 @@ function agregarVehiculo() {
         }
     }
 
-    // Filtrar pestañas según Tipo de Traslado (1 = Madrina, 2 = Chofer Rodando)
+    // Llenar tabla de Plataformas en el Modal
+    const tbodyP = document.getElementById('tbodyModalPlataformas');
+    if (tbodyP) {
+        if (g_plataformasProveedor.length === 0) {
+            tbodyP.innerHTML = `<tr><td colspan="5" class="text-center text-muted">No hay plataformas registradas para este trasladista.</td></tr>`;
+        } else {
+            let htmlP = '';
+            g_plataformasProveedor.forEach(p => {
+                htmlP += `
+                <tr>
+                    <td><strong class="text-primary">${p.numero_economico || 'S/N'}</strong></td>
+                    <td>${p.placas || '-'}</td>
+                    <td><span class="badge bg-soft-info text-info fs-12">${p.capacidad_vehiculos || 0} Vehículos</span></td>
+                    <td>${p.chofer_asignado || '<span class="text-muted">Sin Chofer Asignado</span>'}</td>
+                    <td class="text-end">
+                        <button class="btn btn-sm btn-success px-3" onclick="seleccionarPlataforma(${p.id_plataforma})">
+                            <i class="ri-check-line me-1"></i> Asignar
+                        </button>
+                    </td>
+                </tr>`;
+            });
+            tbodyP.innerHTML = htmlP;
+        }
+    }
+
+    // Filtrar pestañas según Tipo de Traslado (1 = Madrina, 2 = Chofer Rodando, 3 = Plataforma)
     const idTipoTraslado = parseInt(g_envioData ? g_envioData.id_tipo_traslado : 1);
     const tabMadrinasNav = document.getElementById('nav-tab-madrinas');
     const tabChoferesNav = document.getElementById('nav-tab-choferes');
+    const tabPlataformasNav = document.getElementById('nav-tab-plataformas');
     const linkMadrinas  = document.getElementById('link-tab-madrinas');
     const linkChoferes  = document.getElementById('link-tab-choferes');
+    const linkPlataformas  = document.getElementById('link-tab-plataformas');
     const paneMadrinas  = document.getElementById('tab-madrinas');
     const paneChoferes  = document.getElementById('tab-choferes');
+    const panePlataformas  = document.getElementById('tab-plataformas');
     const modalTitle    = document.getElementById('modalVehiculoLabel');
 
     if (idTipoTraslado === 1) {
         // Es Traslado en Madrina: Mostrar solo pestaña de Madrinas
         if (tabMadrinasNav) tabMadrinasNav.style.display = 'block';
         if (tabChoferesNav) tabChoferesNav.style.display = 'none';
+        if (tabPlataformasNav) tabPlataformasNav.style.display = 'none';
 
         if (linkMadrinas) linkMadrinas.classList.add('active');
         if (linkChoferes) linkChoferes.classList.remove('active');
+        if (linkPlataformas) linkPlataformas.classList.remove('active');
+        
         if (paneMadrinas) paneMadrinas.classList.add('show', 'active');
         if (paneChoferes) paneChoferes.classList.remove('show', 'active');
+        if (panePlataformas) panePlataformas.classList.remove('show', 'active');
 
         if (modalTitle) modalTitle.innerHTML = '<i class="ri-truck-line me-2"></i> Seleccionar Madrina del Trasladista';
+    } else if (idTipoTraslado === 3) {
+        // Es Traslado en Plataforma: Mostrar solo pestaña de Plataformas
+        if (tabMadrinasNav) tabMadrinasNav.style.display = 'none';
+        if (tabChoferesNav) tabChoferesNav.style.display = 'none';
+        if (tabPlataformasNav) tabPlataformasNav.style.display = 'block';
+
+        if (linkPlataformas) linkPlataformas.classList.add('active');
+        if (linkMadrinas) linkMadrinas.classList.remove('active');
+        if (linkChoferes) linkChoferes.classList.remove('active');
+        
+        if (panePlataformas) panePlataformas.classList.add('show', 'active');
+        if (paneMadrinas) paneMadrinas.classList.remove('show', 'active');
+        if (paneChoferes) paneChoferes.classList.remove('show', 'active');
+
+        if (modalTitle) modalTitle.innerHTML = '<i class="ri-truck-line me-2"></i> Seleccionar Plataforma del Trasladista';
     } else {
         // Es Traslado por Chofer (Rodando): Mostrar solo pestaña de Choferes
         if (tabMadrinasNav) tabMadrinasNav.style.display = 'none';
         if (tabChoferesNav) tabChoferesNav.style.display = 'block';
+        if (tabPlataformasNav) tabPlataformasNav.style.display = 'none';
 
         if (linkChoferes) linkChoferes.classList.add('active');
         if (linkMadrinas) linkMadrinas.classList.remove('active');
+        if (linkPlataformas) linkPlataformas.classList.remove('active');
+        
         if (paneChoferes) paneChoferes.classList.add('show', 'active');
         if (paneMadrinas) paneMadrinas.classList.remove('show', 'active');
+        if (panePlataformas) panePlataformas.classList.remove('show', 'active');
 
         if (modalTitle) modalTitle.innerHTML = '<i class="ri-steering-2-line me-2"></i> Seleccionar Conductor (Rodando) del Trasladista';
     }
@@ -827,6 +1314,7 @@ function seleccionarMadrina(idMadrina) {
 
     inyectarContenedorVehiculo({
         id_madrina: idMadrina,
+        id_plataforma: null,
         id_chofer: null,
         titulo: `Madrina ${madrina.numero_economico} (Placas: ${madrina.placas || 'S/P'}) - Chofer: ${madrina.chofer_asignado || 'Sin asignar'}`,
         capacidad: madrina.capacidad_vehiculos || 99
@@ -834,6 +1322,58 @@ function seleccionarMadrina(idMadrina) {
 
     if (modalVehiculoBs) modalVehiculoBs.hide();
 }
+
+function seleccionarPlataforma(idPlataforma) {
+    const plataforma = g_plataformasProveedor.find(p => p.id_plataforma == idPlataforma);
+    if (!plataforma) return;
+
+    if (document.querySelector(`.vehiculo-list[data-id-plataforma="${idPlataforma}"]`)) {
+        Swal.fire("Atención", "Esta Plataforma ya ha sido agregada a la lista.", "warning");
+        return;
+    }
+
+    inyectarContenedorVehiculo({
+        id_madrina: null,
+        id_plataforma: idPlataforma,
+        id_chofer: null,
+        titulo: `Plataforma ${plataforma.numero_economico} (Placas: ${plataforma.placas || 'S/P'}) - Chofer: ${plataforma.chofer_asignado || 'Sin asignar'}`,
+        capacidad: plataforma.capacidad_vehiculos || 99
+    });
+
+    if (modalVehiculoBs) modalVehiculoBs.hide();
+}
+
+function toggleFormPlataformaTemporal() {
+    const f = document.getElementById('form-plataforma-temporal');
+    if (!f) return;
+    f.style.display = (f.style.display === 'none' || !f.style.display) ? 'block' : 'none';
+}
+
+function agregarPlataformaTemporal() {
+    const inpEco = document.getElementById('tmp_plat_economico');
+    const inpPlacas = document.getElementById('tmp_plat_placas');
+    const inpChofer = document.getElementById('tmp_plat_chofer');
+    const inpCap = document.getElementById('tmp_plat_capacidad');
+
+    const eco = (inpEco?.value || 'Subcontratada').trim();
+    const placas = (inpPlacas?.value || 'S/P').trim();
+    const chofer = (inpChofer?.value || 'Por confirmar').trim();
+    const cap = parseInt(inpCap?.value || '1', 10) || 1;
+
+    // Asignar ID temporal único
+    const tmpId = -1 * (Math.floor(Date.now() / 1000) + Math.floor(Math.random() * 500));
+
+    inyectarContenedorVehiculo({
+        id_madrina: null,
+        id_plataforma: tmpId,
+        id_chofer: null,
+        titulo: `Plataforma Subcontratada: ${eco} (Placas: ${placas}) - Operador: ${chofer}`,
+        capacidad: cap
+    });
+
+    if (modalVehiculoBs) modalVehiculoBs.hide();
+}
+
 
 function seleccionarChofer(idChofer) {
     const chofer = g_choferesProveedor.find(c => c.id_chofer == idChofer);
@@ -862,7 +1402,7 @@ function inyectarContenedorVehiculo(vehiculo, vinsIniciales = []) {
     if (!contenedor) return;
 
     const divCard = document.createElement('div');
-    divCard.className = 'border rounded p-3 mb-4 bg-light shadow-sm';
+    divCard.className = 'envios-surface-card vehiculo-card-item p-3 mb-4';
     
     let htmlVins = '';
     vinsIniciales.forEach((v, idx) => {
@@ -875,13 +1415,27 @@ function inyectarContenedorVehiculo(vehiculo, vinsIniciales = []) {
             : `<span class="badge bg-info px-2 py-1 fs-11 me-1"><i class="ri-truck-line me-1"></i>${posIndex}º EN CARGAR</span>`;
 
         htmlVins += `
-        <li class="list-group-item cursor-move shadow-sm mb-2 rounded border-start border-3 border-success bg-white" 
-            data-id-unidad="${v.id_unidad}"
-            data-vin="${v.vin}"
-            data-num-serie="${v.num_serie || ''}"
-            data-modelo="${mod}"
-            data-origen="${orig}"
-            data-destino="${dest}"
+        <li class="list-group-item cursor-move shadow-sm mb-2 rounded-3 border-start border-3 border-success bg-white" 
+            data-id-unidad="${v.id_unidad || 0}"
+            data-id-numeros-serie="${v.id_numeros_serie || 0}"
+            data-id-cliente="${v.id_cliente || 0}"
+            data-vin="${escapeHtml(v.vin || '')}"
+            data-num-serie="${escapeHtml(v.num_serie || '')}"
+            data-modelo="${escapeHtml(mod)}"
+            data-cliente="${escapeHtml(v.cliente_nombre || '')}"
+            data-pedido="${escapeHtml(v.folio_pedido || '')}"
+            data-factura="${escapeHtml(v.factura || '')}"
+            data-pago-cod="${v.estatus_pago_cod !== undefined && v.estatus_pago_cod !== null ? v.estatus_pago_cod : -1}"
+            data-pago-texto="${escapeHtml(v.estatus_pago_texto || '')}"
+            data-cumple-factura="${v.cumple_factura ? 1 : 0}"
+            data-cumple-pago="${v.cumple_pago ? 1 : 0}"
+            data-cumple-aut="${v.cumple_autorizacion ? 1 : 0}"
+            data-autorizado-excepcion="${v.autorizado_excepcion ? 1 : 0}"
+            data-se-envia="${v.se_envia ? 1 : 0}"
+            data-estado-motivo="${escapeHtml(v.estado_envio_motivo || '')}"
+            data-origen="${escapeHtml(orig)}"
+            data-destino="${escapeHtml(dest)}"
+            data-preenvios="${escapeHtml(v.preenvio_folios || '')}"
             data-id-parada="${v.id_parada || v.id_nodo_bajada || ''}"
             data-id-nodo-subida="${v.id_nodo_subida || ''}"
             data-id-nodo-bajada="${v.id_nodo_bajada || v.id_parada || ''}">
@@ -908,23 +1462,28 @@ function inyectarContenedorVehiculo(vehiculo, vinsIniciales = []) {
         </li>`;
     });
 
-    let attrMadrina = vehiculo.id_madrina ? `data-id-madrina="${vehiculo.id_madrina}"` : '';
-    let attrChofer  = vehiculo.id_chofer ? `data-id-chofer="${vehiculo.id_chofer}"` : '';
+    let attrMadrina    = vehiculo.id_madrina ? `data-id-madrina="${vehiculo.id_madrina}"` : '';
+    let attrPlataforma = vehiculo.id_plataforma ? `data-id-plataforma="${vehiculo.id_plataforma}"` : '';
+    let attrChofer     = vehiculo.id_chofer ? `data-id-chofer="${vehiculo.id_chofer}"` : '';
+
+    let iconoTitulo = 'ri-steering-2-line text-warning';
+    if (vehiculo.id_madrina) iconoTitulo = 'ri-truck-line text-primary';
+    if (vehiculo.id_plataforma) iconoTitulo = 'ri-truck-line text-info';
 
     divCard.innerHTML = `
-        <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
             <h6 class="fw-bold text-dark mb-0 fs-14">
-                <i class="${vehiculo.id_madrina ? 'ri-truck-line text-primary' : 'ri-steering-2-line text-warning'} me-2"></i>
+                <i class="${iconoTitulo} me-2 fs-16 align-middle"></i>
                 ${vehiculo.titulo}
             </h6>
             <div class="d-flex align-items-center">
-                <span class="badge bg-primary rounded-pill me-2">${vinsIniciales.length} / ${vehiculo.capacidad} VINs</span>
+                <span class="badge bg-primary-subtle text-primary rounded-pill me-2 fs-11 px-2 py-1 fw-bold">${vinsIniciales.length} / ${vehiculo.capacidad} VINs</span>
                 <button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="removerContenedorVehiculo(this)" title="Quitar Vehículo">
-                    <i class="ri-close-circle-fill fs-18"></i>
+                    <i class="ri-delete-bin-line fs-16"></i>
                 </button>
             </div>
         </div>
-        <ul class="list-group sortable-list vehiculo-list" ${attrMadrina} ${attrChofer} data-capacidad="${vehiculo.capacidad}" style="min-height: 100px; border: 2px dashed #bbb; border-radius: 8px;">
+        <ul class="list-group sortable-list vehiculo-list" ${attrMadrina} ${attrPlataforma} ${attrChofer} data-capacidad="${vehiculo.capacidad}" style="min-height: 110px; border: 2px dashed #CBD5E1; border-radius: 12px;">
             ${htmlVins}
         </ul>
     `;
@@ -934,7 +1493,7 @@ function inyectarContenedorVehiculo(vehiculo, vinsIniciales = []) {
 }
 
 function removerContenedorVehiculo(btn) {
-    const card = btn.closest('div.border');
+    const card = btn.closest('.envios-surface-card') || btn.closest('div.border');
     if (!card) return;
 
     // Regresar VINs al pool disponible antes de remover
@@ -950,7 +1509,7 @@ function removerContenedorVehiculo(btn) {
     card.remove();
 
     const contenedor = document.getElementById('contenedor-vehiculos');
-    if (contenedor && contenedor.querySelectorAll('div.border').length === 0) {
+    if (contenedor && contenedor.querySelectorAll('.vehiculo-card-item, .envios-surface-card, div.border').length === 0) {
         const msgEmpty = document.getElementById('empty-vehiculos-msg');
         if (msgEmpty) msgEmpty.style.display = 'block';
     }
@@ -958,21 +1517,28 @@ function removerContenedorVehiculo(btn) {
     guardarAcomodoAuto();
 }
 
-function guardarAcomodoAuto() {
-    const idEnvio = document.getElementById('id_envio') ? document.getElementById('id_envio').value : 0;
-    if (!idEnvio) return;
-
+function recolectarAsignacionesAcomodo() {
     const asignaciones = [];
+    const vistos = new Set();
     const vehiculos = document.querySelectorAll('.vehiculo-list');
 
     vehiculos.forEach(v => {
-        const idMadrina = v.getAttribute('data-id-madrina') || null;
-        const idChofer  = v.getAttribute('data-id-chofer') || null;
-        const items     = v.querySelectorAll('li');
+        const idMadrina    = v.getAttribute('data-id-madrina') || null;
+        const idPlataforma = v.getAttribute('data-id-plataforma') || null;
+        const idChofer     = v.getAttribute('data-id-chofer') || null;
+        const items        = v.querySelectorAll('li');
 
         let posicion = 1;
         items.forEach(li => {
-            let idUnidad = li.getAttribute('data-id-unidad');
+            const idUnidad = parseInt(li.getAttribute('data-id-unidad') || '0', 10) || 0;
+            const idNs     = parseInt(li.getAttribute('data-id-numeros-serie') || '0', 10) || 0;
+            const vin      = (li.getAttribute('data-vin') || '').trim().toUpperCase();
+            if (!idUnidad && !vin) return;
+
+            const dedupKey = vin ? ('V:' + vin) : ('U:' + idUnidad);
+            if (vistos.has(dedupKey)) return;
+            vistos.add(dedupKey);
+
             let idSubida = li.getAttribute('data-id-nodo-subida') || null;
             let idBajada = li.getAttribute('data-id-nodo-bajada') || null;
             let idParada = li.getAttribute('data-id-parada') || idBajada;
@@ -992,24 +1558,47 @@ function guardarAcomodoAuto() {
                 if (!idBajada) idBajada = selLegacy.value;
             }
 
-            if (idUnidad) {
-                if (!asignaciones.some(a => a.id_unidad == idUnidad)) {
-                    asignaciones.push({
-                        id_unidad: idUnidad,
-                        id_parada: idParada,
-                        id_nodo_subida: idSubida,
-                        id_nodo_bajada: idBajada,
-                        id_madrina: idMadrina,
-                        id_chofer: idChofer,
-                        posicion_acomodo: posicion
-                    });
-                    posicion++;
-                }
-            }
+            asignaciones.push({
+                id_unidad: idUnidad,
+                id_numeros_serie: idNs,
+                vin: vin,
+                num_serie: li.getAttribute('data-num-serie') || '',
+                modelo: li.getAttribute('data-modelo') || '',
+                origen: li.getAttribute('data-origen') || '',
+                destino: li.getAttribute('data-destino') || '',
+                id_parada: idParada,
+                id_nodo_subida: idSubida,
+                id_nodo_bajada: idBajada,
+                id_madrina: idMadrina,
+                id_plataforma: idPlataforma,
+                id_chofer: idChofer,
+                posicion_acomodo: posicion++,
+                tipo_servicio: li.getAttribute('data-tipo-servicio') || null
+            });
         });
     });
 
+    return asignaciones;
+}
+
+function guardarAcomodoAuto() {
+    if (typeof ENVIO_READONLY !== 'undefined' && ENVIO_READONLY === true) {
+        return;
+    }
+    const idEnvio = document.getElementById('id_envio') ? document.getElementById('id_envio').value : 0;
+    if (!idEnvio) return;
+
+    const asignaciones = recolectarAsignacionesAcomodo();
+
     const lblCosto = document.getElementById('lbl-resumen-costo');
+    const prevCostoTxt = lblCosto ? (lblCosto.innerText || '$0.00') : '$0.00';
+
+    const idTipoTrasladoAct = parseInt(g_envioData ? g_envioData.id_tipo_traslado : 1);
+    if (idTipoTrasladoAct === 1 && asignaciones.length === 1) {
+        if (lblCosto) lblCosto.innerHTML = '<span class="text-warning fs-11 fw-semibold" title="Mínimo 2 unidades en Madrina"><i class="ri-alert-line me-1"></i>Requiere mín. 2 uds en Madrina</span>';
+        return;
+    }
+
     if (lblCosto) lblCosto.innerHTML = '<i class="spinner-border spinner-border-sm me-1"></i> Calculando...';
 
     let request = new XMLHttpRequest();
@@ -1022,20 +1611,45 @@ function guardarAcomodoAuto() {
         asignaciones: asignaciones
     }));
 
+    const mostrarErrorCosto = (msgError) => {
+        if (!lblCosto) return;
+        const msgLimpio = String(msgError || 'Error al recalcular costo');
+        const span = document.createElement('span');
+        span.className = 'text-danger fs-11 fw-semibold';
+        span.setAttribute('title', msgLimpio);
+        const icon = document.createElement('i');
+        icon.className = 'ri-alert-line me-1';
+        span.appendChild(icon);
+        span.appendChild(document.createTextNode(msgLimpio.length > 65 ? msgLimpio.slice(0, 62) + '...' : msgLimpio));
+        lblCosto.replaceChildren(span);
+    };
+
     request.onreadystatechange = function () {
-        if (request.readyState == 4 && request.status == 200) {
-            try {
-                let objData = JSON.parse(request.responseText);
-                if (objData.status === 'success' || objData.code === 200) {
-                    if (lblCosto) {
-                        let costoTxt = objData.data && objData.data.costo_total ? '$' + parseFloat(objData.data.costo_total).toFixed(2) : '$0.00';
-                        lblCosto.innerText = costoTxt;
+        if (request.readyState == 4) {
+            if (request.status == 200) {
+                try {
+                    let objData = JSON.parse(request.responseText);
+                    if (objData.status === 'success' || objData.code === 200) {
+                        if (lblCosto) {
+                            let costoTxt = objData.data && objData.data.costo_total ? '$' + parseFloat(objData.data.costo_total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$0.00';
+                            lblCosto.textContent = costoTxt;
+                        }
+                        if (objData.data && objData.data.auditoria_financiera) {
+                            actualizarAuditoriaFinancieraUI(objData.data.auditoria_financiera);
+                        }
+                    } else {
+                        mostrarErrorCosto(objData.message || objData.msg || prevCostoTxt);
                     }
-                } else {
-                    if (lblCosto) lblCosto.innerText = 'Error';
+                } catch (e) {
+                    if (lblCosto) lblCosto.textContent = prevCostoTxt;
                 }
-            } catch (e) {
-                if (lblCosto) lblCosto.innerText = 'Error';
+            } else {
+                try {
+                    let errData = JSON.parse(request.responseText);
+                    mostrarErrorCosto(errData.message || errData.msg || prevCostoTxt);
+                } catch (e) {
+                    if (lblCosto) lblCosto.textContent = prevCostoTxt;
+                }
             }
         }
     }
@@ -1043,12 +1657,16 @@ function guardarAcomodoAuto() {
 
 function guardarAcomodo(finalizar = false) {
     if (finalizar) {
+        const esPre = (typeof g_envioData !== 'undefined' && g_envioData && (parseInt(g_envioData.es_preenvio) === 1 || String(g_envioData.folio || '').startsWith('PE-')));
         Swal.fire({
-            title: "¿Confirmar Envío?",
-            text: "Al finalizar, este envío pasará a estar confirmado y disponible para las planeaciones. ¿Desea continuar?",
+            title: esPre ? "¿Guardar Acomodo del Pre-envío?" : "¿Confirmar y Finalizar Envío?",
+            text: esPre
+                ? "Se guardará el acomodo de unidades y vehículos de este Pre-envío, dejándolo listo para convertir a Envío Oficial (EN-)."
+                : "Al finalizar, este envío quedará confirmado y disponible para agruparse en Planeaciones. ¿Desea continuar?",
             icon: "question",
             showCancelButton: true,
-            confirmButtonText: "Sí, finalizar",
+            confirmButtonColor: esPre ? "#0284C7" : "#C46623",
+            confirmButtonText: esPre ? "Sí, guardar acomodo" : "Sí, finalizar",
             cancelButtonText: "Cancelar"
         }).then((result) => {
             if (result.isConfirmed) {
@@ -1067,60 +1685,25 @@ function procesarAcomodo(finalizar) {
         return;
     }
 
-    const asignaciones = [];
-    const vehiculos = document.querySelectorAll('.vehiculo-list');
-
-    vehiculos.forEach(v => {
-        const idMadrina = v.getAttribute('data-id-madrina') || null;
-        const idChofer  = v.getAttribute('data-id-chofer') || null;
-        const items     = v.querySelectorAll('li');
-
-        let posicion = 1;
-        items.forEach(li => {
-            let idUnidad = li.getAttribute('data-id-unidad');
-            let idSubida = li.getAttribute('data-id-nodo-subida') || null;
-            let idBajada = li.getAttribute('data-id-nodo-bajada') || null;
-            let idParada = li.getAttribute('data-id-parada') || idBajada;
-
-            const selSub = li.querySelector('.nodo-subida-select');
-            if (selSub && selSub.value) idSubida = selSub.value;
-
-            const selBaj = li.querySelector('.nodo-bajada-select');
-            if (selBaj && selBaj.value) {
-                idBajada = selBaj.value;
-                idParada = selBaj.value;
-            }
-
-            const selLegacy = li.querySelector('.parada-vin-select');
-            if (selLegacy && selLegacy.value) {
-                idParada = selLegacy.value;
-                if (!idBajada) idBajada = selLegacy.value;
-            }
-
-            if (idUnidad) {
-                if (asignaciones.some(a => a.id_unidad == idUnidad)) {
-                    return;
-                }
-                asignaciones.push({
-                    id_unidad: idUnidad,
-                    id_parada: idParada,
-                    id_nodo_subida: idSubida,
-                    id_nodo_bajada: idBajada,
-                    id_madrina: idMadrina,
-                    id_chofer: idChofer,
-                    posicion_acomodo: posicion
-                });
-                posicion++;
-            }
-        });
-    });
+    const asignaciones = recolectarAsignacionesAcomodo();
 
     if (asignaciones.length === 0) {
         Swal.fire("Atención", "Arrastre al menos un VIN desde el pool disponible hacia una Madrina o Chofer.", "warning");
         return;
     }
 
+    const idTipoTrasladoAct = parseInt(g_envioData ? g_envioData.id_tipo_traslado : 1);
+    if (idTipoTrasladoAct === 1 && asignaciones.length === 1) {
+        Swal.fire({
+            title: "Capacidad Mínima de Madrina",
+            text: "No se puede enviar solo 1 unidad en una Madrina. Para traslados individuales de una sola unidad debe utilizarse Plataforma o Chofer (Rodando).",
+            icon: "warning"
+        });
+        return;
+    }
+
     // Validar si algún vehículo excede su capacidad física en algún tramo
+    const vehiculos = document.querySelectorAll('.vehiculo-list');
     let haySobrecapacidad = false;
     let mensajeSobrecapacidad = '';
     vehiculos.forEach(v => {
@@ -1195,15 +1778,48 @@ function enviarAcomodoAlServidor(idEnvio, asignaciones, finalizar = false) {
                 try {
                     let objData = JSON.parse(request.responseText);
                     if (objData.status === 'success' || objData.code === 200) {
-                        let costoTxt = objData.data && objData.data.costo_total ? '$' + parseFloat(objData.data.costo_total).toFixed(2) : '$0.00';
-                        Swal.fire({
-                            title: "¡Acomodo Guardado!",
-                            text: `Las unidades han sido asignadas correctamente. Costo total estimado del envío: ${costoTxt}`,
-                            icon: "success",
-                            confirmButtonText: "Aceptar y Volver a la Bandeja"
-                        }).then((result) => {
-                            window.location.href = base_url + '/Lgs_envios';
-                        });
+                        if (objData.data && objData.data.requires_authorization) {
+                            const folioActual = (g_envioData && g_envioData.folio) ? g_envioData.folio : ('#' + idEnvio);
+                            mostrarModalSolicitudExcepcionDetalle(idEnvio, folioActual, objData.data, true);
+                            return;
+                        }
+                        let costoTxt = objData.data && objData.data.costo_total ? '$' + parseFloat(objData.data.costo_total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$0.00';
+                        const esPre = (typeof g_envioData !== 'undefined' && g_envioData && (parseInt(g_envioData.es_preenvio) === 1 || String(g_envioData.folio || '').startsWith('PE-')));
+                        if (esPre) {
+                            Swal.fire({
+                                title: "¡Acomodo de Pre-envío Guardado!",
+                                text: `Unidades asignadas correctamente (Costo estimado: ${costoTxt}). ¿Deseas pasarlo ahora a Envío Oficial (EN-) o volver a Pre-envíos?`,
+                                icon: "success",
+                                showCancelButton: true,
+                                confirmButtonColor: "#198754",
+                                cancelButtonColor: "#64748B",
+                                confirmButtonText: '<i class="ri-exchange-line me-1"></i> Pasar a Envío (EN-) Ahora',
+                                cancelButtonText: "Volver a Pre-envíos"
+                            }).then((result) => {
+                                if (result.isConfirmed) {
+                                    convertirPreEnvioAEnvioDesdeDetalle(idEnvio);
+                                } else {
+                                    window.location.href = base_url + '/Lgs_bandeja?tab=preenvios';
+                                }
+                            });
+                        } else {
+                            Swal.fire({
+                                title: "¡Acomodo Finalizado!",
+                                text: `Las unidades han sido asignadas correctamente (Costo estimado: ${costoTxt}). El envío está listo para Planeaciones.`,
+                                icon: "success",
+                                showCancelButton: true,
+                                confirmButtonColor: "#C46623",
+                                cancelButtonColor: "#64748B",
+                                confirmButtonText: "Volver a Bandeja de Envíos",
+                                cancelButtonText: '<i class="ri-file-list-3-line me-1"></i> Ir a Planeaciones'
+                            }).then((result) => {
+                                if (result.dismiss === Swal.DismissReason.cancel) {
+                                    window.location.href = base_url + '/Lgs_planeaciones';
+                                } else {
+                                    window.location.href = base_url + '/Lgs_envios';
+                                }
+                            });
+                        }
                     } else {
                         Swal.fire("Error", objData.message || "Error al guardar el acomodo.", "error");
                     }
@@ -1231,12 +1847,22 @@ function renderInfografiaRuta() {
         return;
     }
 
+    const modalidad = (g_envioData && g_envioData.modalidad_calculo) ? g_envioData.modalidad_calculo : 'ESCALONADO';
+    const esDirecto = (modalidad === 'DIRECTO');
+
     let html = `
     <div class="card border-0 shadow-lg mb-4" style="border-radius: 10px; background: linear-gradient(to right, #f8f9fa, #ffffff);">
-        <div class="card-header border-bottom border-light bg-transparent py-3">
+        <div class="card-header border-bottom border-light bg-transparent py-3 d-flex align-items-center justify-content-between">
             <h6 class="card-title mb-0 fw-bold text-uppercase fs-12 text-primary">
                 <i class="ri-git-merge-line me-1 fs-15 align-middle"></i> Infografía de Factoraje y Ruta
             </h6>
+            <div>
+                ${(g_envioData && parseInt(g_envioData.es_monto_abierto || 0) === 1)
+                    ? '<span class="badge bg-warning text-dark border border-warning fs-11" title="' + (g_envioData.motivo_monto_abierto || 'Acuerdo Comercial') + '"><i class="ri-hand-coin-line me-1"></i>Acuerdo Comercial (Monto Abierto)</span>'
+                    : (esDirecto 
+                        ? '<span class="badge bg-soft-info text-info border border-info fs-11"><i class="ri-direction-line me-1"></i>Modalidad: Directo con Escalas por Origen</span>' 
+                        : '<span class="badge bg-soft-secondary text-secondary border fs-11"><i class="ri-route-line me-1"></i>Modalidad: Escalonado Proporcional</span>')}
+            </div>
         </div>
         <div class="card-body p-4">
             <div class="d-flex align-items-stretch justify-content-start overflow-auto pb-3" style="min-width: max-content;">
@@ -1304,7 +1930,32 @@ function renderInfografiaRuta() {
 
         if (i < g_nodosEnvio.length - 1) {
             const nodoSig = g_nodosEnvio[i + 1];
-            const kmTramo = parseFloat(nodoSig.km_tramo || 0).toFixed(1);
+            const kmEfectivoNum = esDirecto
+                ? parseFloat(nodoSig.km_directo || nodoSig.km_tramo || 0)
+                : parseFloat(nodoSig.km_tramo || 0);
+            const kmTramo = parseFloat(nodoSig.km_tramo || 0).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+            const tipoServEnvioInf = (g_envioData && g_envioData.tipo_servicio ? String(g_envioData.tipo_servicio) : 'AUTOMATICO').toUpperCase();
+            let servTramoInf = (nodoSig.tipo_servicio_detectado || '').toUpperCase();
+            if (!['SLC', 'SLL', 'FORANEO'].includes(servTramoInf)) {
+                if (tipoServEnvioInf === 'SLC' || tipoServEnvioInf === 'SLL' || tipoServEnvioInf === 'FORANEO') {
+                    servTramoInf = tipoServEnvioInf;
+                } else if (kmEfectivoNum > 0 && kmEfectivoNum <= 40) {
+                    servTramoInf = 'SLC';
+                } else if (kmEfectivoNum > 40 && kmEfectivoNum <= 80) {
+                    servTramoInf = 'SLL';
+                } else if (kmEfectivoNum > 80) {
+                    servTramoInf = 'FORANEO';
+                } else {
+                    servTramoInf = '';
+                }
+            }
+            const badgeServInfHtml = servTramoInf === 'SLC'
+                ? '<span class="badge bg-soft-success text-success border border-success fs-10 mt-1">SLC</span>'
+                : (servTramoInf === 'SLL'
+                    ? '<span class="badge bg-soft-warning text-warning border border-warning fs-10 mt-1">SLL</span>'
+                    : (servTramoInf === 'FORANEO'
+                        ? '<span class="badge bg-soft-primary text-primary border border-primary fs-10 mt-1">FORÁNEO</span>'
+                        : ''));
             
             html += `
             <div class="d-flex flex-column justify-content-center flex-grow-1 position-relative px-2" style="min-width: 140px; margin-top: -30px;">
@@ -1314,6 +1965,7 @@ function renderInfografiaRuta() {
                     <span class="badge bg-light text-dark border border-secondary shadow-sm px-2 py-1 fs-11">
                         <i class="ri-route-line text-muted me-1"></i>${kmTramo} km
                     </span>
+                    ${badgeServInfHtml ? `<div>${badgeServInfHtml}</div>` : ''}
                 </div>
                 <div class="text-center position-relative z-index-2 mt-2">
                     <span class="badge bg-soft-primary text-primary border border-primary px-2 py-1 fs-11 fw-bold shadow-sm">
@@ -1329,7 +1981,12 @@ function renderInfografiaRuta() {
             </div>
         </div>
         <div class="card-footer bg-light py-2">
-            <small class="text-muted fs-11"><i class="ri-information-line me-1 text-info"></i>El factoraje volumétrico se ajusta progresivamente por tramo según las unidades a bordo. Unidades en el pool no asignadas no contabilizan factor.</small>
+            <small class="text-muted fs-11">
+                <i class="ri-information-line me-1 text-info"></i>
+                ${esDirecto
+                    ? 'En <strong>Envío Directo con Escalas</strong>, cada destino se cotiza de forma independiente desde su punto de salida asignado, aplicando el factor correspondiente al volumen de unidades que comparten ese destino.'
+                    : 'El factoraje volumétrico se ajusta progresivamente por tramo según las unidades a bordo. Unidades en el pool no asignadas no contabilizan factor.'}
+            </small>
         </div>
     </div>`;
 
@@ -1367,7 +2024,7 @@ function regresarABorrador() {
                     if (request.status == 200) {
                         try {
                             let objData = JSON.parse(request.responseText);
-                            if (objData.status) {
+                            if (objData.status === 'success' || objData.status === true) {
                                 Swal.fire("Éxito", objData.msg, "success").then(() => {
                                     window.location.reload();
                                 });
@@ -1384,5 +2041,292 @@ function regresarABorrador() {
                 }
             }
         }
+    });
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+/**
+ * Actualiza en tiempo real las 4 tarjetas KPI de Auditoría y el desglose de Costo Real por VIN
+ */
+function actualizarAuditoriaFinancieraUI(audit) {
+    if (!audit || typeof audit !== 'object') return;
+    const totales = audit.totales || {};
+
+    const lblCostoBase = document.getElementById('lbl-audit-costo-base');
+    const lblCargos = document.getElementById('lbl-audit-cargos');
+    const lblGastosCount = document.getElementById('lbl-audit-gastos-count');
+    const lblCostoReal = document.getElementById('lbl-audit-costo-real');
+    const lblIncidenciasCount = document.getElementById('lbl-audit-incidencias-count');
+    const lblVinsCount = document.getElementById('lbl-audit-vins-count');
+    const tabVinsCount = document.getElementById('lbl-audit-tab-vins-count');
+    const tabGastosCount = document.getElementById('lbl-audit-tab-gastos-count');
+    const tabIncidenciasCount = document.getElementById('lbl-audit-tab-incidencias-count');
+    const tbodyVins = document.getElementById('tbody-audit-vins');
+
+    const fmtMoney = (val) => '$' + (parseFloat(val) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    if (lblCostoBase) lblCostoBase.innerText = fmtMoney(totales.costo_planeado);
+    if (lblCargos) {
+        const cargos = parseFloat(totales.total_cargos) || 0;
+        lblCargos.innerText = (cargos > 0 ? '+$' : '$') + (cargos).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    if (lblGastosCount) lblGastosCount.innerText = `${parseInt(totales.gastos_count) || 0} gastos registrados`;
+    if (lblCostoReal) lblCostoReal.innerText = fmtMoney(totales.costo_real);
+    if (lblIncidenciasCount) lblIncidenciasCount.innerText = parseInt(totales.incidencias_count) || 0;
+    if (lblVinsCount) lblVinsCount.innerText = `${parseInt(totales.vins_count) || 0} VINs en el envío`;
+
+    const vins = audit.vins || [];
+    const gastos = audit.gastos || [];
+    const incidencias = audit.incidencias || [];
+
+    if (tabVinsCount) tabVinsCount.innerText = vins.length;
+    if (tabGastosCount) tabGastosCount.innerText = gastos.length;
+    if (tabIncidenciasCount) tabIncidenciasCount.innerText = incidencias.length;
+
+    if (tbodyVins) {
+        if (vins.length === 0) {
+            tbodyVins.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">No hay unidades cargadas en este envío.</td></tr>';
+        } else {
+            let html = '';
+            vins.forEach((v, idx) => {
+                const cPlaneado = parseFloat(v.costo_planeado_unidad) || 0;
+                const cCargos = parseFloat(v.total_cargos_adicionales) || 0;
+                const cDeduc = parseFloat(v.total_deducciones) || 0;
+                const cReal = parseFloat(v.costo_real_unidad) || 0;
+                const gActivos = parseInt(v.total_gastos_activos) || 0;
+
+                const txtCargos = cCargos > 0 ? `+$${cCargos.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '$0.00';
+                const txtDeduc = cDeduc > 0 ? `-$${cDeduc.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '$0.00';
+                const badgeGastos = gActivos > 0 ? `<span class="badge bg-soft-warning text-warning rounded-pill">${gActivos} gasto(s)</span>` : `<span class="text-muted fs-11">Sin extras</span>`;
+
+                html += `
+                    <tr>
+                        <td>${idx + 1}</td>
+                        <td>
+                            <span class="badge bg-light text-dark font-monospace fs-12 px-2 py-1 border">${escapeHtml(v.vin || '')}</span>
+                        </td>
+                        <td class="text-end text-muted">${fmtMoney(cPlaneado)}</td>
+                        <td class="text-end text-danger fw-medium">${txtCargos}</td>
+                        <td class="text-end text-success fw-medium">${txtDeduc}</td>
+                        <td class="text-end fw-bold text-success fs-14">${fmtMoney(cReal)}</td>
+                        <td class="text-center">${badgeGastos}</td>
+                    </tr>
+                `;
+            });
+            tbodyVins.innerHTML = html;
+        }
+    }
+}
+
+function mostrarModalSolicitudExcepcionDetalle(idEnvio, folio, dataAuth, esDesdeEnvioOficial = false) {
+    const observados = Array.isArray(dataAuth.vins_observados) ? dataAuth.vins_observados : [];
+    const solPend    = dataAuth.solicitud_pendiente || null;
+    const ultRech    = dataAuth.ultima_rechazada || null;
+
+    const rowsHtml = observados.map(w => {
+        const facBadge = parseInt(w.cumple_factura || 0, 10) === 1
+            ? `<span class="badge bg-soft-success text-success">SÍ (${escapeHtml(w.factura)})</span>`
+            : '<span class="badge bg-soft-danger text-danger">Sin Factura</span>';
+        const pagBadge = parseInt(w.cumple_pago || 0, 10) === 1
+            ? `<span class="badge bg-soft-success text-success">${escapeHtml(w.estatus_pago_texto)}</span>`
+            : `<span class="badge bg-soft-warning text-dark">${escapeHtml(w.estatus_pago_texto || 'Pendiente')}</span>`;
+        const autBadge = parseInt(w.cumple_autorizacion || 0, 10) === 1
+            ? '<span class="badge bg-soft-success text-success">Autorizada</span>'
+            : '<span class="badge bg-soft-danger text-danger">Sin Aut. Mov.</span>';
+        return `<tr>
+            <td class="text-start font-monospace fw-bold fs-11">${escapeHtml(w.vin)}<div class="text-muted fw-normal">${escapeHtml(w.modelo || '')}</div></td>
+            <td>${facBadge}</td>
+            <td>${pagBadge}</td>
+            <td>${autBadge}</td>
+        </tr>`;
+    }).join('');
+
+    let estadoPrevHtml = '';
+    if (ultRech && !solPend) {
+        estadoPrevHtml = `<div class="alert alert-soft-danger border border-danger-subtle text-start fs-12 py-2 px-3 mb-2">
+            <strong><i class="ri-close-circle-line me-1"></i>Solicitud previa rechazada (${escapeHtml(ultRech.folio_solicitud || '')}):</strong>
+            ${escapeHtml(ultRech.obs_aprobador || 'Sin comentarios')}
+        </div>`;
+    }
+
+    if (solPend) {
+        Swal.fire({
+            title: 'Solicitud Pendiente de Aprobación',
+            width: '720px',
+            icon: 'info',
+            html: `
+                <div class="text-start fs-13 mb-2">
+                    El registro <strong>${escapeHtml(folio || ('#' + idEnvio))}</strong> ${esDesdeEnvioOficial ? 'quedó guardado en borrador porque ' : ''}tiene unidades pendientes de Factura, Pago o Autorización de Movimiento y ya cuenta con la solicitud
+                    <span class="badge bg-warning text-dark">${escapeHtml(solPend.folio_solicitud)}</span> pendiente de dictamen en <strong>Aprobaciones</strong>.
+                </div>
+                <div class="p-2 bg-light border rounded text-start fs-12 mb-3">
+                    <strong>Justificación enviada:</strong> ${escapeHtml(solPend.motivo_solicitud || '')}
+                </div>
+                <div class="table-responsive border rounded" style="max-height:220px; overflow-y:auto;">
+                    <table class="table table-sm align-middle mb-0 fs-11">
+                        <thead class="table-light"><tr><th class="text-start">VIN / Modelo</th><th>Factura</th><th>Pago</th><th>Aut. Mov.</th></tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonColor: '#C46623',
+            cancelButtonColor: '#64748B',
+            confirmButtonText: '<i class="ri-shield-check-line me-1"></i> Ir a Aprobaciones',
+            cancelButtonText: 'Cerrar'
+        }).then((r) => {
+            if (r.isConfirmed) {
+                window.location.href = base_url + '/Lgs_aprobaciones?tab=preenvios';
+            }
+        });
+        return;
+    }
+
+    const introMsg = esDesdeEnvioOficial
+        ? `El acomodo se guardó en borrador, pero no se puede finalizar <strong>${escapeHtml(folio)}</strong> porque las siguientes unidades aún no cumplen Factura, Pago/Crédito y Autorización de Movimiento:`
+        : `No es posible pasar <strong>${escapeHtml(folio)}</strong> directamente a Envío Oficial (<code>EN-</code>) porque las siguientes unidades aún no cumplen Factura, Pago/Crédito y Autorización de Movimiento:`;
+
+    Swal.fire({
+        title: 'Validación de Factura / Pago / Autorización',
+        width: '760px',
+        icon: 'warning',
+        html: `
+            ${estadoPrevHtml}
+            <p class="text-start fs-13 mb-2">${introMsg}</p>
+            <div class="table-responsive border rounded mb-3" style="max-height:220px; overflow-y:auto;">
+                <table class="table table-sm align-middle mb-0 fs-11">
+                    <thead class="table-light"><tr><th class="text-start">VIN / Modelo</th><th>Factura</th><th>Pago</th><th>Aut. Mov.</th></tr></thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </div>
+            <div class="text-start">
+                <label class="form-label fs-12 fw-bold text-dark mb-1">
+                    <i class="ri-send-plane-line text-warning me-1"></i> Forzar bajo solicitud (Justificación para Aprobaciones) <span class="text-danger">*</span>
+                </label>
+                <textarea id="swal_motivo_excepcion_detalle" class="form-control fs-12" rows="3" placeholder="Ej. Cliente autorizado por Dirección Comercial; factura o pago en proceso..."></textarea>
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#d97706',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: '<i class="ri-shield-user-line me-1"></i> Solicitar Autorización en Aprobaciones',
+        cancelButtonText: 'Ajustar Acomodo',
+        preConfirm: () => {
+            const motivo = (document.getElementById('swal_motivo_excepcion_detalle')?.value || '').trim();
+            if (motivo.length < 5) {
+                Swal.showValidationMessage('Ingrese el motivo o justificación (mínimo 5 caracteres).');
+                return false;
+            }
+            return motivo;
+        }
+    }).then((c) => {
+        if (!c.isConfirmed) return;
+        Swal.fire({ title: 'Enviando Solicitud...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        const fd = new FormData();
+        fd.append('id_envio', idEnvio);
+        fd.append('motivo_solicitud', c.value);
+        fetch(base_url + '/Lgs_envios/solicitarAutorizacionConversion', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(resp => {
+                if (!resp || (resp.status !== 'success' && resp.status !== true && resp.code !== 200)) {
+                    throw new Error(resp?.message || 'No se pudo enviar la solicitud');
+                }
+                Swal.fire({
+                    title: 'Solicitud Enviada a Aprobaciones',
+                    text: resp.message || 'Un aprobador revisará la solicitud en el Panel de Aprobaciones.',
+                    icon: 'success',
+                    showCancelButton: true,
+                    confirmButtonColor: '#C46623',
+                    cancelButtonColor: '#64748B',
+                    confirmButtonText: '<i class="ri-shield-check-line me-1"></i> Ir a Aprobaciones',
+                    cancelButtonText: 'Seguir aquí'
+                }).then((go) => {
+                    if (go.isConfirmed) {
+                        window.location.href = base_url + '/Lgs_aprobaciones?tab=preenvios';
+                    } else {
+                        cargarDatosDetalle();
+                    }
+                });
+            })
+            .catch(err => Swal.fire('Error', err.message || 'Error de comunicación', 'error'));
+    });
+}
+
+function convertirPreEnvioAEnvioDesdeDetalle(idEnvio) {
+    const ejecutar = async () => {
+        try {
+            Swal.fire({ title: 'Validando Pre-envío...', text: 'Verificando acomodo, factura, cobranza y autorización...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+            // Sincronizar acomodo actual si la pantalla no es solo lectura
+            if (typeof ENVIO_READONLY === 'undefined' || !ENVIO_READONLY) {
+                const asignaciones = recolectarAsignacionesAcomodo();
+                if (asignaciones.length > 0) {
+                    const syncRes = await fetch(base_url + '/Lgs_envios/storeAcomodo', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ id_envio: idEnvio, asignaciones: asignaciones, finalizar: false })
+                    }).then(r => r.json());
+                    if (!syncRes || (syncRes.status !== 'success' && syncRes.code !== 200)) {
+                        throw new Error(syncRes?.message || 'No se pudo guardar el acomodo previo a la validación.');
+                    }
+                }
+            }
+
+            const fd = new FormData();
+            fd.append('id_envio', idEnvio);
+            const obj = await fetch(base_url + '/Lgs_envios/convertirAEnvioOficial', { method: 'POST', body: fd }).then(r => r.json());
+
+            if (!obj || (obj.status !== 'success' && obj.status !== true && obj.code !== 200)) {
+                throw new Error(obj?.message || 'No se pudo convertir el pre-envío');
+            }
+            if (obj.data && obj.data.requires_authorization) {
+                const folioActual = (g_envioData && g_envioData.folio) ? g_envioData.folio : ('PE-' + idEnvio);
+                mostrarModalSolicitudExcepcionDetalle(idEnvio, folioActual, obj.data, false);
+                return;
+            }
+
+            Swal.fire({
+                title: '¡Convertido a Envío Oficial!',
+                text: obj.message || 'Ahora cuenta con folio oficial EN- y está listo para Planeaciones.',
+                icon: 'success',
+                showCancelButton: true,
+                confirmButtonColor: '#C46623',
+                cancelButtonColor: '#0284C7',
+                confirmButtonText: '<i class="ri-truck-line me-1"></i> Ir a Bandeja de Envíos',
+                cancelButtonText: '<i class="ri-file-list-3-line me-1"></i> Ir a Planeaciones'
+            }).then((go) => {
+                if (go.isConfirmed) {
+                    window.location.href = base_url + '/Lgs_envios';
+                } else if (go.dismiss === Swal.DismissReason.cancel) {
+                    window.location.href = base_url + '/Lgs_planeaciones';
+                } else {
+                    window.location.reload();
+                }
+            });
+        } catch (err) {
+            Swal.fire('Validación', err.message || 'Error de comunicación', 'warning');
+        }
+    };
+
+    Swal.fire({
+        title: '¿Pasar Pre-envío a Envío Oficial (EN-)?',
+        text: 'Se validará ruta, acomodo, Factura, Pago y Autorización de Movimiento. Si cumple o ya fue autorizado en Aprobaciones, pasará al módulo de Envíos.',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#198754',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: '<i class="ri-exchange-line me-1"></i> Validar y Pasar a Envío',
+        cancelButtonText: 'Cancelar'
+    }).then((res) => {
+        if (res.isConfirmed) ejecutar();
     });
 }

@@ -25,8 +25,152 @@ document.addEventListener(
     configurarZoom();
     configurarCantidad();
     configurarAgregarCarrito(unidad);
+    configurarColoresDetalle();
   }
 );
+
+
+
+
+
+
+/* ============================================================
+ * CONTEXTO DE EDICIÓN
+ * ============================================================ */
+
+function getDetalleContext() {
+
+    const globalContext =
+        typeof getOrdersEditContext
+            === 'function'
+            ? getOrdersEditContext()
+            : null;
+
+    if (
+        globalContext?.activo
+    ) {
+
+        return {
+            modo:
+                'editar',
+
+            pedido:
+                globalContext.pedido,
+
+            esEdicion:
+                true
+        };
+    }
+
+
+    const params =
+        new URLSearchParams(
+            window.location.search
+        );
+
+    const modo =
+        String(
+            params.get('modo')
+            || 'normal'
+        ).toLowerCase();
+
+    const pedido =
+        String(
+            params.get('pedido')
+            || ''
+        ).trim();
+
+    return {
+        modo,
+        pedido,
+        esEdicion:
+            modo === 'editar'
+            && pedido !== ''
+    };
+}
+
+
+function getPedidoEdicionStorageKeyDetalle(
+  clavePedido
+) {
+
+  const clave =
+    String(
+      clavePedido || ''
+    ).trim();
+
+  if (!clave) {
+    return null;
+  }
+
+  return `pedidoEdicion_${clave}`;
+}
+
+
+function obtenerPedidoEdicionDetalle(
+  clavePedido
+) {
+
+  const key =
+    getPedidoEdicionStorageKeyDetalle(
+      clavePedido
+    );
+
+  if (!key) {
+    return [];
+  }
+
+  try {
+
+    const data =
+      JSON.parse(
+        localStorage.getItem(key)
+        || '[]'
+      );
+
+    return Array.isArray(data)
+      ? data
+      : [];
+
+  } catch (error) {
+
+    console.error(
+      'Error leyendo pedido en edición:',
+      error
+    );
+
+    return [];
+  }
+}
+
+
+function guardarPedidoEdicionDetalle(
+  clavePedido,
+  items
+) {
+
+  const key =
+    getPedidoEdicionStorageKeyDetalle(
+      clavePedido
+    );
+
+  if (!key) {
+    return false;
+  }
+
+  localStorage.setItem(
+    key,
+    JSON.stringify(
+      Array.isArray(items)
+        ? items
+        : []
+    )
+  );
+
+  return true;
+}
+
+
 
 
 /* ============================================================
@@ -73,16 +217,16 @@ function configurarSlider() {
 
   let currentIndex = 0;
   let autoplay = null;
+  document.getElementById('unitSliderTrack')?.addEventListener('colorGalleryChanged',()=>{
+    const first=slides.findIndex(x=>x.style.display!=='none');
+    if(first>=0) mostrarSlide(first);
+  });
 
   function mostrarSlide(index) {
 
-    if (index < 0) {
-      index = slides.length - 1;
-    }
-
-    if (index >= slides.length) {
-      index = 0;
-    }
+    const disponibles=slides.map((slide,i)=>slide.style.display==='none'?-1:i).filter(i=>i>=0);
+    if (!disponibles.length) return;
+    if (!disponibles.includes(index)) index=disponibles[0];
 
     currentIndex = index;
 
@@ -108,7 +252,7 @@ function configurarSlider() {
 
     if (counter) {
       counter.textContent =
-        `${currentIndex + 1} / ${slides.length}`;
+        `${disponibles.indexOf(currentIndex)+1} / ${disponibles.length}`;
     }
 
     thumbnails[currentIndex]
@@ -131,15 +275,13 @@ function configurarSlider() {
   }
 
   function siguiente() {
-    mostrarSlide(
-      currentIndex + 1
-    );
+    const disponibles=slides.map((x,i)=>x.style.display==='none'?-1:i).filter(i=>i>=0);
+    mostrarSlide(disponibles[(disponibles.indexOf(currentIndex)+1)%disponibles.length]);
   }
 
   function anterior() {
-    mostrarSlide(
-      currentIndex - 1
-    );
+    const disponibles=slides.map((x,i)=>x.style.display==='none'?-1:i).filter(i=>i>=0);
+    mostrarSlide(disponibles[(disponibles.indexOf(currentIndex)-1+disponibles.length)%disponibles.length]);
   }
 
   function iniciarAutoplay() {
@@ -320,15 +462,30 @@ function configurarZoom() {
       'unitZoomNext'
     );
 
-  const images = Array.from(
-    document.querySelectorAll(
-      '.unit-slide-image'
-    )
-  ).map(
-    image =>
-      image.dataset.fullImage
-      || image.src
+  // Mantener los índices originales; navegar solo las imágenes del color visible.
+  const slidesZoom = Array.from(
+    document.querySelectorAll('#unitSliderTrack .unit-slide')
   );
+  const images = slidesZoom.map(slide => {
+    const image = slide.querySelector('.unit-slide-image');
+    return image ? (image.dataset.fullImage || image.src) : '';
+  });
+  function indicesZoomDisponibles() {
+    return slidesZoom
+      .map((slide, index) => (
+        slide.style.display === 'none' || !images[index] ? -1 : index
+      ))
+      .filter(index => index >= 0);
+  }
+  function moverZoom(paso) {
+    const disponibles = indicesZoomDisponibles();
+    if (!disponibles.length) return;
+    const posicion = disponibles.indexOf(currentZoomIndex);
+    const siguiente = posicion === -1
+      ? 0
+      : (posicion + paso + disponibles.length) % disponibles.length;
+    mostrarImagen(disponibles[siguiente]);
+  }
 
   if (
     !modal
@@ -341,15 +498,9 @@ function configurarZoom() {
   let currentZoomIndex = 0;
 
   function mostrarImagen(index) {
-
-    if (index < 0) {
-      index = images.length - 1;
-    }
-
-    if (index >= images.length) {
-      index = 0;
-    }
-
+    const disponibles = indicesZoomDisponibles();
+    if (!disponibles.length) return;
+    if (!disponibles.includes(index)) index = disponibles[0];
     currentZoomIndex = index;
 
     zoomImage.src =
@@ -446,9 +597,7 @@ function configurarZoom() {
     'click',
     () => {
 
-      mostrarImagen(
-        currentZoomIndex - 1
-      );
+      moverZoom(-1);
     }
   );
 
@@ -456,9 +605,7 @@ function configurarZoom() {
     'click',
     () => {
 
-      mostrarImagen(
-        currentZoomIndex + 1
-      );
+      moverZoom(1);
     }
   );
 
@@ -570,16 +717,20 @@ function configurarZoom() {
       }
 
       if (event.key === 'ArrowLeft') {
-        mostrarImagen(
-          currentZoomIndex - 1
-        );
+        moverZoom(-1);
       }
 
       if (event.key === 'ArrowRight') {
-        mostrarImagen(
-          currentZoomIndex + 1
-        );
+        moverZoom(1);
       }
+    }
+  );
+
+  // Mantener el zoom sincronizado si cambia el color seleccionado.
+  document.getElementById('unitSliderTrack')?.addEventListener(
+    'colorGalleryChanged',
+    () => {
+      if (modal.classList.contains('active')) mostrarImagen(currentZoomIndex);
     }
   );
 
@@ -889,7 +1040,416 @@ function actualizarContadorDetalle() {
  * Configura el botón de agregar al carrito
  * desde el detalle de la unidad.
  */
+
 function configurarAgregarCarrito(
+  unidad
+) {
+
+  const button =
+    document.getElementById(
+      'btnAddDetailCart'
+    );
+
+  const quantityInput =
+    document.getElementById(
+      'detailQuantity'
+    );
+
+  if (
+    !button
+    || !quantityInput
+  ) {
+    return;
+  }
+
+  button.addEventListener(
+    'click',
+    () => {
+
+      const idcliente =
+        getPortalClientIdDetalle();
+
+      if (idcliente <= 0) {
+
+        mostrarMensajeDetalle(
+          'warning',
+          'Inicia sesión',
+          'Debes iniciar sesión para agregar unidades.'
+        ).then(() => {
+
+          window.location.href =
+            `${base_url}/orders/login`;
+        });
+
+        return;
+      }
+
+
+      let quantity =
+        parseInt(
+          quantityInput.value,
+          10
+        );
+
+      if (
+        !Number.isInteger(quantity)
+        || quantity < 1
+      ) {
+
+        quantity = 1;
+      }
+
+
+      const context =
+        getDetalleContext();
+
+
+      /*
+       * ==========================================
+       * EDITANDO PEDIDO EXISTENTE
+       * ==========================================
+       */
+
+      if (
+        context.esEdicion
+      ) {
+
+        agregarDesdeDetalleAPedidoEdicion(
+          unidad,
+          quantity,
+          context.pedido
+        );
+
+        return;
+      }
+
+
+      /*
+       * ==========================================
+       * CARRITO NORMAL
+       * ==========================================
+       */
+
+      agregarDesdeDetalleCarritoNormal(
+        unidad,
+        quantity
+      );
+
+    }
+  );
+}
+
+
+
+function agregarDesdeDetalleCarritoNormal(
+  unidad,
+  quantity
+) {
+
+  const cart =
+    obtenerCarritoDetalle();
+
+  const existing =
+    cart.find(
+      item =>
+        Number(
+          item.idunidad
+          || item.id
+        )
+        === Number(
+          unidad.idunidad
+          || unidad.id
+        ) && Number(item.idunidad_color || 0) === Number(document.getElementById("unidadColorSelect")?.value || 0)
+    );
+
+
+  if (existing) {
+
+    // Recuperar el fondo únicamente si el artículo anterior no lo tenía.
+    if (existing.fondo_publicidad === undefined || existing.fondo_publicidad === null) {
+      existing.fondo_publicidad = Number(unidad.fondo_publicidad ?? 0);
+    }
+
+    existing.qty =
+      Math.max(
+        1,
+        Number(
+          existing.qty || 1
+        )
+      )
+      + quantity;
+
+  } else {
+
+    cart.push(
+      construirItemDetalle(
+        unidad,
+        quantity
+      )
+    );
+  }
+
+
+  const guardado =
+    guardarCarritoDetalle(
+      cart
+    );
+
+  if (!guardado) {
+    return;
+  }
+
+
+  mostrarMensajeDetalle(
+    'success',
+    'Unidad agregada',
+    `${quantity} ${
+      quantity === 1
+        ? 'unidad fue agregada'
+        : 'unidades fueron agregadas'
+    } al carrito.`,
+    {
+      showCancelButton: true,
+      confirmButtonText:
+        'Ver carrito',
+      cancelButtonText:
+        'Continuar consultando'
+    }
+  ).then(
+    result => {
+
+      if (
+        result.isConfirmed
+      ) {
+
+        window.location.href =
+          `${base_url}/orders/carrito`;
+      }
+    }
+  );
+}
+
+
+function agregarDesdeDetalleAPedidoEdicion(
+  unidad,
+  quantity,
+  clavePedido
+) {
+
+  const items =
+    obtenerPedidoEdicionDetalle(
+      clavePedido
+    );
+
+  const existing =
+    items.find(
+      item =>
+        Number(
+          item.idunidad
+          || item.id
+        )
+        === Number(
+          unidad.idunidad
+          || unidad.id
+        ) && Number(item.idunidad_color || 0) === Number(document.getElementById("unidadColorSelect")?.value || 0)
+    );
+
+
+  if (existing) {
+
+    existing.qty =
+      Math.max(
+        1,
+        Number(
+          existing.qty || 1
+        )
+      )
+      + quantity;
+
+  } else {
+
+    const nuevo =
+      construirItemDetalle(
+        unidad,
+        quantity
+      );
+
+    nuevo.idpedido_detalle = 0;
+
+    nuevo.es_nuevo = true;
+
+    items.push(nuevo);
+  }
+
+
+  const guardado =
+    guardarPedidoEdicionDetalle(
+      clavePedido,
+      items
+    );
+
+  if (!guardado) {
+
+    mostrarMensajeDetalle(
+      'error',
+      'No fue posible agregar',
+      'No fue posible agregar la unidad al pedido en edición.'
+    );
+
+    return;
+  }
+
+
+  mostrarMensajeDetalle(
+    'success',
+    'Unidad agregada al pedido',
+    `${quantity} ${
+      quantity === 1
+        ? 'unidad fue agregada'
+        : 'unidades fueron agregadas'
+    } al pedido que estás editando.`,
+    {
+      showCancelButton: true,
+      confirmButtonText:
+        'Volver al pedido',
+      cancelButtonText:
+        'Seguir consultando'
+    }
+  ).then(
+    result => {
+
+      if (
+        result.isConfirmed
+      ) {
+
+        window.location.href =
+          `${base_url}/orders/editarpedido/${encodeURIComponent(
+            clavePedido
+          )}`;
+      }
+    }
+  );
+}
+
+
+
+function construirItemDetalle(
+  unidad,
+  quantity
+) {
+
+  return {
+
+    id:
+      Number(
+        unidad.id
+        || unidad.idunidad
+      ),
+
+    idunidad_color: Number(document.getElementById("unidadColorSelect")?.value || 0),
+    nombre_color: document.getElementById("unidadColorSelect")?.selectedOptions?.[0]?.dataset?.name || "",
+    idunidad:
+      Number(
+        unidad.idunidad
+        || unidad.id
+      ),
+
+    modelo:
+      String(
+        unidad.modelo || ''
+      ),
+
+    clave_modelo:
+      String(
+        unidad.clave_modelo || ''
+      ),
+
+    nombre:
+      String(
+        unidad.nombre || ''
+      ),
+
+    version:
+      String(
+        unidad.version || ''
+      ),
+
+    marca:
+      String(
+        unidad.marca || ''
+      ),
+
+    anio:
+      Number(
+        unidad.anio || 0
+      ),
+
+    motor:
+      String(
+        unidad.motor || ''
+      ),
+
+    stock:
+      Number(
+        unidad.stock || 0
+      ),
+
+    cat:
+      String(
+        unidad.modelo
+        || 'unidad'
+      ).toLowerCase(),
+
+    precio:
+      Number(
+        unidad.precio
+        || unidad.precio_dealer
+        || 0
+      ),
+
+    precio_dealer:
+      Number(
+        unidad.precio_dealer
+        || unidad.precio
+        || 0
+      ),
+
+    // El fondo viene del catálogo WMS y ya incluye IVA.
+    fondo_publicidad: Number(unidad.fondo_publicidad ?? 0),
+
+    img:
+      String(
+        document.querySelector('#unitSliderTrack .unit-slide.active img')?.src
+        || unidad.img
+        || unidad.imagen_caratula
+        || ''
+      ),
+
+    desc:
+      String(
+        unidad.desc
+        || unidad.descripcion
+        || ''
+      ),
+
+    qty:
+      Math.max(
+        1,
+        Number(quantity || 1)
+      ),
+
+    tipo_entrega: '',
+
+    idsucursal_entrega: null,
+
+    direccion_entrega: ''
+  };
+}
+
+
+
+
+function configurarAgregarCarritoOLD(
   unidad
 ) {
 
@@ -938,20 +1498,6 @@ function configurarAgregarCarrito(
       /*
        * Validar disponibilidad.
        */
-      if (
-        Number(
-          unidad.stock || 0
-        ) <= 0
-      ) {
-
-        mostrarMensajeDetalle(
-          'warning',
-          'Sin disponibilidad',
-          'Esta unidad no cuenta con disponibilidad actualmente.'
-        );
-
-        return;
-      }
 
       let quantity =
         parseInt(
@@ -984,10 +1530,14 @@ function configurarAgregarCarrito(
             === Number(
               unidad.idunidad
               || unidad.id
-            )
+            ) && Number(item.idunidad_color || 0) === Number(document.getElementById("unidadColorSelect")?.value || 0)
         );
 
       if (existing) {
+
+        if (existing.fondo_publicidad === undefined || existing.fondo_publicidad === null) {
+          existing.fondo_publicidad = Number(unidad.fondo_publicidad ?? 0);
+        }
 
         existing.qty =
           Math.max(
@@ -1063,16 +1613,18 @@ function configurarAgregarCarrito(
           precio:
             Number(
               unidad.precio
-              || unidad.precio_estimado
+              || unidad.precio_dealer
               || 0
             ),
 
-          precio_estimado:
+          precio_dealer:
             Number(
-              unidad.precio_estimado
+              unidad.precio_dealer
               || unidad.precio
               || 0
             ),
+
+          fondo_publicidad: Number(unidad.fondo_publicidad ?? 0),
 
           img:
             String(
@@ -1176,4 +1728,26 @@ function mostrarMensajeDetalle(
   return Promise.resolve({
     isConfirmed: false
   });
+}
+// 2026-11-02: Las imágenes ya están en DOM; cambiar color no realiza solicitudes HTTP.
+function configurarColoresDetalle() {
+  const selector=document.getElementById('unidadColorSelect');
+  if (!selector) return;
+  const slides=[...document.querySelectorAll('#unitSliderTrack .unit-slide')];
+  const thumbs=[...document.querySelectorAll('#unitThumbnails .unit-thumbnail')];
+  const actualizar=()=>{
+    const color=Number(selector.value||0);
+    const propios=slides.filter(x=>Number(x.dataset.colorId||0)===color);
+    const visibles=propios.length ? propios : slides.filter(x=>Number(x.dataset.colorId||0)===0);
+    slides.forEach((x)=>{x.style.display=visibles.includes(x)?'':'none';x.classList.toggle('active',x===visibles[0]);});
+    thumbs.forEach((x)=>{const i=Number(x.dataset.slideIndex||0);x.style.display=visibles.includes(slides[i])?'':'none';x.classList.toggle('active',slides[i]===visibles[0]);});
+    document.querySelector('#unitSliderTrack')?.dispatchEvent(new CustomEvent('colorGalleryChanged',{bubbles:true}));
+    const counter=document.getElementById('unitSliderCounter');if(counter)counter.textContent=visibles.length?'1 / '+visibles.length:'0 / 0';
+    // Precargar miniaturas de las demás variantes para un cambio visual rápido.
+  };
+  selector.addEventListener('change',actualizar);
+  actualizar();
+  const primeras=new Map();
+  slides.forEach(x=>{const key=Number(x.dataset.colorId||0);if(!primeras.has(key))primeras.set(key,x);});
+  primeras.forEach(x=>{const img=x.querySelector('img');if(img?.src){const preload=new Image();preload.src=img.src;}});
 }

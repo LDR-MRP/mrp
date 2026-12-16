@@ -1,9 +1,45 @@
 <?php
 
 headerOrders($data);
+?>
+<style>
+.orders-color-reference-notice{display:flex;align-items:flex-start;gap:9px;padding:10px 12px;margin-top:10px;border:1px solid #f3d68c;border-left:3px solid #e9a73d;border-radius:9px;background:#fffaf0;color:#775320;font-size:12px;line-height:1.5}
+.orders-color-reference-notice i{color:#c08b22;font-size:17px;line-height:1.2;flex:none;margin-top:1px}
+.orders-color-reference-notice span{display:block}
+.orders-color-empty{display:flex;gap:16px;align-items:flex-start;padding:20px 22px;border:1px solid #e8c889;border-left:4px solid #d6a341;border-radius:14px;background:linear-gradient(115deg,#fff9e9,#fffdf7);color:#634c20;box-shadow:0 6px 18px rgba(122,93,33,.05);margin:16px 0}
+.orders-color-empty__icon{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:12px;background:#fff0c7;color:#a06d0b;font-size:24px}
+.orders-color-empty__content strong{display:block;font-size:15px;margin:1px 0 6px}
+.orders-color-empty__content p{margin:0 0 10px;line-height:1.55;font-size:13px;color:#765f35}
+.orders-color-empty__hint{font-size:12px;font-weight:600;color:#986b1d}
+@media(max-width:575px){.orders-color-empty{padding:16px;gap:12px}.orders-color-empty__icon{width:40px;height:40px;font-size:20px}}
+</style>
+<?php
+
+
+
+
+
+$modo =$_GET['modo'] ?? '';
+
+$pedidoEdicion =$_GET['pedido'] ?? '';
+
+$urlCatalogo = base_url() . '/orders/home';
+
+if ($modo === 'editar' && !empty($pedidoEdicion)) {
+
+    $urlCatalogo .='?modo=editar&pedido='. rawurlencode($pedidoEdicion);
+}
+
+$urlCatalogo .='#catalogo';
+
+
 
 $unidad = $data['unidad'] ?? null;
 $imagenes = $data['imagenes'] ?? [];
+$colores = $data['colores'] ?? [];
+
+
+// dep($imagenes);
 
 function construirRutaImagenUnidad(
     ?string $ruta
@@ -36,13 +72,13 @@ function construirRutaImagenUnidad(
         <!-- NAVEGACIÓN -->
         <nav class="unit-breadcrumb" aria-label="Navegación">
 
-            <a href="<?= base_url(); ?>/orders/home">
+            <a href="<?= $urlCatalogo ?>">
                 Inicio
             </a>
 
             <span>/</span>
 
-            <a href="<?= base_url(); ?>/orders/home#catalogo">
+            <a href="<?= $urlCatalogo ?>">
                 Catálogo
             </a>
 
@@ -100,6 +136,33 @@ function construirRutaImagenUnidad(
                 =========================================== -->
 
                 <div class="unit-gallery">
+                <?php if (!empty($colores)): ?>
+                <div class="unit-color-panel">
+                  <label for="unidadColorSelect" class="form-label fw-semibold">Color de la unidad</label>
+                  <select id="unidadColorSelect" class="form-select unit-color-select" required>
+                    
+                    <?php foreach ($colores as $c): ?>
+                    <option value="<?= (int)$c['idunidad_color'] ?>" data-name="<?= htmlspecialchars($c['nombre_color'], ENT_QUOTES, 'UTF-8') ?>"
+                     <?= (int)($c['es_predeterminado'] ?? 0) === 1 || (!array_filter($colores, static fn($color) => (int)($color['es_predeterminado'] ?? 0) === 1) && $c === reset($colores)) ? 'selected' : '' ?>><?= htmlspecialchars($c['nombre_color'], ENT_QUOTES, 'UTF-8') ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                  <small class="unit-color-help">Las fotografías cambian al seleccionar un color.</small>
+                  <div class="orders-color-reference-notice" role="note">
+                    <i class="ri-error-warning-line" aria-hidden="true"></i>
+                    <span>Imágenes de referencia, alusivas únicamente al color.</span>
+                  </div>
+                </div>
+                <?php else: ?>
+                <div class="orders-color-empty" role="status" aria-live="polite">
+  <span class="orders-color-empty__icon"><i class="ri-palette-line" aria-hidden="true"></i></span>
+  <div class="orders-color-empty__content">
+    <strong>Colores temporalmente no disponibles</strong>
+    <p>Esta unidad todavía no tiene colores configurados. Para garantizar que tu pedido incluya la versión correcta, no es posible agregarla al carrito por el momento.</p>
+    <span class="orders-color-empty__hint"><i class="ri-information-line me-1" aria-hidden="true"></i>Consulta con tu asesor comercial para conocer la disponibilidad.</span>
+  </div>
+</div>
+                <?php endif; ?>
+
 
                     <div class="unit-slider" id="unitSlider">
 
@@ -117,7 +180,7 @@ function construirRutaImagenUnidad(
                                         );
                                     ?>
 
-                                    <article class="unit-slide <?= $index === 0
+                                    <article data-color-id="<?= (int)($imagen['idunidad_color'] ?? 0) ?>" class="unit-slide <?= $index === 0
                                         ? 'active'
                                         : ''; ?>" data-index="<?= $index; ?>">
 
@@ -221,7 +284,7 @@ function construirRutaImagenUnidad(
                                     );
                                 ?>
 
-                                <button type="button" class="unit-thumbnail <?= $index === 0
+                                <button type="button" data-color-id="<?= (int)($imagen['idunidad_color'] ?? 0) ?>" class="unit-thumbnail <?= $index === 0
                                     ? 'active'
                                     : ''; ?>" data-slide-index="<?= $index; ?>"
                                     aria-label="Mostrar imagen <?= $index + 1; ?>">
@@ -268,16 +331,6 @@ function construirRutaImagenUnidad(
 
                             <?php endif; ?>
 
-                            <?php if (!empty($unidad['anio'])): ?>
-
-                                <span class="unit-year-tag">
-                                    Modelo <?= intval(
-                                        $unidad['anio']
-                                    ); ?>
-                                </span>
-
-                            <?php endif; ?>
-
                         </div>
 
                         <h1>
@@ -303,32 +356,26 @@ function construirRutaImagenUnidad(
                     </div>
 
 
-                    <div class="unit-price-block">
-
-                        <span>
-                            Precio estimado
-                        </span>
-
-                        <strong>
-                            $<?= number_format(
-                                floatval(
-                                    $unidad['precio_estimado']
-                                ),
-                                2,
-                                '.',
-                                ','
-                            ); ?> MXN
+                    <div class="unit-price-block orders-detail-tax-price">
+                        <span class="orders-detail-tax-price__label">Precio de venta</span>
+                        <strong class="orders-detail-tax-price__amount">
+                            $<?= number_format((float) $unidad['precio_dealer'], 2, '.', ','); ?> MXN
                         </strong>
-
-                        <small>
-                            Precio sujeto a disponibilidad,
-                            condiciones comerciales e impuestos aplicables.
+                        <span class="orders-detail-tax-price__included">
+                            <i class="ri-checkbox-circle-line" aria-hidden="true"></i>
+                            IVA (16 %) incluido
+                        </span>
+                        <small class="orders-detail-tax-price__base">
+                            Precio antes de IVA:
+                            $<?= number_format(round((float) $unidad['precio_dealer'] / 1.16, 2), 2, '.', ','); ?> MXN
                         </small>
-
+                        <small class="orders-detail-tax-price__note">Precio sujeto a disponibilidad y condiciones comerciales.</small>
                     </div>
 
 
                     <!-- DISPONIBILIDAD -->
+
+                    <!--
 
                     <div class="unit-availability <?= intval(
                         $unidad['stock']
@@ -376,7 +423,7 @@ function construirRutaImagenUnidad(
 
                         </div>
 
-                    </div>
+                    </div>-->
 
 
                     <!-- DATOS PRINCIPALES -->
@@ -386,7 +433,7 @@ function construirRutaImagenUnidad(
                         <div>
 
                             <span>
-                                Marca
+                                Segmento
                             </span>
 
                             <strong>
@@ -413,20 +460,6 @@ function construirRutaImagenUnidad(
                                     ENT_QUOTES,
                                     'UTF-8'
                                 ); ?>
-                            </strong>
-
-                        </div>
-
-                        <div>
-
-                            <span>
-                                Año
-                            </span>
-
-                            <strong>
-                                <?= !empty($unidad['anio'])
-                                    ? intval($unidad['anio'])
-                                    : 'No especificado'; ?>
                             </strong>
 
                         </div>
@@ -482,7 +515,7 @@ function construirRutaImagenUnidad(
 
                             </div>
 
-                            <button type="button" class="btn btn-primary unit-add-cart" id="btnAddDetailCart">
+                            <button type="button" class="btn btn-primary unit-add-cart" id="btnAddDetailCart" <?= empty($colores) ? 'disabled title="Sin colores disponibles"' : '' ?>>
 
                                 Agregar al carrito
                             </button>
@@ -565,7 +598,7 @@ function construirRutaImagenUnidad(
                         </div>
 
                         <div>
-                            <span>Marca</span>
+                            <span>Segmento</span>
 
                             <strong>
                                 <?= htmlspecialchars(
@@ -604,16 +637,6 @@ function construirRutaImagenUnidad(
                         </div>
 
                         <div>
-                            <span>Año</span>
-
-                            <strong>
-                                <?= !empty($unidad['anio'])
-                                    ? intval($unidad['anio'])
-                                    : 'No especificado'; ?>
-                            </strong>
-                        </div>
-
-                        <div>
                             <span>Motor</span>
 
                             <strong>
@@ -626,7 +649,7 @@ function construirRutaImagenUnidad(
                             </strong>
                         </div>
 
-                        <div>
+                        <!-- <div>
                             <span>Disponibilidad registrada</span>
 
                             <strong>
@@ -635,21 +658,22 @@ function construirRutaImagenUnidad(
                                 ); ?>
                                 unidades
                             </strong>
-                        </div>
+                        </div> -->
 
                         <div>
-                            <span>Precio estimado</span>
+                            <span>Precio</span>
 
                             <strong>
                                 $<?= number_format(
                                     floatval(
-                                        $unidad['precio_estimado']
+                                        $unidad['precio_dealer']
                                     ),
                                     2,
                                     '.',
                                     ','
                                 ); ?> MXN
                             </strong>
+                            <small class="orders-spec-tax-note">IVA (16 %) incluido</small>
                         </div>
 
                     </div>
@@ -717,6 +741,7 @@ function construirRutaImagenUnidad(
                 'idunidad' => intval(
                     $unidad['idunidad']
                 ),
+                'colores' => $colores,
                 'modelo' =>
                     $unidad['modelo'],
                 'clave_modelo' =>
@@ -739,11 +764,12 @@ function construirRutaImagenUnidad(
                     ),
                 'precio' =>
                     floatval(
-                        $unidad['precio_estimado']
+                        $unidad['precio_dealer']
                     ),
-                'precio_estimado' =>
+                'fondo_publicidad' => (float)($unidad['fondo_publicidad'] ?? 0),
+                'precio_dealer' =>
                     floatval(
-                        $unidad['precio_estimado']
+                        $unidad['precio_dealer']
                     ),
                 'img' =>
                     !empty($imagenes)

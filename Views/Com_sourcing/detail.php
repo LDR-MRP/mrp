@@ -28,7 +28,8 @@
                                 </p>
                             </div>
                         </div>
-                        <div class="text-end">
+                        <div class="text-end d-flex align-items-center gap-2 justify-content-end">
+                            <div id="event-doc-actions"></div>
                             <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-3 py-2 fs-11" id="lbl-status-header">ABIERTO</span>
                         </div>
                     </div>
@@ -126,6 +127,17 @@
                                     </div>
                                 </div>
 
+                                <!-- Estado: Sin cotización (precio forzado a 0, sin PDF obligatorio) -->
+                                <div class="mb-3 p-2 rounded-2 border border-dashed border-warning bg-warning-subtle bg-opacity-10">
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" id="check-sin-cotizacion">
+                                        <label class="form-check-label text-warning fw-bold fs-11 text-uppercase" for="check-sin-cotizacion">
+                                            <i class="ri-close-circle-line me-1"></i> Sin Cotización (No disponible)
+                                        </label>
+                                    </div>
+                                    <small class="text-muted d-block mt-1 fs-10">El proveedor no puede suministrar. El precio se registrará en $0.00 y no se exigirá PDF.</small>
+                                </div>
+
                                 <div class="mb-3">
                                     <label class="form-label fs-11 text-uppercase fw-bold text-muted">Cotización PDF (Obligatorio)</label>
                                     <input type="file" class="form-control border-light shadow-sm" id="file-pdf" name="cotizacion_pdf" accept="application/pdf" required>
@@ -162,10 +174,20 @@
                             <h6 class="card-title mb-0 flex-grow-1 fw-bold text-uppercase fs-11 text-muted ls-1">
                                 <i class="ri-layout-grid-line me-1"></i> Análisis de Propuestas
                             </h6>
-                            <div class="flex-shrink-0 text-muted fs-11 text-uppercase fw-medium">
-                                Presupuesto Objetivo: 
-                                <b class="text-body fs-14" id="lbl-target-price">$0.00</b> 
-                                <span class="badge bg-light text-muted border border-light-subtle ms-1">Neto</span> <!-- Etiqueta de claridad -->
+                            <div class="flex-shrink-0 d-flex align-items-center gap-2">
+                                <div class="input-group input-group-sm" style="width: 130px;">
+                                    <span class="input-group-text bg-light border-light-subtle fs-10 text-uppercase fw-bold">Vista</span>
+                                    <select class="form-select border-light-subtle fs-11" id="sel-view-currency">
+                                        <option value="MXN">MXN</option>
+                                        <option value="USD">USD</option>
+                                    </select>
+                                </div>
+                                <span class="text-muted fs-10" id="lbl-view-tc" title="Tipo de cambio global USD/MXN"></span>
+                                <div class="text-muted fs-11 text-uppercase fw-medium">
+                                    Presupuesto Objetivo:
+                                    <b class="text-body fs-14" id="lbl-target-price">$0.00</b>
+                                    <span class="badge bg-light text-muted border border-light-subtle ms-1" id="lbl-target-tag">Neto</span>
+                                </div>
                             </div>
                         </div>
                         <div class="card-body">

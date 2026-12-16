@@ -9,7 +9,13 @@ class Lgs_planeaciones extends Controllers
     public function __construct()
     {
         parent::__construct();
-        session_start();
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (empty($_SESSION['login'])) {
+            header('Location: ' . base_url() . '/login');
+            die();
+        }
         $this->service = new Lgs_planeacionesService();
     }
 
@@ -54,7 +60,8 @@ class Lgs_planeaciones extends Controllers
     public function getEnviosDisponibles(): void
     {
         try {
-            $data = $this->service->getEnviosDisponibles();
+            $idPlaneacion = intval($_GET['id_planeacion'] ?? 0);
+            $data = $this->service->getEnviosDisponibles($idPlaneacion);
             echo $this->successResponse($data, "Listado de envíos disponibles obtenido");
         } catch (Exception $e) {
             echo $this->errorResponse($e->getMessage(), 500);
@@ -70,7 +77,7 @@ class Lgs_planeaciones extends Controllers
         try {
             $userId = $_SESSION['idUser'] ?? 1;
             
-            $descripcion = $_POST['descripcion'] ?? '';
+            $descripcion = $_POST['titulo'] ?? '';
             // envios_ids debería venir como un array desde el frontend
             $enviosIdsStr = $_POST['envios_ids'] ?? ''; 
             $enviosIds = !empty($enviosIdsStr) ? explode(',', $enviosIdsStr) : [];
@@ -83,9 +90,15 @@ class Lgs_planeaciones extends Controllers
                 'obs_operador' => $_POST['obs_operador'] ?? ''
             ];
 
-            $idPlan = $this->service->createPlaneacion($data, $enviosIds, $userId);
-            
-            echo $this->successResponse(['id_planeacion' => $idPlan], "Planeación enviada a aprobación exitosamente.");
+            $idPlanRequest = intval($_POST['id_planeacion'] ?? 0);
+
+            if ($idPlanRequest > 0) {
+                $this->service->updatePlaneacion($idPlanRequest, $data, $enviosIds, $userId);
+                echo $this->successResponse(['id_planeacion' => $idPlanRequest], "Planeación actualizada exitosamente.");
+            } else {
+                $idPlan = $this->service->createPlaneacion($data, $enviosIds, $userId);
+                echo $this->successResponse(['id_planeacion' => $idPlan], "Planeación enviada a aprobación exitosamente.");
+            }
 
         } catch (Exception $e) {
             echo $this->errorResponse($e->getMessage(), 500);
@@ -114,14 +127,17 @@ class Lgs_planeaciones extends Controllers
     {
         try {
             $userId = $_SESSION['idUser'] ?? 1;
+            $userName = $_SESSION['userData']['nombres'] ?? 'Usuario Logística';
             $idPlaneacion = intval($_POST['id_planeacion'] ?? 0);
+            $motivoSelect = trim($_POST['motivo_select'] ?? 'Reajuste operativo');
+            $motivoDetalle = trim($_POST['motivo_detalle'] ?? '');
 
             if ($idPlaneacion <= 0) {
                 throw new Exception("ID de planeación no válido.");
             }
 
-            $this->service->reabrirPlaneacion($idPlaneacion, $userId);
-            echo $this->successResponse(null, "Planeación y sus envíos reabiertos con éxito.");
+            $this->service->reabrirPlaneacion($idPlaneacion, $motivoSelect, $motivoDetalle, $userId, $userName);
+            echo $this->successResponse(null, "Solicitud de reapertura enviada a Aprobaciones exitosamente. Se ha notificado al usuario autorizador.");
         } catch (Exception $e) {
             echo $this->errorResponse($e->getMessage(), 500);
         }

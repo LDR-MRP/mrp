@@ -1,6 +1,6 @@
 <?php
-//const BASE_URL = "http://mrp.com";
-const BASE_URL ="http://pruebasmrp.ldrhumanresources.com";
+// const BASE_URL = "http://mrp.com";
+ const BASE_URL ="http://pruebasmrp.ldrhumanresources.com";
 //Zona horaria
 date_default_timezone_set('America/Mexico_City');
 
@@ -13,8 +13,8 @@ date_default_timezone_set('America/Mexico_City');
 // const DB_CHARSET = "utf8";
 
 
-
 const DB_HOST = "localhost";
+const DB_PORT = 3307;
 const DB_NAME = "u546825723_dbmrp";
 const DB_USER = "u546825723_mrpuser";
 const DB_PASSWORD = "L=9xlH6~e";
@@ -27,6 +27,7 @@ const ENVIRONMENT = 0;
 const API_URL = "/api/v1";
 const JWT_SECRET = "kgIO9A1mT1CZU+QTKjLjFXrYE2wuogGEHyqoK0Z/t/8=";
 const JWT_SECRET_RRHH = "mi_super_secret_ultra_seguro_123456789";
+const PED_COMERCIAL_NOTIFICACION_EMAIL="nora.segura@ldrsolutions.com.mx";
 
 const SPD = ".";
 const SPM = ",";
@@ -56,8 +57,7 @@ const NOMBRE_REMITENTE = "LDR - SOLUTIONS";
 const EMAIL_REMITENTE = "carlosbunti97@gmail.com";
 const NOMBRE_EMPESA = "LDR - SOLUTIONS";
 const WEB_EMPRESA = "https://www.ldrsolutions.mx/";
-// Google Maps API Key
-const GOOGLE_MAPS_API_KEY = "";
+
 
 const SHAREDHASH = "ldrsolutions";
 
@@ -98,6 +98,11 @@ const MICONCEPTOSMOVIMIENTOS = 23;
 const MIKARDEX = 24;
 const MILOTESPEDIMENTOS = 25;
 const MIMULTIALMACENES = 26;
+const MIUNIDADES = 83; // Inventario > Unidades por año modelo (Inv_unidades)
+const MIINVDISTRIBUIDORES = 85; // Inventario > Retail de distribuidores (Inv_invdistribuidores)
+const MICOLORESUNIDAD = 86; // Inventario > Catálogos > Colores de unidad (Inv_coloresunidad)
+const MICOBRANZAUNIDADES = 87; // Inventario > Cobranza de unidades (Inv_cobranzaunidades)
+const MIORDENDELIVERY = 88; // Inventario > Order delivery plan (Inv_orderdelivery)
 const MIMONEDAS = 70;
 const MIASIGNACIONESINV = 71;
 const MIREPORTES = 72;
@@ -107,11 +112,49 @@ const MIZONAS = 68;
 const MIUBICACIONES = 69;
 const MIPICKING = 74;
 const MICAPTURAVIN = 65;
+const MIGLOSARIOVIN = 207; // Parámetros del glosario VIN (botón en Captura vin)
 const MITIPOCAMBIOMONEDA = 66;
-const MIRECEPCION = 64;
+const MIRECEPCION = 64; // Inventario > Recepciones (órdenes de compra, Inv_recepcion)
+const MIMPCONTENEDORES = 89; // Importaciones > Recepción de contenedores (Imp_contenedores)
 const MIDESCUENTOS = 63;
 const MITRASLADOS = 75;
 const MIOPTRASLADOS = 76;
+
+//Submodulos Ingeniería (vehículos)
+const ING_MODELOS = 77;
+const ING_MOTORES = 78;
+const ING_TRANSMISIONES = 79;
+const ING_CERTIFICACIONES = 80;
+const ING_ESPECIFICACIONES = 81;
+const ING_CONFIGURACIONES = 82;
+const ING_JURIDICO = 84; // Perfil Jurídico: solo carga de certificaciones
+
+//Submodulos Logistica
+const LGS_BANDEJA = 150;
+const LGS_COSTOS = 151;
+const LGS_MADRINAS = 152;
+const LGS_CHOFERES = 153;
+const LGS_PLATAFORMAS = 154;
+const LGS_ENVIOS = 155;
+const LGS_PLANEACIONES = 156;
+const LGS_APROBACIONES = 157;
+const LGS_EJECUCION = 158;
+const LGS_EVIDENCIAS = 159;
+const LGS_PANELRUTAS = 160;
+const LGS_INCIDENCIAS = 161;
+const LGS_GASTOSADICIONALES = 162;
+//Permisos por pestaña del modal "Configuración de productos" (Inv_inventario)
+const MICFG_MONEDA = 180;
+const MICFG_PRECIO = 181;
+const MICFG_FISCAL = 182;
+const MICFG_IMPUESTO = 183;
+const MICFG_LINEA = 184;
+const MICFG_UBICACIONES = 185;
+const MICFG_PROVEEDORES = 186;
+const MICFG_CANTIDADES = 187;
+const MICFG_PORTALWEB = 188;
+const MICFG_VINES = 189;
+const MICFG_FOTOSWEB = 190; // Pestaña "Fotos portal" (solo carátula y galería; perfil Marketing)
 
 //Submodulos Capacidad
 
@@ -122,15 +165,30 @@ const MCPLANTAS = 29;
 //Submodulos Proveedores
 const MPPROVEEDORES = 35;
 
-//Submodulos Clientes
-const MCCLIENTES = 39;
-const MCMARCAS = 40;
-const MCDEPARTAMENTOS = 41;
-const MCLI_GRUPOS = 42;
-const MCLI_PUESTOS = 43;
-const MCLI_CONTACTOS = 44;
-const MCLI_REGIONALES = 45;
-const MCLI_TIPOS_CLIENTES = 46;
+
+//Submodulos pedidos
+const MCLIENTES_CLIENTES = 36;
+const MCLIENTES_PEDIDOS = 37;
+const MCLIENTES_PROPUESTAS_COMERCIALES = 38;
+const MCLIENTES_AUTORIZACIONES = 39;
+const MCLIENTES_ASIGNACION_UNIDADES = 40;
+const MCLIENTES_BACKORDERS = 41;
+const MCLIENTES_FACTURAS = 42;
+const MCLIENTES_ENTREGAS = 43;
+const MCLIENTES_CANCELACIONES = 44;
+const MCLIENTES_DEVOLUCIONES = 45;
+const MCLIENTES_SEGUIMIENTO = 46;
+const MCLIENTES_REPORTES = 47;
+const MCLIENTES_BITACORA = 48;
+
+// Submódulos Departamentos
+const MCDEPARTAMENTOS = 200;
+const MCMARCAS = 201;
+const MCLI_GRUPOS = 202;
+const MCLI_PUESTOS = 203;
+const MCLI_CONTACTOS = 204;
+const MCLI_REGIONALES = 205;
+const MCLI_TIPOS_CLIENTES = 206;
 
 //Submodulos Compras
 const COM_COMPRAS = 50;
@@ -161,4 +219,8 @@ const COMPRAS_TESORERO = 58;
 
 
 const STATUS = array('Completo', 'Aprobado', 'Cancelado', 'Reembolsado', 'Pendiente', 'Entregado');
+
+// Configuración de subida de archivos
+const MAX_FILE_SIZE_MB = 5; // Tamaño máximo en MB antes de comprimir en ZIP
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // Tamaño máximo en bytes (20 MB)
 ?>

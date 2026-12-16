@@ -3,27 +3,31 @@
 	{
 		public function __construct()
 		{
-			// 1. Limpiar variables de sesión
-			session_start();
+			// 1. Limpiar variables de sesión local de MRP
+			if (session_status() === PHP_SESSION_NONE) {
+				session_start();
+			}
+			$_SESSION = [];
 			session_unset();
 
-			 // 2. IMPORTANTE: Crear la cookie que evita el re-login automático
-			// La seteamos por un tiempo razonable (ej. 12 horas)
-			setcookie('mrp_forced_logout', '1', [
-				'expires'  => time() + 43200, 
+			// 2. Borrar la cookie del token local del MRP (preservando la sesión de RRHH)
+			setcookie('mrp_token', '', [
+				'expires'  => time() - 3600,
 				'path'     => '/',
 				'domain'   => COOKIE_DOMAIN,
 				'secure'   => COOKIE_SECURE,
-				'httponly' => true,
+				'httponly' => false,
 				'samesite' => 'Lax'
 			]);
-
-			// 3. Borrar la cookie del token local del MRP
-			setcookie('mrp_token', '', time() - 3600, '/', COOKIE_DOMAIN);
+			if (COOKIE_DOMAIN !== '') {
+				setcookie('mrp_token', '', time() - 3600, '/');
+			}
+			unset($_COOKIE['mrp_token']);
 			
 			session_destroy();
-			header('location: '.base_url().'/login');
+			header('Location: ' . base_url() . '/login');
 			die();
 		}
 	}
- ?>
+
+

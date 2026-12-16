@@ -9,7 +9,13 @@ class Lgs_ejecucion extends Controllers
     public function __construct()
     {
         parent::__construct();
-        session_start();
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (empty($_SESSION['login'])) {
+            header('Location: ' . base_url() . '/login');
+            die();
+        }
         $this->service = new Lgs_ejecucionService();
     }
 
@@ -74,7 +80,10 @@ class Lgs_ejecucion extends Controllers
     public function getEnviosDespacho(): void
     {
         try {
-            $plantaId = ($_SESSION['userData']['idrol'] ?? 0) == 1 ? null : ($_SESSION['userData']['plantaid'] ?? null);
+            $userRole = (int)($_SESSION['userData']['idrol'] ?? 0);
+            $userPlantaId = (int)($_SESSION['userData']['plantaid'] ?? ($_SESSION['plantaid'] ?? 0));
+            // Si es Administrador (rol 1), ve todas las sedes; otros roles ven solo su planta asignada
+            $plantaId = ($userRole === 1) ? null : ($userPlantaId > 0 ? $userPlantaId : null);
             $data = $this->service->getEnviosDespacho($plantaId);
             echo json_encode($data, JSON_UNESCAPED_UNICODE);
             exit;
@@ -134,6 +143,30 @@ class Lgs_ejecucion extends Controllers
 
             $this->service->confirmarFechaRecoleccion($idEnvio, $fechaRecoleccion);
             echo $this->successResponse(null, "Fecha de recolección programada y unidades listas en área de entregas.");
+        } catch (Throwable $e) {
+            echo $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * POST: Confirma la recepción / cita previa con el cliente o distribuidor
+     * URL: {{base_url}}/Lgs_ejecucion/confirmarDestino
+     */
+    public function confirmarDestino(): void
+    {
+        try {
+            $userId = $_SESSION['idUser'] ?? 1;
+            $idEnvio = intval($_POST['id_envio'] ?? 0);
+            $contacto = trim($_POST['contacto'] ?? '');
+            $fechaCita = $_POST['fecha_cita'] ?? date('Y-m-d H:i:s');
+            $notas = trim($_POST['notas'] ?? '');
+
+            if ($idEnvio <= 0 || empty($contacto)) {
+                throw new Exception("El ID de envío y el nombre del contacto receptor son obligatorios.");
+            }
+
+            $this->service->confirmarCitaDestino($idEnvio, $contacto, $fechaCita, $notas, $userId);
+            echo $this->successResponse(null, "Confirmación de cita registrada. El envío ha sido habilitado para despacho.");
         } catch (Throwable $e) {
             echo $this->errorResponse($e->getMessage(), 500);
         }
@@ -224,24 +257,34 @@ class Lgs_ejecucion extends Controllers
             $idEnvio = intval($_POST['id_envio'] ?? 0);
             $idUnidad = intval($_POST['id_unidad'] ?? 0);
             $tipoChecklist = $_POST['tipo_checklist'] ?? '';
-            $vin = $_POST['vin'] ?? '';
+            $vin = trim($_POST['vin'] ?? '');
             $comentarios = $_POST['comentarios'] ?? '';
+
+            if (empty($vin) && $idUnidad > 0) {
+                $vin = $this->service->obtenerVinUnidad($idUnidad) ?: "VIN-{$idUnidad}";
+            }
 
             if ($idEnvio === 0 || $idUnidad === 0 || empty($tipoChecklist) || empty($vin)) {
                 throw new Exception("Parámetros incompletos para guardar el checklist.");
             }
 
-            // Sanitizar archivos cargados
+            // Soporte para Carga Masiva mediante archivo ZIP
+            $zipFile = null;
+            if (isset($_FILES['archivo_zip']) && $_FILES['archivo_zip']['error'] === UPLOAD_ERR_OK) {
+                $zipFile = $_FILES['archivo_zip'];
+            }
+
+            // Sanitizar archivos cargados individuales
             $fotos = [];
             if (!empty($_FILES)) {
                 foreach ($_FILES as $key => $file) {
-                    if ($file['error'] === UPLOAD_ERR_OK) {
+                    if ($key !== 'archivo_zip' && $file['error'] === UPLOAD_ERR_OK) {
                         $fotos[$key] = $file;
                     }
                 }
             }
 
-            $this->service->registrarChecklistTrasladista($idEnvio, $idUnidad, $tipoChecklist, $vin, $userId, $comentarios, $fotos);
+            $this->service->registrarChecklistTrasladista($idEnvio, $idUnidad, $tipoChecklist, $vin, $userId, $comentarios, $fotos, $zipFile);
             echo $this->successResponse(null, "Checklist e inspección registrados exitosamente.");
         } catch (Throwable $e) {
             echo $this->errorResponse($e->getMessage(), 500);
@@ -299,6 +342,46 @@ class Lgs_ejecucion extends Controllers
 
             $this->service->revertirConfirmacionVin($idEnvio, $idUnidad);
             echo $this->successResponse(null, "Validación revertida. Unidad devuelta a estado 'En Patio'.");
+        } catch (Throwable $e) {
+            echo $this->errorResponse($e->getMessage(), 500);
+        }
+    }
+
+    /**
+     * POST: Finaliza la entrega en destino y cierra el viaje (Estado 7)
+     * URL: {{base_url}}/Lgs_ejecucion/finalizarEntregaDestino
+     */
+    public function finalizarEntregaDestino(): void
+    {
+        try {
+            $userId = $_SESSION['idUser'] ?? 1;
+            
+            $idEnvio = intval($_POST['id_envio'] ?? 0);
+            $nombreRecibe = trim($_POST['nombre_recibe'] ?? '');
+            $comentarios = trim($_POST['comentarios'] ?? '');
+
+            if ($idEnvio === 0 || empty($nombreRecibe)) {
+                throw new Exception("El ID de envío y el nombre de quien recibe son requeridos.");
+            }
+
+            // Soporte para Carga Masiva mediante archivo ZIP
+            $zipFile = null;
+            if (isset($_FILES['archivo_zip']) && $_FILES['archivo_zip']['error'] === UPLOAD_ERR_OK) {
+                $zipFile = $_FILES['archivo_zip'];
+            }
+
+            $fotos = [];
+            if (!empty($_FILES)) {
+                foreach ($_FILES as $key => $file) {
+                    if ($key !== 'archivo_zip' && $file['error'] === UPLOAD_ERR_OK) {
+                        $fotos[$key] = $file;
+                    }
+                }
+            }
+
+            $this->service->finalizarEntregaDestino($idEnvio, $nombreRecibe, $comentarios, $fotos, $userId, $zipFile);
+            
+            echo $this->successResponse(null, "Entrega finalizada con éxito. El viaje ha sido cerrado en el sistema.");
         } catch (Throwable $e) {
             echo $this->errorResponse($e->getMessage(), 500);
         }

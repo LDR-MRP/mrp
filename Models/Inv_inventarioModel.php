@@ -29,14 +29,14 @@ class Inv_inventarioModel extends Mysql
         string $lote,
         string $pedimiento
     ) {
-        // ==== VALIDAR DUPLICADO (SIN ?)
-        $cve_articulo = addslashes($cve_articulo);
-
+        // ==== VALIDAR DUPLICADO: la clave es única POR TIPO (cve_articulo + tipo_elemento).
+        // Una misma pieza puede existir como Refacción (R) y como Componente (C).
         $sql = "SELECT idinventario
         FROM wms_inventario
-        WHERE cve_articulo = '{$cve_articulo}'";
+        WHERE cve_articulo = ?
+          AND tipo_elemento = ?";
 
-        $request = $this->select($sql);
+        $request = $this->select($sql, [$cve_articulo, $tipo_elemento]);
 
 
         if (!empty($request)) {
@@ -129,6 +129,117 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),2)";
     }
 
     /* ===============================
+       LISTADO PAGINADO (DataTables server-side)
+       Solo trae la pagina visible (10/25/50/100 filas) en lugar de
+       toda la tabla. Filtros, busqueda y orden se resuelven en MySQL.
+       $p = [
+         'start' => int, 'length' => int,
+         'search' => string,
+         'tipos_busqueda' => ['P','K',...]  (codigos cuyo nombre coincide con la busqueda),
+         'tipo' => 'P'|'S'|'K'|'C'|'H'|'R'|'',
+         'estado' => 'activo'|'inactivo'|'',
+         'order_col' => 'cve_articulo'|'descripcion'|'tipo_elemento'|'estado',
+         'order_dir' => 'ASC'|'DESC'
+       ]
+    =============================== */
+    /**
+     * Conteo para los indicadores del listado: total por tipo_elemento
+     * (registros no eliminados) y cuántos están inactivos.
+     */
+    public function selectResumenInventario(): array
+    {
+        $rows = $this->select_all(
+            "SELECT tipo_elemento,
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN estado = 2 THEN 0 ELSE 1 END) AS inactivos
+             FROM wms_inventario
+             WHERE estado != 0
+             GROUP BY tipo_elemento"
+        ) ?: [];
+
+        $res = ['total' => 0, 'inactivos' => 0, 'tipos' => []];
+        foreach ($rows as $r) {
+            $res['tipos'][(string)$r['tipo_elemento']] = (int)$r['total'];
+            $res['total']     += (int)$r['total'];
+            $res['inactivos'] += (int)$r['inactivos'];
+        }
+        return $res;
+    }
+
+    public function selectInventariosPaginado(array $p): array
+    {
+        $where  = ["i.estado != 0"];
+        $params = [];
+
+        if (!empty($p['tipo'])) {
+            $where[]  = "i.tipo_elemento = ?";
+            $params[] = $p['tipo'];
+        }
+
+        if ($p['estado'] === 'activo') {
+            $where[] = "i.estado = 2";
+        } elseif ($p['estado'] === 'inactivo') {
+            $where[] = "i.estado <> 2";
+        }
+
+        if ($p['search'] !== '') {
+            $like = '%' . $p['search'] . '%';
+            $or   = ["i.cve_articulo LIKE ?", "i.descripcion LIKE ?"];
+            $params[] = $like;
+            $params[] = $like;
+
+            if (!empty($p['tipos_busqueda'])) {
+                $in   = implode(',', array_fill(0, count($p['tipos_busqueda']), '?'));
+                $or[] = "i.tipo_elemento IN ($in)";
+                foreach ($p['tipos_busqueda'] as $t) $params[] = $t;
+            }
+            $where[] = '(' . implode(' OR ', $or) . ')';
+        }
+
+        $whereSql = 'WHERE ' . implode(' AND ', $where);
+
+        // Total sin filtros (solo lo que el listado puede mostrar)
+        $total = $this->select("SELECT COUNT(*) AS total FROM wms_inventario i WHERE i.estado != 0");
+        $recordsTotal = (int)($total['total'] ?? 0);
+
+        // Total con filtros
+        if (count($where) === 1) {
+            $recordsFiltered = $recordsTotal;
+        } else {
+            $filt = $this->select("SELECT COUNT(*) AS total FROM wms_inventario i $whereSql", $params);
+            $recordsFiltered = (int)($filt['total'] ?? 0);
+        }
+
+        // Orden: columna validada contra lista blanca en el controlador
+        $orderCol = in_array($p['order_col'], ['idinventario', 'cve_articulo', 'descripcion', 'tipo_elemento', 'estado'], true)
+            ? $p['order_col'] : 'cve_articulo';
+        $orderDir = ($p['order_dir'] === 'DESC') ? 'DESC' : 'ASC';
+
+        $start  = max(0, (int)$p['start']);
+        $length = (int)$p['length'];
+        $limit  = ($length > 0) ? "LIMIT " . min($length, 500) . " OFFSET $start" : "LIMIT 500 OFFSET $start";
+
+        $sql = "SELECT 
+                    i.idinventario,
+                    i.cve_articulo,
+                    i.descripcion,
+                    i.tipo_elemento,
+                    i.estado
+                FROM wms_inventario i
+                $whereSql
+                ORDER BY i.$orderCol $orderDir, i.idinventario $orderDir
+                $limit";
+
+        $data = $this->select_all($sql, $params);
+
+        return [
+            'recordsTotal'    => $recordsTotal,
+            'recordsFiltered' => $recordsFiltered,
+            'data'            => $data,
+        ];
+    }
+
+    /* ===============================
        SELECT ONE
     =============================== */
     public function selectInventario(int $idinventario)
@@ -173,16 +284,16 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),2)";
         string $pedimiento,
         int    $estado
     ) {
-        // ==== VALIDAR DUPLICADO (SIN ?)
+        // ==== VALIDAR DUPLICADO: la clave es única POR TIPO (cve_articulo + tipo_elemento).
         $idinventario = (int)$idinventario;
-        $cve_articulo = addslashes($cve_articulo);
 
         $sql = "SELECT idinventario
         FROM wms_inventario
-        WHERE cve_articulo = '{$cve_articulo}'
-          AND idinventario != {$idinventario}";
+        WHERE cve_articulo = ?
+          AND tipo_elemento = ?
+          AND idinventario != ?";
 
-        $request = $this->select($sql);
+        $request = $this->select($sql, [$cve_articulo, $tipo_elemento, $idinventario]);
 
 
         if (!empty($request)) {
@@ -385,7 +496,7 @@ WHERE idinventario = ?";
     {
         $sql = "SELECT idinventario, cve_articulo, descripcion 
             FROM wms_inventario
-            WHERE tipo_elemento IN ('P','C','H', 'R') 
+            WHERE tipo_elemento IN ('P','C','H', 'R', 'I') 
             AND estado != 0";
         return $this->select_all($sql);
     }
@@ -512,13 +623,22 @@ WHERE idinventario = ?";
 
     public function getWebUnidadByInventario(int $inventarioid)
     {
-        $sql = "SELECT * FROM web_unidades WHERE inventarioid = $inventarioid";
+        // marca es FK a wms_sublinea_producto; marca_clave es la clave para mostrar
+        $sql = "SELECT wu.*, sp.cve_sublinea_producto AS marca_clave,
+                CONCAT(sp.cve_sublinea_producto, ' - ', sp.descripcion) AS marca_texto
+            FROM web_unidades wu
+            LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto = wu.marca
+            WHERE wu.inventarioid = $inventarioid";
         return $this->select($sql);
     }
 
     public function getWebUnidad(int $idunidad)
     {
-        $sql = "SELECT * FROM web_unidades WHERE idunidad = $idunidad";
+        $sql = "SELECT wu.*, sp.cve_sublinea_producto AS marca_clave,
+                CONCAT(sp.cve_sublinea_producto, ' - ', sp.descripcion) AS marca_texto
+            FROM web_unidades wu
+            LEFT JOIN wms_sublinea_producto sp ON sp.idsublineaproducto = wu.marca
+            WHERE wu.idunidad = $idunidad";
         return $this->select($sql);
     }
 
@@ -599,25 +719,60 @@ WHERE idinventario = ?";
         return $r['cve_sublinea_producto'] ?? '';
     }
 
-    public function getPrecioPublicoAuto(int $inventarioid)
+    // Sublínea activa del producto (pestaña Línea). Para web_unidades.marca,
+    // que es FK a wms_sublinea_producto. Devuelve null si no tiene línea.
+    public function getSublineaAutoPorLinea(int $inventarioid)
     {
-        $sql = "SELECT ip.precio
-            FROM wms_inventario_precios ip
-            INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
-            WHERE ip.inventarioid = $inventarioid
-            AND p.cve_precio = 'Precio público'
-            AND ip.estado = 2
-            ORDER BY ip.id_inv_precio DESC
+        $sql = "SELECT sp.idsublineaproducto, sp.cve_sublinea_producto,
+                sp.descripcion AS sublinea_descripcion, sp.estado AS sublinea_estado,
+                COALESCE(sp.fondo_publicidad, 0) AS fondo_publicidad,
+                lp.idlineaproducto, lp.descripcion AS linea_descripcion, lp.estado AS linea_estado
+            FROM wms_inventario_linea il
+            INNER JOIN wms_sublinea_producto sp ON sp.idsublineaproducto = il.sublineaproductoid
+            LEFT JOIN wms_linea_producto lp ON lp.idlineaproducto = sp.lineaproductoid
+            WHERE il.inventarioid = $inventarioid AND il.estado = 2
+            ORDER BY il.id_inv_linea DESC
             LIMIT 1";
 
         $r = $this->select($sql);
+        return !empty($r['idsublineaproducto']) ? $r : null;
+    }
+
+    // Mantiene web_unidades.marca igual a la sublínea asignada en la pestaña Línea.
+    public function sincronizarMarcaWebUnidad(int $inventarioid)
+    {
+        $sub = $this->getSublineaAutoPorLinea($inventarioid);
+        $sql = "UPDATE web_unidades SET marca = ?, fecha_actualizacion = NOW() WHERE inventarioid = ?";
+        return $this->update($sql, [$sub ? (int) $sub['idsublineaproducto'] : null, $inventarioid]);
+    }
+
+    public function getInventarioIdPorLinea(int $id_inv_linea)
+    {
+        $r = $this->select("SELECT inventarioid FROM wms_inventario_linea WHERE id_inv_linea = $id_inv_linea");
+        return (int) ($r['inventarioid'] ?? 0);
+    }
+
+    public function getPrecioPublicoAuto(int $inventarioid)
+    {
+        $t = $this->tablaPrecios($inventarioid);
+        $anio = $this->colAnioPrecio($inventarioid);
+        $sql = "SELECT ip.precio
+            FROM {$t} ip
+            INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
+            WHERE ip.inventarioid = ?
+            AND p.cve_precio = 'Precio público'
+            AND ip.estado = 2
+            ORDER BY {$anio} DESC, ip.id_inv_precio DESC
+            LIMIT 1";
+
+        $r = $this->select($sql, [$inventarioid]);
 
         if (!empty($r['precio'])) {
             return (float) $r['precio'];
         }
 
-        $sql2 = "SELECT ultimo_costo FROM wms_inventario WHERE idinventario = $inventarioid";
-        $r2 = $this->select($sql2);
+        $sql2 = "SELECT ultimo_costo FROM wms_inventario WHERE idinventario = ?";
+        $r2 = $this->select($sql2, [$inventarioid]);
 
         return (float) ($r2['ultimo_costo'] ?? 0);
     }
@@ -633,60 +788,288 @@ WHERE idinventario = ?";
     }
 
     // -------- Imágenes (web_unidades_imagenes) --------
+    // Cada foto pertenece a la galería general de la unidad (idunidad_color
+    // NULL) o a la galería de uno de sus colores (web_unidades_colores).
+    // El orden y el límite de fotos son por unidad + color; por eso se filtra
+    // con "idunidad_color <=> ?", que también empata NULL con NULL.
+    // La imagen principal del modelo es una sola (web_unidades.imagen_caratula
+    // + es_principal de la galería general); las fotos de color nunca son principales.
 
-    public function insertImagenWebUnidad($idunidad, $nombreOriginal, $nombreArchivo, $rutaArchivo, $orden, $esPrincipal)
+    public function insertImagenWebUnidad($idunidad, $nombreOriginal, $nombreArchivo, $rutaArchivo, $orden, $esPrincipal, ?int $idUnidadColor = null)
     {
         $sql = "INSERT INTO web_unidades_imagenes
-            (idunidad, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal, estado, fecha_creacion)
-            VALUES (?,?,?,?,?,?,2,NOW())";
+            (idunidad, idunidad_color, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal, estado, fecha_creacion)
+            VALUES (?,?,?,?,?,?,?,2,NOW())";
 
-        return $this->insert($sql, [$idunidad, $nombreOriginal, $nombreArchivo, $rutaArchivo, $orden, $esPrincipal]);
+        return $this->insert($sql, [$idunidad, $idUnidadColor, $nombreOriginal, $nombreArchivo, $rutaArchivo, $orden, $esPrincipal]);
     }
 
-    public function countImagenesWebUnidad(int $idunidad)
+    public function countImagenesWebUnidad(int $idunidad, ?int $idUnidadColor = null)
     {
-        $sql = "SELECT COUNT(*) AS total FROM web_unidades_imagenes WHERE idunidad = $idunidad AND estado != 0";
-        $r = $this->select($sql);
+        $sql = "SELECT COUNT(*) AS total FROM web_unidades_imagenes
+            WHERE idunidad = ? AND idunidad_color <=> ? AND estado != 0";
+        $r = $this->select($sql, [$idunidad, $idUnidadColor]);
         return (int) ($r['total'] ?? 0);
     }
 
-    public function selectImagenesWebUnidad(int $idunidad)
+    // Siguiente posición libre de la galería (no se usa el conteo porque al
+    // borrar fotos quedan huecos y se repetiría el orden)
+    public function siguienteOrdenImagenWebUnidad(int $idunidad, ?int $idUnidadColor = null): int
     {
-        $sql = "SELECT idimagen, idunidad, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal
+        $sql = "SELECT COALESCE(MAX(orden), 0) + 1 AS siguiente FROM web_unidades_imagenes
+            WHERE idunidad = ? AND idunidad_color <=> ? AND estado != 0";
+        $r = $this->select($sql, [$idunidad, $idUnidadColor]);
+        return (int) ($r['siguiente'] ?? 1);
+    }
+
+    public function tienePrincipalImagenWebUnidad(int $idunidad, ?int $idUnidadColor = null): bool
+    {
+        $sql = "SELECT COUNT(*) AS total FROM web_unidades_imagenes
+            WHERE idunidad = ? AND idunidad_color <=> ? AND estado != 0 AND es_principal = 1";
+        $r = $this->select($sql, [$idunidad, $idUnidadColor]);
+        return (int) ($r['total'] ?? 0) > 0;
+    }
+
+    // Galería de la unidad: general (sin color) o la de un color
+    public function selectImagenesWebUnidad(int $idunidad, ?int $idUnidadColor = null)
+    {
+        $sql = "SELECT idimagen, idunidad, idunidad_color, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal
             FROM web_unidades_imagenes
-            WHERE idunidad = $idunidad AND estado != 0
+            WHERE idunidad = ? AND idunidad_color <=> ? AND estado != 0
             ORDER BY orden ASC, idimagen ASC";
 
-        return $this->select_all($sql);
+        return $this->select_all($sql, [$idunidad, $idUnidadColor]);
+    }
+
+    // Todas las fotos de la unidad (general + colores), para "Fotos portal"
+    public function selectTodasImagenesWebUnidad(int $idunidad)
+    {
+        $sql = "SELECT idimagen, idunidad, idunidad_color, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal
+            FROM web_unidades_imagenes
+            WHERE idunidad = ? AND estado != 0
+            ORDER BY idunidad_color IS NOT NULL, idunidad_color, orden ASC, idimagen ASC";
+
+        return $this->select_all($sql, [$idunidad]);
     }
 
     public function selectImagenWebUnidad(int $idimagen)
     {
-        $sql = "SELECT idimagen, idunidad, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal
+        $sql = "SELECT idimagen, idunidad, idunidad_color, nombre_original, nombre_archivo, ruta_archivo, orden, es_principal
             FROM web_unidades_imagenes
-            WHERE idimagen = $idimagen";
+            WHERE idimagen = ?";
 
-        return $this->select($sql);
+        return $this->select($sql, [$idimagen]);
+    }
+
+    // Cambia una foto de galería (general <-> color, o de un color a otro).
+    // Se va al final de la galería destino. En un color nunca es principal; si
+    // regresa a la general y ésta no tiene principal, pasa a serlo.
+    public function moverImagenWebUnidad(int $idimagen, int $idunidad, ?int $idUnidadColorDestino): bool
+    {
+        $orden = $this->siguienteOrdenImagenWebUnidad($idunidad, $idUnidadColorDestino);
+        $esPrincipal = ($idUnidadColorDestino === null && !$this->tienePrincipalImagenWebUnidad($idunidad, null)) ? 1 : 0;
+
+        $sql = "UPDATE web_unidades_imagenes SET idunidad_color = ?, orden = ?, es_principal = ? WHERE idimagen = ? AND idunidad = ?";
+        return (bool) $this->update($sql, [$idUnidadColorDestino, $orden, $esPrincipal, $idimagen, $idunidad]);
+    }
+
+    // Ficha técnica de Ingeniería (ing_modelo_configuracion) ligada al producto
+    // por id_inventario. Solo lectura; se muestra en la pestaña "Fotos portal".
+    // Se usa c.* porque algunas columnas (version_unidad, paso_diferencial)
+    // se agregaron después y pueden no existir en todas las bases.
+    public function selectFichaIngenieriaByInventario(int $inventarioid)
+    {
+        $sql = "SELECT c.*,
+                    l.descripcion AS segmento,
+                    s.descripcion AS modelo,
+                    m.fabricante AS motor_fabricante,
+                    m.modelo_motor AS motor_modelo
+                FROM ing_modelo_configuracion c
+                LEFT JOIN wms_sublinea_producto s ON s.idsublineaproducto = c.id_sublineaproducto
+                LEFT JOIN wms_linea_producto l ON l.idlineaproducto = s.lineaproductoid
+                LEFT JOIN ing_cat_motor m ON m.id_motor = c.id_motor
+                WHERE c.id_inventario = ? AND c.deleted_at IS NULL
+                ORDER BY c.id_configuracion DESC
+                LIMIT 1";
+
+        return $this->select($sql, [$inventarioid]);
+    }
+
+    // -------- Precios asignados al producto (pestaña Precio) --------
+    // El usuario elige en Portal Web cuál de ellos se publica.
+
+    public function selectPreciosPortal(int $inventarioid)
+    {
+        $t = $this->tablaPrecios($inventarioid);
+        $anio = $this->colAnioPrecio($inventarioid);
+        $sql = "SELECT ip.id_inv_precio, ip.idprecio, p.cve_precio, {$anio} AS anio_precio, ip.precio
+            FROM {$t} ip
+            INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
+            WHERE ip.inventarioid = ? AND ip.estado = 2 AND p.estado = 2
+            ORDER BY p.cve_precio, {$anio} DESC";
+        return $this->select_all($sql, [$inventarioid]);
+    }
+
+    // Valida que el precio elegido pertenezca al producto y esté activo
+    public function selectPrecioAsignado(int $idInvPrecio, int $inventarioid)
+    {
+        $t = $this->tablaPrecios($inventarioid);
+        $sql = "SELECT ip.id_inv_precio, ip.precio, p.cve_precio
+            FROM {$t} ip
+            INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
+            WHERE ip.id_inv_precio = ? AND ip.inventarioid = ? AND ip.estado = 2 AND p.estado = 2";
+        return $this->select($sql, [$idInvPrecio, $inventarioid]);
+    }
+
+    // -------- Precio Dealer -> web_unidades.precio_dealer --------
+    // La lista "Precio Dealer" (wms_precios.cve_precio) es la que alimenta
+    // web_unidades.precio_dealer (precio base para distribuidores, lo usa
+    // Cotizaciones).
+
+    const CVE_PRECIO_DEALER = 'Precio Dealer';
+
+    public function esListaPrecioDealer(int $idprecio): bool
+    {
+        $r = $this->select("SELECT cve_precio FROM wms_precios WHERE idprecio = ?", [$idprecio]);
+        return !empty($r) && trim((string) $r['cve_precio']) === self::CVE_PRECIO_DEALER;
+    }
+
+    // Precio Dealer activo asignado al producto, o null si no tiene
+    public function getPrecioDealerAuto(int $inventarioid)
+    {
+        $t = $this->tablaPrecios($inventarioid);
+        $anio = $this->colAnioPrecio($inventarioid);
+        $sql = "SELECT ip.precio
+            FROM {$t} ip
+            INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
+            WHERE ip.inventarioid = ? AND p.cve_precio = ?
+            AND ip.estado = 2 AND p.estado = 2
+            ORDER BY {$anio} DESC, ip.id_inv_precio DESC
+            LIMIT 1";
+        $r = $this->select($sql, [$inventarioid, self::CVE_PRECIO_DEALER]);
+        return !empty($r) ? (float) $r['precio'] : null;
+    }
+
+    // Actualiza precio_dealer de la unidad del portal ligada al producto
+    // (si el producto aún no está en web_unidades no hace nada).
+    public function updatePrecioDealerWebUnidad(int $inventarioid, $precio)
+    {
+        $sql = "UPDATE web_unidades SET precio_dealer = ?, fecha_actualizacion = NOW() WHERE inventarioid = ?";
+        return $this->update($sql, [$precio, $inventarioid]);
+    }
+
+    // -------- Colores de la unidad en el portal --------
+    // Catálogo: web_colores (Inventario > Catálogos > Colores de unidad)
+    // Asignación: web_unidades_colores (idunidad_color, orden, es_predeterminado,
+    // estado 2 = asignado / 1 = quitado). Las fotos por color cuelgan de
+    // idunidad_color, por eso una asignación nunca se borra: al quitar el
+    // color se pone estado 1 y sus fotos se ocultan hasta que se vuelva a asignar.
+
+    public function selectColoresUnidadActivos()
+    {
+        $sql = "SELECT idcolor, nombre, codigo_hex
+            FROM web_colores
+            WHERE estado = 2
+            ORDER BY nombre";
+        return $this->select_all($sql);
+    }
+
+    // Colores asignados (activos) a la unidad, con cuántas fotos tiene cada uno
+    public function selectColoresAsignadosWebUnidad(int $idunidad): array
+    {
+        $sql = "SELECT uc.idunidad_color, uc.idcolor, c.nombre, c.codigo_hex, uc.orden, uc.es_predeterminado,
+                (SELECT COUNT(*) FROM web_unidades_imagenes i
+                 WHERE i.idunidad_color = uc.idunidad_color AND i.estado != 0) AS total_fotos
+            FROM web_unidades_colores uc
+            INNER JOIN web_colores c ON c.idcolor = uc.idcolor
+            WHERE uc.idunidad = ? AND uc.estado = 2 AND c.estado = 2
+            ORDER BY uc.orden ASC, c.nombre ASC";
+        return $this->select_all($sql, [$idunidad]) ?: [];
+    }
+
+    // Valida que el color asignado pertenezca a la unidad y esté activo
+    public function selectUnidadColorActivo(int $idUnidadColor, int $idunidad)
+    {
+        $sql = "SELECT uc.idunidad_color, uc.idunidad, uc.idcolor, c.nombre
+            FROM web_unidades_colores uc
+            INNER JOIN web_colores c ON c.idcolor = uc.idcolor
+            WHERE uc.idunidad_color = ? AND uc.idunidad = ? AND uc.estado = 2 AND c.estado = 2";
+        return $this->select($sql, [$idUnidadColor, $idunidad]);
+    }
+
+    // $idsColores llega en el orden en que se muestran. Los colores activos
+    // del catálogo que no vengan se marcan como quitados (estado 1); las
+    // asignaciones a colores inactivos del catálogo no se tocan.
+    public function guardarColoresWebUnidad(int $idunidad, array $idsColores, int $idColorPredeterminado = 0): void
+    {
+        $ids = [];
+        foreach ($idsColores as $id) {
+            $id = (int) $id;
+            if ($id > 0 && !in_array($id, $ids, true)) {
+                $ids[] = $id;
+            }
+        }
+        if (!in_array($idColorPredeterminado, $ids, true)) {
+            $idColorPredeterminado = $ids[0] ?? 0;
+        }
+
+        $this->update(
+            "UPDATE web_unidades_colores
+             SET estado = 1, es_predeterminado = 0
+             WHERE idunidad = ? AND estado = 2
+             AND idcolor IN (SELECT idcolor FROM web_colores WHERE estado = 2)",
+            [$idunidad]
+        );
+
+        foreach ($ids as $i => $idcolor) {
+            $this->insert(
+                "INSERT INTO web_unidades_colores (idunidad, idcolor, orden, es_predeterminado, estado)
+                 SELECT ?, idcolor, ?, ?, 2 FROM web_colores WHERE idcolor = ? AND estado = 2
+                 ON DUPLICATE KEY UPDATE estado = 2, orden = VALUES(orden), es_predeterminado = VALUES(es_predeterminado)",
+                [$idunidad, $i + 1, $idcolor === $idColorPredeterminado ? 1 : 0, $idcolor]
+            );
+        }
+    }
+
+    // Reemplaza el archivo de una foto de la galería conservando su orden y si es principal
+    public function updateArchivoImagenWebUnidad(int $idimagen, string $nombreOriginal, string $nombreArchivo, string $rutaArchivo)
+    {
+        $sql = "UPDATE web_unidades_imagenes SET nombre_original = ?, nombre_archivo = ?, ruta_archivo = ? WHERE idimagen = ?";
+        return $this->update($sql, [$nombreOriginal, $nombreArchivo, $rutaArchivo, $idimagen]);
     }
 
     public function deleteImagenWebUnidad(int $idimagen)
     {
-        $sql = "DELETE FROM web_unidades_imagenes WHERE idimagen = $idimagen";
-        return $this->delete($sql);
+        $sql = "DELETE FROM web_unidades_imagenes WHERE idimagen = ?";
+        return $this->update($sql, [$idimagen]);
     }
 
-    public function limpiarPrincipalImagenesWebUnidad(int $idunidad)
+    public function limpiarPrincipalImagenesWebUnidad(int $idunidad, ?int $idUnidadColor = null)
     {
-        $sql = "UPDATE web_unidades_imagenes SET es_principal = 0 WHERE idunidad = ?";
-        return $this->update($sql, [$idunidad]);
+        $sql = "UPDATE web_unidades_imagenes SET es_principal = 0 WHERE idunidad = ? AND idunidad_color <=> ?";
+        return $this->update($sql, [$idunidad, $idUnidadColor]);
     }
 
-    public function marcarPrincipalImagenWebUnidad(int $idimagen, int $idunidad)
+    // Principal dentro de la galería de la foto (general o su color)
+    public function marcarPrincipalImagenWebUnidad(int $idimagen, int $idunidad, ?int $idUnidadColor = null)
     {
-        $this->limpiarPrincipalImagenesWebUnidad($idunidad);
+        $this->limpiarPrincipalImagenesWebUnidad($idunidad, $idUnidadColor);
 
         $sql = "UPDATE web_unidades_imagenes SET es_principal = 1 WHERE idimagen = ?";
         return $this->update($sql, [$idimagen]);
+    }
+
+    // Si la galería (general o de un color) se quedó sin principal, la
+    // primera foto que quede pasa a serlo.
+    public function asegurarPrincipalImagenWebUnidad(int $idunidad, ?int $idUnidadColor = null): void
+    {
+        if ($this->tienePrincipalImagenWebUnidad($idunidad, $idUnidadColor)) {
+            return;
+        }
+        $restantes = $this->selectImagenesWebUnidad($idunidad, $idUnidadColor);
+        if (!empty($restantes)) {
+            $this->marcarPrincipalImagenWebUnidad((int) $restantes[0]['idimagen'], $idunidad, $idUnidadColor);
+        }
     }
 
 
@@ -850,53 +1233,166 @@ WHERE idinventario = ?";
     }
 
     //--------------------------------------------INVENTARIO PRECIOS
+    //--------------------------------------------PRECIOS: tabla según tipo de producto
+    // Unidades (tipo_elemento = 'P') -> wms_inventario_precios (con año modelo).
+    // Todo lo demás (refacciones, componentes, herramientas, kits, servicios)
+    // -> wms_inventario_precios_articulos (sin año). Mismas columnas salvo anio_precio.
+    const TABLA_PRECIOS_UNIDADES  = 'wms_inventario_precios';
+    const TABLA_PRECIOS_ARTICULOS = 'wms_inventario_precios_articulos';
+
+    private $cacheEsUnidad = [];
+
+    public function esUnidadPrecio(int $inventarioid): bool
+    {
+        if (!isset($this->cacheEsUnidad[$inventarioid])) {
+            $r = $this->select("SELECT tipo_elemento FROM wms_inventario WHERE idinventario = ?", [$inventarioid]);
+            $this->cacheEsUnidad[$inventarioid] = !empty($r) && $r['tipo_elemento'] === 'P';
+        }
+        return $this->cacheEsUnidad[$inventarioid];
+    }
+
+    private function tablaPrecios(int $inventarioid): string
+    {
+        return $this->esUnidadPrecio($inventarioid) ? self::TABLA_PRECIOS_UNIDADES : self::TABLA_PRECIOS_ARTICULOS;
+    }
+
+    // Columna de año para SELECT/ORDER BY (NULL en artículos, que no tienen año)
+    private function colAnioPrecio(int $inventarioid, string $alias = 'ip'): string
+    {
+        return $this->esUnidadPrecio($inventarioid) ? "{$alias}.anio_precio" : 'NULL';
+    }
+
     public function setPrecioInventario(int $inventarioid, int $idprecio)
     {
-        $sql = "INSERT INTO wms_inventario_precios (inventarioid,idprecio,estado) 
+        $t = $this->tablaPrecios($inventarioid);
+        $sql = "INSERT INTO {$t} (inventarioid,idprecio,estado)
             VALUES (?,?,2)";
 
         return $this->insert($sql, [$inventarioid, $idprecio]);
     }
 
-    public function insertInventarioPrecio($inventarioid, $idprecio, $precio, $fecha, $estado)
+    // $anio: año modelo al que aplica el precio (null = sin año). Un producto
+    // puede tener la misma lista en varios años, pero no repetida en el mismo año.
+    public function insertInventarioPrecio($inventarioid, $idprecio, $precio, $fecha, $estado, ?int $anio = null)
     {
-        // evitar duplicados
-        $sql = "SELECT * FROM wms_inventario_precios
-            WHERE inventarioid = $inventarioid
-            AND idprecio = $idprecio";
-        $existe = $this->select($sql);
+        $inventarioid = (int) $inventarioid;
+        $idprecio = (int) $idprecio;
 
+        if (!$this->esUnidadPrecio($inventarioid)) {
+            // Artículos: sin año; una sola vez cada lista
+            $t = self::TABLA_PRECIOS_ARTICULOS;
+            $existe = $this->select("SELECT id_inv_precio FROM {$t} WHERE inventarioid = ? AND idprecio = ?", [$inventarioid, $idprecio]);
+            if (!empty($existe)) {
+                return "exist";
+            }
+            return $this->insert(
+                "INSERT INTO {$t} (inventarioid, idprecio, precio, fecha_creacion, estado) VALUES (?,?,?,?,?)",
+                [$inventarioid, $idprecio, $precio, $fecha, $estado]
+            );
+        }
+
+        // Unidades: evitar duplicados (misma lista y mismo año)
+        $t = self::TABLA_PRECIOS_UNIDADES;
+        $existe = $this->select(
+            "SELECT id_inv_precio FROM {$t} WHERE inventarioid = ? AND idprecio = ? AND anio_precio <=> ?",
+            [$inventarioid, $idprecio, $anio]
+        );
         if (!empty($existe)) {
             return "exist";
         }
 
-        $sql = "INSERT INTO wms_inventario_precios
-            (inventarioid, idprecio, precio, fecha_creacion, estado)
-            VALUES (?,?,?,?,?)";
-
-        return $this->insert($sql, [$inventarioid, $idprecio, $precio, $fecha, $estado]);
+        return $this->insert(
+            "INSERT INTO {$t} (inventarioid, idprecio, anio_precio, precio, fecha_creacion, estado) VALUES (?,?,?,?,?,?)",
+            [$inventarioid, $idprecio, $anio, $precio, $fecha, $estado]
+        );
     }
 
     public function getPreciosAsignados($idinventario)
     {
         $idinventario = intval($idinventario);
+        $t = $this->tablaPrecios($idinventario);
+        $anio = $this->colAnioPrecio($idinventario);
 
-        $sql = "SELECT ip.idprecio,
+        $sql = "SELECT ip.id_inv_precio,
+                   ip.idprecio,
                    p.cve_precio,
                    p.descripcion,
+                   {$anio} AS anio_precio,
                    ip.precio,
-                   ip.fecha_creacion
-            FROM wms_inventario_precios ip
+                   ip.fecha_creacion,
+                   ip.estado
+            FROM {$t} ip
             INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
-            WHERE ip.inventarioid = $idinventario";
+            WHERE ip.inventarioid = ?
+            ORDER BY ip.estado DESC, p.cve_precio, {$anio} DESC";
 
-        return $this->select_all($sql);
+        return $this->select_all($sql, [$idinventario]);
+    }
+
+    // EDITAR PRECIO ASIGNADO (valida que el registro pertenezca al producto)
+    // Edita precio y año modelo. Devuelve "exist" si ya hay otro precio de la
+    // misma lista con ese año para el producto.
+    public function updateInventarioPrecio(int $id_inv_precio, int $inventarioid, float $precio, ?int $anio = null)
+    {
+        if (!$this->esUnidadPrecio($inventarioid)) {
+            // Artículos: solo el precio (no tienen año)
+            $t = self::TABLA_PRECIOS_ARTICULOS;
+            return $this->update(
+                "UPDATE {$t} SET precio = ? WHERE id_inv_precio = ? AND inventarioid = ?",
+                [$precio, $id_inv_precio, $inventarioid]
+            );
+        }
+
+        $t = self::TABLA_PRECIOS_UNIDADES;
+        $dup = $this->select(
+            "SELECT o.id_inv_precio
+             FROM {$t} o
+             INNER JOIN {$t} ip ON ip.id_inv_precio = ? AND ip.inventarioid = ?
+             WHERE o.inventarioid = ip.inventarioid
+               AND o.idprecio = ip.idprecio
+               AND o.anio_precio <=> ?
+               AND o.id_inv_precio <> ip.id_inv_precio
+             LIMIT 1",
+            [$id_inv_precio, $inventarioid, $anio]
+        );
+        if (!empty($dup)) {
+            return "exist";
+        }
+
+        $sql = "UPDATE {$t}
+            SET precio = ?, anio_precio = ?
+            WHERE id_inv_precio = ? AND inventarioid = ?";
+
+        return $this->update($sql, [$precio, $anio, $id_inv_precio, $inventarioid]);
     }
 
 
 
 
 
+
+    // HABILITAR / INHABILITAR PRECIO ASIGNADO (2 = activo, 1 = inactivo).
+    // Un precio inactivo ya no aparece en la lista de Portal Web.
+    public function updateEstadoInventarioPrecio(int $id_inv_precio, int $inventarioid, int $estado)
+    {
+        $t = $this->tablaPrecios($inventarioid);
+        $sql = "UPDATE {$t}
+            SET estado = ?
+            WHERE id_inv_precio = ? AND inventarioid = ?";
+
+        return $this->update($sql, [$estado, $id_inv_precio, $inventarioid]);
+    }
+
+    // Precio asignado sin importar su estado (para saber qué lista es)
+    public function selectPrecioAsignadoCualquierEstado(int $idInvPrecio, int $inventarioid)
+    {
+        $t = $this->tablaPrecios($inventarioid);
+        $sql = "SELECT ip.id_inv_precio, ip.precio, ip.estado, p.cve_precio
+            FROM {$t} ip
+            INNER JOIN wms_precios p ON p.idprecio = ip.idprecio
+            WHERE ip.id_inv_precio = ? AND ip.inventarioid = ?";
+        return $this->select($sql, [$idInvPrecio, $inventarioid]);
+    }
 
     //-------------------------------------------- INVENTARIO LINEA
     public function insertInventarioLinea($inventarioid, $sublineaproductoid, $fecha, $estado)
@@ -1405,17 +1901,39 @@ WHERE idinventario = ?";
     }
 
     /**
+     * VINes (wms_numeros_series) generados para este producto (tipo_elemento = P),
+     * sin separar por lote/orden -- eso lo hace el controller con tipo_generacion.
+     */
+    public function selectVinesProducto(int $inventarioid)
+    {
+        $sql = "SELECT
+                s.numero_serie,
+                s.referencia,
+                s.fecha,
+                s.estado,
+                s.tipo_generacion,
+                a.descripcion AS almacen
+            FROM wms_numeros_series s
+            INNER JOIN wms_almacenes a
+                ON a.idalmacen = s.almacenid
+            WHERE s.inventarioid = ?
+            ORDER BY s.fecha DESC";
+
+        return $this->select_all($sql, [$inventarioid]);
+    }
+
+    /**
      * Inserta un nuevo artículo en el catálogo maestro.
      * Basado estrictamente en el DDL de wms_inventario.
      */
     public function insertOfficialItem(array $data): int
     {
         $sql = "INSERT INTO wms_inventario (
-                    cve_articulo, descripcion, lineaproductoid, serie, 
-                    unidad_salida, unidad_empaque, control_almacen, tiempo_surtido, 
-                    ultimo_costo, tipo_elemento, unidad_entrada, factor_unidades, 
+                    cve_articulo, descripcion, lineaproductoid, serie,
+                    unidad_salida, unidad_empaque, tiempo_surtido,
+                    ultimo_costo, tipo_elemento, unidad_entrada, factor_unidades,
                     lote, pedimiento, peso, volumen, fecha_creacion, estado
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)";
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)";
 
         // Mapeo exacto para evitar errores de integridad
         $params = [
@@ -1425,7 +1943,6 @@ WHERE idinventario = ?";
             $data['serie'] ?? 'N',                // S=si, N=NO
             $data['unidad_salida'],
             (float)($data['unidad_empaque'] ?? 1),
-            $data['control_almacen'] ?? 'FIFO',
             (int)($data['tiempo_surtido'] ?? 0),
             (float)$data['ultimo_costo'],
             $data['tipo_elemento'],               // K,P,S,H,C

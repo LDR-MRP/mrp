@@ -10,6 +10,7 @@ class Prv_proveedorModel extends Mysql
         'prv_cat_proveedores' => [
             'id_proveedor',
             'id_empresa',
+            'id_planta',
             'rfc',
             'razon_social',
             'nombre_comercial',
@@ -70,6 +71,31 @@ class Prv_proveedorModel extends Mysql
             'created_at',
             'updated_at',
             'deleted_at',
+        ],
+        'prv_cat_usuarios' =>[
+            'proveedor_id',
+            'emai',
+            'password',
+            'nombre_contacto',
+            'estatus',
+            'ultimo_acceso',
+            'reset_token',
+            'created_at',
+            'updated_at',
+            'deleted_at',
+            'created_by',
+            'updated_by',
+            'deleted_by'
+        ],
+        'prv_rel_proveedores_plantas' => [
+            'id_proveedor_planta',
+            'id_proveedor',
+            'id_planta',
+            'created_by',
+            'updated_by',
+            'created_at',
+            'updated_at',
+            'deleted_at'
         ]
     ];
 
@@ -91,9 +117,9 @@ class Prv_proveedorModel extends Mysql
                 `prv_cat_proveedores`.`nombre_comercial`,
                 `prv_cat_proveedores`.`origen`,
                 `prv_cat_proveedores`.`estatus_onboarding`,
-                `prv_cat_proveedores`.`estatus_operativo`,
+                `prv_cat_proveedores`.`estatus_operativo`,          
                 `prv_cat_proveedores`.`created_at`,
-                `prv_cat_proveedores`.`created_by`,
+                concat(`usuarios`.`nombres`,' ',`usuarios`.`apellidos`) as `created_by`,
                 -- Addresses Columns
                 `prv_det_direcciones`.`tipo`,
                 `prv_det_direcciones`.`calle`,
@@ -124,19 +150,24 @@ class Prv_proveedorModel extends Mysql
             -- Addresses JOIN
             LEFT JOIN `prv_det_direcciones`
                 ON `prv_det_direcciones`.`id_proveedor` = `prv_cat_proveedores`.`id_proveedor`
+                AND `prv_det_direcciones`.`deleted_at` IS NULL
             -- Contacts JOIN
             LEFT JOIN `prv_det_contactos`
                 ON `prv_det_contactos`.`id_proveedor` = `prv_cat_proveedores`.`id_proveedor`
+                AND `prv_det_contactos`.`deleted_at` IS NULL
             -- Financial Config JOIN
             LEFT JOIN `prv_det_config_financiera`
                 ON `prv_det_config_financiera`.`id_proveedor` = `prv_cat_proveedores`.`id_proveedor`
+                AND `prv_det_config_financiera`.`deleted_at` IS NULL
             -- Financial Config JOIN
             LEFT JOIN `cat_condiciones_pago`
                 ON `cat_condiciones_pago`.`id_condicion` = `prv_det_config_financiera`.`id_condicion_pago`
+            LEFT JOIN `usuarios`
+                ON `usuarios`.`idusuario` = `prv_cat_proveedores`.`created_by`
             -- Onboarding Information JOIN
             -- LEFT JOIN `prv_tra_onboarding`
             --     ON `prv_tra_onboarding`.`id_proveedor` = `prv_cat_proveedores`.`id_proveedor`
-            WHERE true\n";
+            WHERE `prv_cat_proveedores`.`deleted_at` IS NULL ";
 
         if(array_key_exists('id_proveedor', $filters)){ $sql .= "AND `prv_cat_proveedores`.`id_proveedor` = '{$filters['id_proveedor']}'"; }
         if(array_key_exists('estado', $filters)){ $sql .= "AND ``estado` = '{$filters['estado']}'"; }
@@ -176,41 +207,73 @@ class Prv_proveedorModel extends Mysql
         return $this->select_all($query, $params);
     }
 
-    public function destroy(int $supplierId)
+    public function destroy(int $supplierId, int $userId)
     {
-        $query = sprintf(
-            "UPDATE prv_cat_proveedores SET estatus = 0, deleted_at = NOW() WHERE idproveedor = %d;",
-            $supplierId
-        );
-        return $this->delete($query);
+        $sql = "UPDATE `{$this->table}`
+                SET estatus_operativo = 0,
+                    deleted_at = NOW(),
+                    deleted_by = ?
+                WHERE id_proveedor = ?";
+
+        return $this->update($sql, [$userId, $supplierId]);
     }
 
     public function insertSupplier(array $h, int $userId): int
     {
-        return $this->insert(
-            "INSERT INTO prv_cat_proveedores (
-                -- id_empresa,
-                rfc,
-                rfc_activo,
-                razon_social,
-                nombre_comercial,
-                id_tipo_persona,
-                id_regimen_fiscal,
-                origen,
-                created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [
-                // $h['id_empresa'],
-                $h['rfc'],
-                $h['rfc'],
-                $h['razon_social'], 
-                $h['nombre_comercial'],
-                $h['id_tipo_persona'], 
-                $h['id_regimen_fiscal'],
-                $h['origen'],
-                $userId,
-            ]
-        );
+        $origen = $h['origen'] ?? 'Nacional';
+        $isExtranjero = ($origen === 'Extranjero');
+
+        // Logging para depuración con ruta dinámica
+        $logPath = __DIR__ . '/../Logs/mrp-' . date('Y-m-d') . '.log';
+        $logFile = fopen($logPath, 'a');
+        fwrite($logFile, "[" . date('Y-m-d H:i:s') . "] local.ERROR: [insertSupplier] Datos recibidos: " . json_encode($h) . "\n");
+        fclose($logFile);
+        
+        if ($isExtranjero) {
+            // Para extranjeros, no insertar id_tipo_persona ni id_regimen_fiscal
+            return $this->insert(
+                "INSERT INTO prv_cat_proveedores (
+                    -- id_empresa,
+                    rfc,
+                    razon_social,
+                    nombre_comercial,
+                    origen,
+                    created_by
+                ) VALUES (?, ?, ?, ?, ?)",
+                [
+                    // $h['id_empresa'],
+                    $h['rfc'],
+                    $h['razon_social'],
+                    $h['nombre_comercial'],
+                    $h['origen'],
+                    $userId,
+                ]
+            );
+        } else {
+            // Para nacionales, insertar todos los campos
+            return $this->insert(
+                "INSERT INTO prv_cat_proveedores (
+                    -- id_empresa,
+                    rfc,
+                    razon_social,
+                    nombre_comercial,
+                    id_tipo_persona,
+                    id_regimen_fiscal,
+                    origen,
+                    created_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    // $h['id_empresa'],
+                    $h['rfc'],
+                    $h['razon_social'],
+                    $h['nombre_comercial'],
+                    $h['id_tipo_persona'],
+                    $h['id_regimen_fiscal'],
+                    $h['origen'],
+                    $userId,
+                ]
+            );
+        }
     }
 
     public function insertAddress(array $d, int $supplierId, int $userId): int
@@ -235,7 +298,7 @@ class Prv_proveedorModel extends Mysql
                 $d['calle'],
                 $d['num_ext'], 
                 $d['num_int'],
-                $d['colonia'],
+                strtoupper($d['colonia']) == 'OTRA' ? $d['colonia_manual'] : strtoupper($d['colonia']),
                 $d['cp'],
                 $d['municipio'], 
                 $d['ciudad'], 
@@ -309,7 +372,56 @@ class Prv_proveedorModel extends Mysql
             ]
         );
     }
+    /**
+     * Verifica si un email ya existe en prv_cat_usuarios
+     */
+    public function emailExists(string $email): bool
+    {
+        $sql = "SELECT COUNT(*) as total FROM prv_cat_usuarios WHERE email = ?";
+        $result = $this->select($sql, [$email]);
+        if ($result === false || !isset($result['total'])) {
+            return false;
+        }
+        return (int)$result['total'] > 0;
+    }
 
+    /**
+     * Realiza la creación de la cuenta de usuario registrada en el alta de proveedor
+     */
+    public function store_prv_cat_usuario(array $data, int $supplierId, int $userId){
+        $pass = $this->generatePassword(8);
+        $this->insert("INSERT INTO prv_cat_usuarios(
+            proveedor_id,
+            email,
+            password,
+            nombre_contacto,
+            created_by
+            )
+                VALUES
+            (?,?,?,?,?)",
+            [
+                $supplierId,
+                $data['email'],
+                password_hash($pass, PASSWORD_DEFAULT),
+                $data['nombre'],
+                $userId,
+            ]
+        );
+        return $pass;
+    }
+    /**
+     * Generador de contraseña
+     */
+    function generatePassword($length)
+    {
+        $key = "";
+        $pattern = "1234567890abcdefghijklmnopqrstuvwxyz";
+        $max = strlen($pattern)-1;
+        for($i = 0; $i < $length; $i++){
+            $key .= substr($pattern, mt_rand(0,$max), 1);
+        }
+        return $key;
+    }
     /**
      * Realiza una actualización dinámica sobre una tabla específica.
      * Construye la sentencia SET basada en los campos "sucios" (dirty data).
@@ -379,7 +491,7 @@ class Prv_proveedorModel extends Mysql
      */
     public function getById(int $id): ?array
     {
-        $sql = "SELECT 
+        $sql = "SELECT
                     id_proveedor,
                     id_empresa,
                     rfc,
@@ -393,9 +505,9 @@ class Prv_proveedorModel extends Mysql
                     estatus_operativo,
                     id_planta,        -- Para validaciones de Scope (IDOR)
                     created_at
-                FROM `{$this->table}` 
-                WHERE id_proveedor = ? 
-                  AND deleted_at IS NULL 
+                FROM `{$this->table}`
+                WHERE id_proveedor = ?
+                  AND deleted_at IS NULL
                 LIMIT 1";
 
         $result = $this->select($sql, [$id]);
@@ -470,12 +582,12 @@ class Prv_proveedorModel extends Mysql
         // --- INICIO ADICIÓN: Filtro Dinámico por Planta ---
         if (!empty($filters['plantaid'])) {
             $query .= " AND p.id_planta = :plantaid";
-            $params[':plantaid'] = (int)$filters['plantaid'];
+            $params['plantaid'] = (int)$filters['plantaid'];
         }
 
         if (!empty($filters['id_proveedor'])) {
             $query .= " AND p.id_proveedor = :id_proveedor";
-            $params[':id_proveedor'] = $filters['id_proveedor'];
+            $params['id_proveedor'] = $filters['id_proveedor'];
         }
         // --- FIN ADICIÓN ---
 
@@ -551,5 +663,82 @@ class Prv_proveedorModel extends Mysql
         ];
 
         return (int)$this->insert($query, $params);
+    }
+    /**
+     * Obtiene todas las plantas asignadas a un proveedor
+     */
+    public function getPlantasByProveedor(int $proveedorId): array{
+        $sql = "
+            SELECT 
+                rp.id_relacion,
+                rp.id_planta,
+                rp.es_principal,
+                p.cve_planta,
+                p.nombre_planta,
+                p.direccion
+            FROM prv_rel_proveedores_plantas rp
+            INNER JOIN mrp_planta p ON p.idplanta = rp.id_planta
+            WHERE rp.id_proveedor = ?
+            AND p.estado = 2
+            ORDER BY rp.es_principal DESC, p.nombre_planta ASC";
+        return $this->select_all($sql, [$proveedorId]);
+    }
+    /**
+     * Asigna plantas a un proveedor
+     */
+    public function assignPlantas(int $proveedorId, array $plantasIds, int $plantaPrincipalId, int $userId): bool{
+        try {
+            // NO iniciar transacción aquí - asume que ya existe una desde el caller
+            
+            // 1. Eliminar asignaciones anteriores
+            $stmt = $this->conexion->prepare("DELETE FROM prv_rel_proveedores_plantas WHERE id_proveedor = ?");
+            $stmt->execute([$proveedorId]);
+            
+            // 2. Insertar nuevas asignaciones
+            foreach ($plantasIds as $plantaId) {
+                $esPrincipal = ($plantaId == $plantaPrincipalId) ? 1 : 0;
+                $sql = "INSERT INTO prv_rel_proveedores_plantas 
+                        (id_proveedor, id_planta, es_principal, created_by) 
+                        VALUES (?, ?, ?, ?)";
+                $this->insert($sql, [$proveedorId, $plantaId, $esPrincipal, $userId]);
+            }
+            
+            // 3. Actualizar id_planta en tabla maestra
+            $this->update("UPDATE prv_cat_proveedores SET id_planta = ? WHERE id_proveedor = ?", 
+                    [$plantaPrincipalId, $proveedorId]);
+            
+            return true;
+        } catch (Exception $e) {
+            error_log("[assignPlantas ERROR] " . $e->getMessage() . " | proveedorId: " . $proveedorId . " | plantas: " . implode(',', $plantasIds));
+            throw $e;
+        }
+    }
+    /**
+     * Obtiene la planta principal de un proveedor
+     */
+    public function getPlantaPrincipal(int $proveedorId): ?array{
+
+        $sql = "SELECT p.idplanta, p.cve_planta, p.nombre_planta
+                FROM prv_rel_proveedores_plantas rp
+                INNER JOIN mrp_planta p ON p.idplanta = rp.id_planta
+                WHERE rp.id_proveedor = ? AND rp.es_principal = 1
+                LIMIT 1";
+        
+        return $this->select($sql, [$proveedorId]) ?: null;
+    }
+
+    /**
+     * Obtiene el email de contacto de un proveedor
+     */
+    public function getContactEmail(int $proveedorId): ?string
+    {
+        $sql = "SELECT email 
+                FROM prv_det_contactos 
+                WHERE id_proveedor = ? 
+                AND deleted_at IS NULL 
+                LIMIT 1";
+        
+        $result = $this->select($sql, [$proveedorId]);
+        return $result['email'] ?? null;
     }
 }

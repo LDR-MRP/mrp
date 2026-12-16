@@ -282,9 +282,23 @@
                     </div>
 
                     <div class="mb-3">
-                        <div class="d-flex align-items-center justify-content-between mb-3 border-top pt-3">
-                            <h6 class="fw-bold fs-13 mb-0"><i class="ri-camera-lens-line me-1 text-primary"></i>5 Fotos Obligatorias (Evidencia)</h6>
+                        <div class="d-flex align-items-center justify-content-between mb-2 border-top pt-3">
+                            <h6 class="fw-bold fs-13 mb-0"><i class="ri-camera-lens-line me-1 text-primary"></i>Evidencias de Inspección</h6>
                         </div>
+
+                        <!-- PESTAÑAS: FOTOS INDIVIDUALES vs CARGA MASIVA (ZIP) -->
+                        <ul class="nav nav-pills nav-custom nav-custom-light mb-3" id="pills-inspeccion-admin" role="tablist">
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link active rounded-pill px-3 py-1 fs-12 fw-semibold" id="tab-fotos-ind-admin" data-bs-toggle="pill" data-bs-target="#pane-fotos-ind-admin" type="button" role="tab">
+                                    <i class="ri-camera-line me-1"></i> Fotos Individuales (5 Puntos)
+                                </button>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link rounded-pill px-3 py-1 fs-12 fw-semibold text-warning-emphasis bg-soft-warning border border-warning-subtle" id="tab-fotos-zip-admin" data-bs-toggle="pill" data-bs-target="#pane-fotos-zip-admin" type="button" role="tab">
+                                    <i class="ri-folder-zip-fill me-1 text-warning"></i> Carga Masiva (ZIP)
+                                </button>
+                            </li>
+                        </ul>
                         
                         <style>
                         .photo-preview {
@@ -294,59 +308,80 @@
                         .photo-preview img { width: 100%; height: 100%; object-fit: cover; }
                         </style>
 
-                        <div class="row g-3 mb-3">
-                            <div class="col-md-4 col-6">
-                                <span class="fs-11 text-muted fw-bold d-block mb-1">1. Frente</span>
-                                <div class="photo-preview text-muted" onclick="triggerFile('file_frente')">
-                                    <img id="img_frente" class="d-none">
-                                    <i id="ico_frente" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
+                        <div class="tab-content" id="pills-inspeccion-content-admin">
+                            <!-- PESTAÑA 1: FOTOS INDIVIDUALES -->
+                            <div class="tab-pane fade show active" id="pane-fotos-ind-admin" role="tabpanel">
+                                <div class="row g-3 mb-3">
+                                    <div class="col-md-4 col-6">
+                                        <span class="fs-11 text-muted fw-bold d-block mb-1">1. Frente</span>
+                                        <div class="photo-preview text-muted" onclick="triggerFile('file_frente')">
+                                            <img id="img_frente" class="d-none">
+                                            <i id="ico_frente" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
+                                        </div>
+                                        <input type="file" id="file_frente" name="frente" accept="image/*" class="d-none" onchange="previewImage(this, 'frente')">
+                                    </div>
+                                    
+                                    <div class="col-md-4 col-6">
+                                        <span class="fs-11 text-muted fw-bold d-block mb-1">2. Atrás</span>
+                                        <div class="photo-preview text-muted" onclick="triggerFile('file_atras')">
+                                            <img id="img_atras" class="d-none">
+                                            <i id="ico_atras" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
+                                        </div>
+                                        <input type="file" id="file_atras" name="atras" accept="image/*" class="d-none" onchange="previewImage(this, 'atras')">
+                                    </div>
+                                    
+                                    <div class="col-md-4 col-6">
+                                        <span class="fs-11 text-muted fw-bold d-block mb-1">3. Lateral Izquierdo</span>
+                                        <div class="photo-preview text-muted" onclick="triggerFile('file_lateral_izq')">
+                                            <img id="img_lateral_izq" class="d-none">
+                                            <i id="ico_lateral_izq" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
+                                        </div>
+                                        <input type="file" id="file_lateral_izq" name="lateral_izq" accept="image/*" class="d-none" onchange="previewImage(this, 'lateral_izq')">
+                                    </div>
+                                    
+                                    <div class="col-md-4 col-6">
+                                        <span class="fs-11 text-muted fw-bold d-block mb-1">4. Lateral Derecho</span>
+                                        <div class="photo-preview text-muted" onclick="triggerFile('file_lateral_der')">
+                                            <img id="img_lateral_der" class="d-none">
+                                            <i id="ico_lateral_der" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
+                                        </div>
+                                        <input type="file" id="file_lateral_der" name="lateral_der" accept="image/*" class="d-none" onchange="previewImage(this, 'lateral_der')">
+                                    </div>
+
+                                    <div class="col-md-4 col-6">
+                                        <span class="fs-11 text-muted fw-bold d-block mb-1">5. Kilometraje / Odómetro</span>
+                                        <div class="photo-preview text-muted" onclick="triggerFile('file_odometro')">
+                                            <img id="img_odometro" class="d-none">
+                                            <i id="ico_odometro" class="ri-dashboard-3-line fs-2 text-muted opacity-50"></i>
+                                        </div>
+                                        <input type="file" id="file_odometro" name="odometro" accept="image/*" class="d-none" onchange="previewImage(this, 'odometro')">
+                                    </div>
                                 </div>
-                                <input type="file" id="file_frente" name="frente" accept="image/*" class="d-none" onchange="previewImage(this, 'frente')">
-                            </div>
-                            
-                            <div class="col-md-4 col-6">
-                                <span class="fs-11 text-muted fw-bold d-block mb-1">2. Atrás</span>
-                                <div class="photo-preview text-muted" onclick="triggerFile('file_atras')">
-                                    <img id="img_atras" class="d-none">
-                                    <i id="ico_atras" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
+
+                                <!-- Contenedor dinámico de extras -->
+                                <div id="contenedor_extras_admin" class="row g-3 mb-3"></div>
+                                <div class="text-center mb-3">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill border-dashed fw-semibold" onclick="agregarEvidenciaExtraAdmin();">
+                                        <i class="ri-add-circle-line me-1"></i> Agregar Fotografía Adicional
+                                    </button>
                                 </div>
-                                <input type="file" id="file_atras" name="atras" accept="image/*" class="d-none" onchange="previewImage(this, 'atras')">
-                            </div>
-                            
-                            <div class="col-md-4 col-6">
-                                <span class="fs-11 text-muted fw-bold d-block mb-1">3. Lateral Izquierdo</span>
-                                <div class="photo-preview text-muted" onclick="triggerFile('file_lateral_izq')">
-                                    <img id="img_lateral_izq" class="d-none">
-                                    <i id="ico_lateral_izq" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
-                                </div>
-                                <input type="file" id="file_lateral_izq" name="lateral_izq" accept="image/*" class="d-none" onchange="previewImage(this, 'lateral_izq')">
-                            </div>
-                            
-                            <div class="col-md-4 col-6">
-                                <span class="fs-11 text-muted fw-bold d-block mb-1">4. Lateral Derecho</span>
-                                <div class="photo-preview text-muted" onclick="triggerFile('file_lateral_der')">
-                                    <img id="img_lateral_der" class="d-none">
-                                    <i id="ico_lateral_der" class="ri-image-add-line fs-2 text-muted opacity-50"></i>
-                                </div>
-                                <input type="file" id="file_lateral_der" name="lateral_der" accept="image/*" class="d-none" onchange="previewImage(this, 'lateral_der')">
                             </div>
 
-                            <div class="col-md-4 col-6">
-                                <span class="fs-11 text-muted fw-bold d-block mb-1">5. Kilometraje / Odómetro</span>
-                                <div class="photo-preview text-muted" onclick="triggerFile('file_odometro')">
-                                    <img id="img_odometro" class="d-none">
-                                    <i id="ico_odometro" class="ri-dashboard-3-line fs-2 text-muted opacity-50"></i>
+                            <!-- PESTAÑA 2: CARGA MASIVA CON ZIP -->
+                            <div class="tab-pane fade" id="pane-fotos-zip-admin" role="tabpanel">
+                                <div class="mb-3" id="contenedor_preview_zip_admin">
+                                    <div class="p-4 text-center border-dashed rounded-3 bg-light" style="border: 2px dashed #CBD5E1; cursor: pointer; transition: all 0.2s;" onclick="document.getElementById('file_zip_admin').click();">
+                                        <i class="ri-folder-zip-line fs-1 text-warning mb-2 d-block"></i>
+                                        <span class="fs-13 fw-bold text-dark d-block">Haz clic aquí o arrastra tu archivo .ZIP</span>
+                                        <small class="text-muted d-block mt-1">Sube un archivo ZIP con todas las fotos de la unidad dentro de una carpeta.</small>
+                                        <span class="badge bg-soft-info text-info mt-2">Formatos: JPG, PNG, WEBP (Hasta 50MB)</span>
+                                    </div>
                                 </div>
-                                <input type="file" id="file_odometro" name="odometro" accept="image/*" class="d-none" onchange="previewImage(this, 'odometro')">
+                                <input type="file" id="file_zip_admin" name="archivo_zip" accept=".zip,application/zip,application/x-zip-compressed" class="d-none" onchange="previewZipFile(this, 'contenedor_preview_zip_admin')">
+                                <div class="alert alert-light border fs-12 text-muted mb-3 py-2 px-3 rounded-3">
+                                    <i class="ri-information-line text-primary me-1"></i> <strong>Tip de Nombres:</strong> Las fotos pueden llamarse <code>frente.jpg</code>, <code>atras.jpg</code>, <code>izq.jpg</code>, <code>der.jpg</code>, <code>odometro.jpg</code> o números (1 a 5). Si tienen nombres automáticos de cámara, se asignarán en orden.
+                                </div>
                             </div>
-                        </div>
-
-                        <!-- Contenedor dinámico de extras -->
-                        <div id="contenedor_extras_admin" class="row g-3 mb-3"></div>
-                        <div class="text-center mb-3">
-                            <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill border-dashed fw-semibold" onclick="agregarEvidenciaExtraAdmin();">
-                                <i class="ri-add-circle-line me-1"></i> Agregar Fotografía Adicional
-                            </button>
                         </div>
 
                         <div class="mb-2">
@@ -393,6 +428,55 @@
             <div class="modal-footer bg-white border-top py-3 px-4 d-flex justify-content-end">
                 <button type="button" class="btn btn-secondary rounded-pill fw-semibold px-4" data-bs-dismiss="modal">
                     <i class="ri-close-line me-1"></i> Cerrar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL CONFIRMAR CITA / RECEPCIÓN CLIENTE O DISTRIBUIDOR -->
+<div class="modal fade" id="modalConfirmarDestinoCliente" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-3">
+            <div class="modal-header bg-success-subtle border-bottom-0 pb-3">
+                <div class="d-flex align-items-center">
+                    <div class="avatar-sm me-3">
+                        <span class="avatar-title bg-success text-white rounded-circle fs-3 shadow-sm">
+                            <i class="ri-phone-check-line"></i>
+                        </span>
+                    </div>
+                    <div>
+                        <h5 class="modal-title fw-bold text-success mb-0">Confirmación de Cita en Destino</h5>
+                        <small class="text-muted">Envío: <strong id="conf_dest_lbl_folio" class="text-dark">-</strong></small>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <form id="formConfirmarDestinoCliente">
+                    <input type="hidden" id="conf_dest_id_envio" name="id_envio" value="">
+                    
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-muted fs-11 text-uppercase">Nombre del Contacto Receptor <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="conf_dest_contacto" name="contacto" placeholder="Ej. Juan Pérez - Jefe de Patio / Distribuidor" required>
+                        <small class="text-muted">Persona que confirmó la disponibilidad para recibir las unidades.</small>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-muted fs-11 text-uppercase">Fecha y Hora Pactada de Cita <span class="text-danger">*</span></label>
+                        <input type="datetime-local" class="form-control fw-semibold" id="conf_dest_fecha_cita" name="fecha_cita" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-muted fs-11 text-uppercase">Notas / Acuerdos Especiales</label>
+                        <textarea class="form-control" id="conf_dest_notas" name="notas" rows="3" placeholder="Restricciones de horario, acceso a patio, documentos requeridos..."></textarea>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer bg-light border-top-0 pt-3 d-flex justify-content-between">
+                <button type="button" class="btn btn-sm btn-light border px-3 rounded-pill fw-semibold" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-success px-4 rounded-pill fw-semibold shadow-sm" onclick="guardarConfirmacionDestino();">
+                    <i class="ri-checkbox-circle-line me-1"></i> Confirmar Cita y Autorizar
                 </button>
             </div>
         </div>
