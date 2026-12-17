@@ -172,10 +172,24 @@
 .srv-modulo .srv-btn-terminar:hover, .srv-modulo .srv-btn-terminar:focus { background: #cdebe5; color: #08584c; border-color: #0a6b5d; }
 .srv-modulo .srv-bandeja .srv-titulo .srv-btn, .srv-modulo .srv-bandeja .modal-footer .srv-btn { min-height: 44px; }
 
+/* Catálogos de servicio */
+.srv-modulo .srv-card-subtitulo { font-size: 15px; font-weight: 600; margin: 0; color: var(--srv-texto); }
+.srv-modulo .srv-catalogo-nombre { font-size: 18px; font-weight: 600; margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.srv-modulo .srv-tipos .list-group-item { padding: 12px 18px; border-color: var(--srv-borde); color: var(--srv-texto); }
+.srv-modulo .srv-tipos .list-group-item:hover { background: var(--srv-encabezado); }
+.srv-modulo .srv-tipos .list-group-item.active { background: #e6f3fb; border-color: var(--srv-borde); color: var(--srv-texto); }
+.srv-modulo .srv-tipos .list-group-item.active .srv-tipo-nombre { color: #16618c; }
+.srv-modulo .srv-tipos .srv-chip { white-space: nowrap; }
+.srv-modulo .srv-tabs-interna { padding: 0; }
+.srv-modulo .srv-fila-inactiva td { background: #f8f9fa; color: var(--srv-tenue); }
+.srv-modulo #campo-opciones .input-group .srv-btn { padding: 6px 12px; }
+
 /* Móvil: objetivos táctiles de 44px */
 @media (max-width: 767.98px) {
     .srv-modulo .srv-btn, .srv-modulo .srv-tabs .nav-link, .srv-modulo .form-control, .srv-modulo .form-select, .srv-modulo .srv-calendario .fc-button { min-height: 44px; }
     .srv-modulo .srv-acciones .srv-btn { flex: 1 1 100%; }
+    .srv-modulo .srv-tipos .list-group-item { min-height: 44px; }
+    .srv-modulo #cat-acciones { width: 100%; }
     .srv-modulo .srv-avance { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 12px; }
     .srv-modulo .srv-avance li { font-size: 11px; overflow-wrap: anywhere; }
     .srv-modulo .srv-reciente-pie a, .srv-modulo .srv-indicador-nota a, .srv-modulo #ot-abiertas a { display: inline-block; padding: 12px 0; }

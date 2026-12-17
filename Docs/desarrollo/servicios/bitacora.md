@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 17:50 (America/Mexico_City) · B · Rediseño visual, bloque 4: catálogos de servicio
+- Solo presentación: sin cambios de backend, endpoints, payloads ni de la carga, `values()`, `save()` o `toggle()`.
+- Cambian `Srv_catalogos/index.php`, `partials/modales.php`, `catalogos/index.js` y `servicios.css` (solo se agregan reglas).
+- Barra con ruta, tarjetas `srv-card`, pestañas con subrayado, tablas `srv-tabla`, chips (Disponible, Falta checklist, Inactivo, Activo) y botones `srv-`; modal de campo con opciones en `srv-item`.
+- Cambios visibles aprobados: tipo seleccionado en azul claro (conserva `active` y `aria-current`); Reactivar secundario; encabezados `h2`/`h3`.
+- Verificación: `node --check`, `php -l`, siete suites en verde; nueva prueba de catálogos en Chromium (12/12 antes del cambio, 13/13 después, a 390 y 1440 px) y bloques 1 a 3 sin cambios.
+- Pendiente: captura "después", comparación y pruebas manuales. Siguiente: bloque 5 (cierre).
+
 ## 2026-12-17 17:44 (America/Mexico_City) · B · Rediseño visual, bloque 3: agenda del taller y bandeja del técnico
 - Solo presentación: sin cambios de backend, endpoints, payloads ni de la lógica de FullCalendar.
 - Cambian `Srv_agenda/index.php`, `partials/modales.php`, `Srv_bandeja/index.php`, `agenda/index.js`, `bandeja/index.js` y `servicios.css`.
