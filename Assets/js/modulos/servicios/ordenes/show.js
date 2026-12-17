@@ -3,6 +3,8 @@ const SrvOrdenShow = {
     data: null,
     users: [],
     catalogsReady: false,
+    checklists: {},
+    checklistLoading: {},
     sequence: 0,
     actions: {
         inspeccionar: ['Registrar inspección', 'inspection', 'w'],
@@ -26,6 +28,7 @@ const SrvOrdenShow = {
         this.installSafeResponses();
         this.bind();
         this.load();
+        this.loadChecklist('inspeccion_inicial');
         this.loadCatalogs();
     },
     // Net.post no expone onError. Este filtro se limita a la API de esta pantalla.
@@ -109,8 +112,10 @@ const SrvOrdenShow = {
         });
         $('#form-inspeccion').on('submit', e => {
             e.preventDefault();
-            if (!this.can('inspeccionar')) return;
-            this.save('inspection', new FormData(e.currentTarget), $(e.currentTarget).find(':submit'));
+            if (!this.can('inspeccionar') || !this.checklists.inspeccion_inicial) return;
+            const payload = new FormData(e.currentTarget);
+            payload.set('respuestas', JSON.stringify(this.answers($('#checklist-inspeccion'))));
+            this.save('inspection', payload, $(e.currentTarget).find(':submit'));
         });
         $('.form-comentario').on('submit', e => {
             e.preventDefault();
@@ -175,6 +180,15 @@ const SrvOrdenShow = {
     },
     itemLabel(clave) {
         return this.qualityItems().find(item => item.clave === clave)?.descripcion ?? clave;
+    },
+    loadChecklist(type) {
+        if (this.checklists[type] || this.checklistLoading[type]) return;
+        this.checklistLoading[type] = true;
+        Sys_Core.Net.get({url: `${this.api}/checklists/${type}`, onSuccess: res => {
+            this.checklists[type] = res.data;
+            this.renderChecklist($('#checklist-inspeccion'), type, res.data);
+            this.updateForms();
+        }, onComplete: () => { this.checklistLoading[type] = false; }});
     },
     // photos: pide foto en los reactivos rechazados que la requieran (solo al rechazar calidad).
     renderChecklist($container, prefix, items, photos = false) {
@@ -492,7 +506,7 @@ const SrvOrdenShow = {
         $('#subir-evidencias').toggleClass('d-none', !evidence);
         $('#form-asignaciones').toggleClass('d-none', !this.can('iniciar'));
         $('#form-asignaciones > fieldset').prop('disabled', !this.can('iniciar') || !this.catalogsReady);
-        $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar'));
+        $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar') || !this.checklists.inspeccion_inicial);
         $('#form-calidad :submit').prop('disabled', !this.qualityItems().length);
     },
     openAction($button) {

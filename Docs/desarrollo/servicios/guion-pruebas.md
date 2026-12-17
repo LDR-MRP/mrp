@@ -69,7 +69,6 @@ Requieren dos técnicos en la misma planta (rol con Ver y Actualizar en la bande
 | 35 | Detalle de la OT | Abrir Ejecución en una OT con programación y tramos | Muestra horario, técnico y lugar, los tramos por ciclo, horas hombre y tiempo de la actividad |
 | 36 | Bandeja en celular | Abrir `/srv_bandeja` en un teléfono y registrar un avance; bloquear y volver | Botones cómodos, sin desplazamiento horizontal; al volver se actualiza |
 | 37 | Permisos en pantalla | Rol con solo Ver en agenda; rol con solo Ver en bandeja; rol sin Catálogos | Sin botones de cambio; sin Ver en Catálogos no aparece la pestaña Lugares |
-| 38 | Inspección sin checklist | En una OT `registrada`, inspeccionar sin foto y con una foto. Abrir además una OT inspeccionada antes del cambio | Sin checklist ni combustible en pantalla, y con los datos generales. Sin foto no se envía; con una pasa a `inspeccionada`. La OT anterior muestra su checklist igual |
 
 La falta de `srv_005` (503) se cubre en `test_bandeja.php`; no hace falta quitar tablas para probarla.
 
@@ -86,7 +85,8 @@ curl -s -H "$H" -H 'Content-Type: application/json' -X POST $BASE/service-orders
 ID=$(php -r 'echo json_decode(file_get_contents("01-abrir.json"))->data->idorden;')
 
 # 2. Inspección inicial con foto
-curl -s -H "$H" -X POST $BASE/service-orders/$ID/inspection -F "observaciones=" -F "fotos[]=@foto.jpg" | tee 02-inspeccion.json
+RESP='[{"clave":"carroceria","valor":"ok"},{"clave":"danos_visibles","valor":"ok"},{"clave":"pintura","valor":"con_observacion","comentario":"Rayón"},{"clave":"cristales_faros_espejos","valor":"ok"},{"clave":"accesorios","valor":"ok"},{"clave":"fluidos","valor":"ok"},{"clave":"llaves","valor":"ok"},{"clave":"interior","valor":"ok"},{"clave":"combustible","valor":"1/2"}]'
+curl -s -H "$H" -X POST $BASE/service-orders/$ID/inspection -F "respuestas=$RESP" -F "observaciones=" -F "fotos[]=@foto.jpg" | tee 02-inspeccion.json
 
 # Ver detalle y acciones permitidas
 curl -s -H "$H" $BASE/service-orders/$ID | tee 03-detalle.json | head -c 600; echo

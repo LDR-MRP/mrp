@@ -22,7 +22,7 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | Acción | Desde | Hacia | Permiso | Condiciones (si no se cumplen: 422 o 409) | AuditAction |
 | --- | --- | --- | --- | --- | --- |
 | `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` disponible en el catálogo. Congela `config_servicio` | CREATED |
-| `inspeccionar` | `registrada` | `inspeccionada` | w | Al menos 1 foto. Sin checklist (D33) | UPDATED |
+| `inspeccionar` | `registrada` | `inspeccionada` | w | Checklist `inspeccion_inicial` completo en los reactivos obligatorios; al menos 1 foto | UPDATED |
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
 | `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |

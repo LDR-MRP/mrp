@@ -8,6 +8,12 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 16:05 (America/Mexico_City) · A y B · Se revierte D33 y se cancela D34
+- D33 (inspección inicial sin checklist) se aplicó y se revirtió el mismo día. La inspección vuelve a exigir el checklist completo y al menos una foto.
+- `show.js` y la documentación de D33 habían entrado en `b3cc6f1c` y `06c7bb7a`; se corrigen en el commit de la reversión. Servidor, vista y pruebas nunca tuvieron commit.
+- Entre `b3cc6f1c` y ese commit, la pantalla no envía el checklist y el servidor lo exige: la inspección responde 422. No publicar esos commits sin la reversión.
+- El caso 38 sale del guion. D34 se canceló antes de aplicarse: no cambió nada en el repo.
+
 ## 2026-12-17 15:40 (America/Mexico_City) · A y B · Inspección inicial sin checklist (D33)
 - **Cambio de comportamiento:** la inspección inicial solo exige una foto. La pantalla ya no muestra el checklist ni el combustible. Cambia la sección 2.2 del requerimiento.
 - Cambian `Srv_checklistEnum`, `StoreInspectionRequest`, `Srv_flujoService`, `tab_inspeccion.php`, `ordenes/show.js` y tres suites. Sin migración: `respuestas` guarda `[]`.
