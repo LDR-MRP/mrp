@@ -1,0 +1,78 @@
+<?php
+
+/**
+ * Abre y cierra tramos, y pasa sus totales a la actividad. No valida permisos ni abre
+ * transacciones: lo hace quien la usa, con la OT ya bloqueada.
+ */
+class Srv_tiemposService
+{
+    public const TRABAJO = 'trabajo';
+    public const EN_PROCESO = 'en_proceso';
+    public const PAUSA = 'pausa';
+    public const MOTIVOS = ['secado', 'curado', 'otro'];
+
+    private Srv_tramoModel $tramoModel;
+    private Srv_alcanceModel $alcanceModel;
+
+    public function __construct(?Srv_tramoModel $tramoModel = null, ?Srv_alcanceModel $alcanceModel = null)
+    {
+        $this->tramoModel = $tramoModel ?? new Srv_tramoModel();
+        $this->alcanceModel = $alcanceModel ?? new Srv_alcanceModel();
+    }
+
+    public static function seconds(string $start, string $end): int
+    {
+        return (new DateTimeImmutable($end))->getTimestamp() - (new DateTimeImmutable($start))->getTimestamp();
+    }
+
+    /** $data: idorden, idactividad, ciclo, tecnicoid, tipo y, en una espera, motivo y motivo_detalle. */
+    public function open(array $data, string $now, int $userId): int
+    {
+        $id = $this->tramoModel->create($data + ['inicio' => $now], $now, $userId);
+        $this->persisted($id);
+        return $id;
+    }
+
+    /** Sin $review, un tramo de trabajo que supera el máximo de horas queda por revisar. */
+    public function close(array $segment, string $now, ?string $note, int $userId, ?string $review = null): void
+    {
+        $review ??= $segment['tipo'] === self::TRABAJO
+            && self::seconds($segment['inicio'], $now) > Srv_tramosService::maxHours() * 3600 ? 'por_revisar' : 'no_requiere';
+        $this->persisted($this->tramoModel->close((int)$segment['idtramo'], $now, $note, $review, $userId));
+    }
+
+    /** Cierra todo lo abierto de una OT, con $reason en el tramo y en log_audit, y actualiza sus actividades. */
+    public function closeOrder(int $orderId, string $reason, string $now, int $userId): void
+    {
+        foreach ($this->tramoModel->openByOrder($orderId) as $segment) {
+            $this->close($segment, $now, $reason, $userId);
+            $this->persisted($this->tramoModel->logAudit(
+                (int)$segment['idtramo'], AuditAction::UPDATED, "Tramo cerrado. Motivo: {$reason}", $userId));
+            $this->refresh($orderId, (int)$segment['idactividad'], $userId);
+        }
+    }
+
+    /**
+     * inicio, fin y horas de la actividad salen de sus tramos, con las correcciones aplicadas.
+     * Las horas reales son horas hombre: solo tramos de trabajo cerrados. Sin terminar, no hay fin.
+     */
+    public function refresh(int $orderId, int $activityId, int $userId): void
+    {
+        $totals = $this->tramoModel->totals($activityId);
+        if ((int)$totals['tramos'] === 0) {
+            return;
+        }
+        $this->persisted($this->alcanceModel->updateActivity($orderId, $activityId, [
+            'fecha_inicio' => $totals['inicio'],
+            'fecha_fin' => (int)$totals['abiertos'] > 0 ? null : $totals['fin'],
+            'horas_reales' => round((int)$totals['segundos_trabajo'] / 3600, 2),
+        ], $userId));
+    }
+
+    private function persisted(mixed $result): void
+    {
+        if (!$result) {
+            throw new RuntimeException('No se pudo persistir el tramo.');
+        }
+    }
+}

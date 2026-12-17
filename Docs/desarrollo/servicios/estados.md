@@ -26,24 +26,30 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
 | `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
-| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original con técnico asignado | UPDATED |
+| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original con técnico asignado. Si está programada, el técnico es el de la agenda: enviar otro da 422 | UPDATED |
 | `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
 | `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
-| `enviar_calidad` | `en_proceso` | `en_calidad` | w | Toda actividad original o adicional autorizada tiene `fecha_fin` y `horas_reales`; ningún adicional pendiente | UPDATED |
+| `enviar_calidad` | `en_proceso` | `en_calidad` | w | Toda actividad original o adicional autorizada tiene `fecha_fin` y `horas_reales`; ningún adicional pendiente; ningún tramo de tiempo abierto (409) | UPDATED |
 | `aprobar_calidad` | `en_calidad` | `liberada` | u | Checklist congelado en la OT completo y **sin reactivos en `rechazado`**; **PDI cargado** en ese mismo dictamen | APPROVED |
 | `rechazar_calidad` | `en_calidad` | `en_proceso` | u | Observaciones obligatorias; foto en cada reactivo `rechazado` que la requiera. Queda el dictamen con su `intento` | REJECTED |
 | `cerrar` | `liberada` | `finalizada` | u | Costos reales capturados en actividades y consumos en materiales; al menos 1 foto de etapa `cierre`. Fija `total_real` | FINALIZED |
-| `cancelar` | Cualquiera excepto `finalizada` y `cancelada` | `cancelada` | d | Motivo obligatorio (mínimo 10 caracteres) | CANCELED |
+| `cancelar` | Cualquiera excepto `finalizada` y `cancelada` | `cancelada` | d | Motivo obligatorio (mínimo 10 caracteres). Cierra los tramos abiertos con el motivo "OT cancelada" | CANCELED |
 
 Ambos dictámenes responden 409 si la OT no tiene `config_servicio` (ver `habilitacion.md`, paso 5).
+
+`iniciar`, `enviar_calidad`, `cancelar` y Registrar ejecución responden **503** si falta la migración `srv_005`.
 
 Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | Acción | Estatus permitidos | Permiso |
 | --- | --- | --- |
 | Editar datos generales | `registrada`, `inspeccionada` | w |
 | Guardar alcance y presupuesto (exige los campos técnicos obligatorios) | `inspeccionada` | w |
-| Registrar ejecución (horas, consumos, costos reales) | `en_proceso` | w |
+| Registrar ejecución (horas, consumos, costos reales). Los tiempos medidos con tramos no se capturan a mano (422) | `en_proceso` | w |
+| Programar, reprogramar y quitar de la agenda | `autorizada`, `en_proceso` | `SRV_AGENDA` w, u, d |
+| Iniciar y reanudar en la bandeja | `en_proceso` | `SRV_BANDEJA` u |
+| Pausar, poner en proceso y terminar en la bandeja | `en_proceso`, `adicional_por_autorizar` | `SRV_BANDEJA` u |
+| Corregir un tramo | Cualquiera excepto `finalizada` y `cancelada` | `SRV_AGENDA` u |
 | Subir evidencias | Cualquiera excepto `finalizada` y `cancelada` | w |
 | Consultar | Todos | r |
 
@@ -52,6 +58,8 @@ Mientras no se definan los roles, **las acciones se autorizan con los permisos d
 - `r` consultar · `w` operar (abrir, inspeccionar, presupuestar, ejecutar, solicitar adicional, enviar a calidad, subir evidencias) · `u` autorizar, dictaminar calidad y cerrar · `d` cancelar.
 - Se leen por `rolid` con `PermisosModel::permisosModulo()`; no se confía en el cliente.
 - Los catálogos usan su propio módulo, `SRV_CATALOGOS`: `r` consultar · `w` altas · `u` ediciones · `d` inactivar y reactivar. No da acceso a las OT, ni al revés.
+- La agenda usa `SRV_AGENDA`: `r` ver · `w` programar · `u` reprogramar y revisar tiempos · `d` quitar. Los lugares usan `SRV_CATALOGOS`.
+- La bandeja usa `SRV_BANDEJA`: `r` ver lo propio y poder ser asignado en la agenda · `u` registrar avance.
 - **No se modifica `RoleEnum` en el MVP.** Al resolver P-01 se agregan los casos y `getTransitionConfig('service_order')`.
 
 ## Alcance de datos (IDOR)

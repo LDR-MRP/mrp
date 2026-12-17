@@ -1,0 +1,573 @@
+<?php
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+// Autónomo: servicios y requests reales con modelos en memoria; nunca carga bootstrap, Config, Helpers ni BD.
+$project = dirname(__DIR__, 2);
+foreach (['LogLevel', 'AuditAction', 'Srv_estatusEnum', 'Srv_accionEnum', 'Srv_checklistEnum', 'Srv_tipoDatoEnum'] as $enum) {
+    require_once $project . '/Enums/' . $enum . '.php';
+}
+foreach (['ServiceResponse', 'ApiResponser', 'Requests', 'Auditable'] as $core) {
+    require_once $project . '/Libraries/Core/' . $core . '.php';
+}
+const SRV_ORDENES = 1;
+const SRV_CATALOGOS = 2;
+const SRV_AGENDA = 3;
+const SRV_BANDEJA = 4;
+
+trait Loggable
+{
+    protected function logMessage(mixed $message, mixed $level = null, array $context = []): void { Bitacora::$rows[] = [$level, $context]; }
+}
+class Bitacora { public static array $rows = []; }
+
+class TallerPDO extends PDO
+{
+    public array $t = ['ordenes' => [], 'actividades' => [], 'programacion' => [], 'tramos' => [], 'correcciones' => [], 'audit' => [], 'historial' => []];
+    private ?array $snapshot = null;
+    public function __construct() {}
+    public function beginTransaction(): bool
+    {
+        if ($this->inTransaction()) { throw new RuntimeException('Transacción anidada.'); }
+        $this->snapshot = $this->t;
+        return true;
+    }
+    public function inTransaction(): bool { return $this->snapshot !== null; }
+    public function commit(): bool { $this->snapshot = null; return true; }
+    public function rollBack(): bool { $this->t = $this->snapshot; $this->snapshot = null; return true; }
+    public function add(string $table, string $pk, array $row): int
+    {
+        $id = max([0, ...array_keys($this->t[$table])]) + 1;
+        $this->t[$table][$id] = [$pk => $id] + $row;
+        return $id;
+    }
+}
+
+/** Para los modelos reales: registra el SQL y comprueba que cada marcador tenga su parámetro. */
+class Mysql
+{
+    public static array $queries = [];
+    public function __construct() {}
+    public function select_all(string $query, array $arrValues = [])
+    {
+        self::$queries[] = [$query, $arrValues];
+        if (substr_count($query, '?') !== count($arrValues)) { throw new LogicException('Marcadores y parámetros no coinciden: ' . $query); }
+        return [];
+    }
+}
+
+/** Rol 1 coordinador (OT y agenda); 5 igual, sin permiso d; 2 técnico (solo bandeja); 3 bandeja de solo lectura; 4 nada. */
+class Srv_permisosService
+{
+    public function can(array $user, string $permiso, ?int $modulo = null): bool
+    {
+        return match ($user['rolid']) {
+            1 => $modulo !== SRV_BANDEJA,
+            5 => $modulo !== SRV_BANDEJA && $permiso !== 'd',
+            2 => $modulo === SRV_BANDEJA && in_array($permiso, ['r', 'u'], true),
+            3 => $modulo === SRV_BANDEJA && $permiso === 'r',
+            default => false,
+        };
+    }
+    public function canView(array $user, array $orden): bool { return $user['plantaid'] === $orden['plantaid']; }
+    public function scopeFilters(array $user): array { return ['plantaid' => $user['plantaid']]; }
+    public function allowedActions(array $user, array $orden): array { return []; }
+}
+class Srv_vinService { public function lookup(string $vin): ?array { return null; } }
+class Srv_catalogosService {}
+class Srv_camposService { public function configOf(array $o): array { return ['campos' => [], 'checklist' => []]; } }
+
+foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_agendaModel', 'Srv_tramoModel', 'Srv_bandejaModel'] as $model) {
+    require_once $project . '/Models/' . $model . '.php';
+}
+foreach (['Srv_relojService', 'Srv_tallerService', 'Srv_costosService', 'Srv_tiemposService', 'Srv_tramosService', 'Srv_bandejaService',
+    'Srv_flujoService', 'Srv_ordenesService'] as $service) {
+    require_once $project . '/Services/' . $service . '.php';
+}
+require_once $project . '/Requests/Srv_ordenes/BaseOrdenRequest.php';
+require_once $project . '/Requests/Srv_bandeja/AvanceRequest.php';
+require_once $project . '/Requests/Srv_bandeja/EsperaRequest.php';
+require_once $project . '/Controllers/Api/V1/Srv_bandejaController.php';
+
+/** Mismo error que da MySQL cuando falta una tabla. */
+function sinTabla(string $table, int $code = 1146): never
+{
+    $e = new PDOException("SQLSTATE[42S02]: Base table or view not found: {$code} Table 'demo.{$table}' doesn't exist");
+    $e->errorInfo = ['42S02', $code, "Table 'demo.{$table}' doesn't exist"];
+    throw $e;
+}
+
+class RelojFijo extends Srv_relojService
+{
+    public string $hora = '2026-12-17 08:00:00';
+    public function now(): string { return $this->hora; }
+}
+
+trait EnMemoria
+{
+    public function __construct(private TallerPDO $pdo) {}
+    public function getConexion(): PDO { return $this->pdo; }
+    public function logAudit(int $resourceId, AuditAction $action, ?string $comment = '', ?int $userId = null): bool
+    { $this->pdo->t['audit'][] = [$this->getTableName(), $resourceId, $action, $comment, $userId]; return true; }
+    private function requireTransaction(): void
+    { if (!$this->pdo->inTransaction()) { throw new LogicException('Escritura o bloqueo fuera de transacción.'); } }
+    private function duplicate(): never { $e = new PDOException('Duplicado'); $e->errorInfo = ['23000', 1062, '']; throw $e; }
+}
+class OrdenFake extends Srv_ordenModel
+{
+    use EnMemoria;
+    public function get(int $id): array|false { return $this->pdo->t['ordenes'][$id] ?? false; }
+    public function getForUpdate(int $id): array|false { $this->requireTransaction(); return $this->get($id); }
+    public function list(array $filters = []): array { return [$this->get($filters['idorden'])]; }
+    public function getHistory(int $id, int $limit = 100, int $offset = 0): array { return []; }
+    public function updateStatus(int $id, Srv_estatusEnum $status, int $userId): bool { $this->pdo->t['ordenes'][$id]['estatus'] = $status->value; return true; }
+    public function updateTotals(int $id, float $estimated, ?float $actual, int $userId): bool { return true; }
+    public function addHistory(int $id, Srv_accionEnum $action, ?Srv_estatusEnum $previous, Srv_estatusEnum $next, ?string $comment, int $userId): int
+    { return $this->pdo->add('historial', 'idhistorial', ['idorden' => $id, 'accion' => $action->value]); }
+}
+class AlcanceFake extends Srv_alcanceModel
+{
+    use EnMemoria;
+    public function getTableName(): string { return 'srv_tra_actividades'; }
+    public function getActivities(int $orderId, int $limit = 100, int $offset = 0): array
+    { return array_values(array_map(fn(array $a): array => $a + ['tecnico' => null], array_filter($this->pdo->t['actividades'], fn(array $a): bool => $a['idorden'] === $orderId))); }
+    public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array { return []; }
+    public function getFieldValues(int $orderId, int $limit = 100, int $offset = 0): array { return []; }
+    public function updateActivity(int $orderId, int $activityId, array $data, int $userId): bool
+    { $this->requireTransaction(); $this->pdo->t['actividades'][$activityId] = $data + $this->pdo->t['actividades'][$activityId]; return true; }
+}
+class InspeccionFake extends Srv_inspeccionModel { use EnMemoria; public function list(int $id, int $limit = 100, int $offset = 0): array { return []; } }
+class EvidenciaFake extends Srv_evidenciaModel { use EnMemoria; public function list(int $id, array $filters = []): array { return []; } }
+class AgendaFake extends Srv_agendaModel
+{
+    use EnMemoria;
+    public bool $fail = false;
+    public function activeByOrder(int $orderId): array
+    {
+        if ($this->fail) { sinTabla('srv_tra_programacion'); }
+        return array_values(array_map(fn(array $p): array => $p + ['terminada' => '0', 'tecnico' => 'T', 'lugar' => null],
+            array_filter($this->pdo->t['programacion'], fn(array $p): bool => $p['idorden'] === $orderId)));
+    }
+    public function lockPlant(int $plantId, int $seconds): bool { return true; }
+    public function unlockPlant(int $plantId): void {}
+}
+class TramoFake extends Srv_tramoModel
+{
+    use EnMemoria;
+    public bool $fail = false;
+    public bool $hideBusy = false;
+    private function rows(callable $filter): array
+    {
+        if ($this->fail) { sinTabla('srv_tra_tramos'); }
+        $rows = [];
+        foreach ($this->pdo->t['tramos'] as $id => $t) {
+            $c = null;
+            foreach ($this->pdo->t['correcciones'] as $row) { if ($row['idtramo'] === $id) { $c = $row; } }
+            $o = $this->pdo->t['ordenes'][$t['idorden']];
+            $row = $t + ['inicio_vigente' => $c['inicio_nuevo'] ?? $t['inicio'], 'fin_vigente' => $c['fin_nuevo'] ?? $t['fin'], 'tecnico' => 'T',
+                'actividad' => $this->pdo->t['actividades'][$t['idactividad']]['descripcion'], 'folio' => $o['folio'], 'estatus' => $o['estatus'],
+                'plantaid' => $o['plantaid'], 'usuarioid' => 1];
+            if ($filter($row)) { $rows[] = $row; }
+        }
+        return $rows;
+    }
+    public function find(int $id): array|false { return $this->rows(fn(array $t): bool => $t['idtramo'] === $id)[0] ?? false; }
+    public function byOrder(int $orderId): array { return $this->rows(fn(array $t): bool => $t['idorden'] === $orderId); }
+    public function openByOrder(int $orderId): array { return $this->rows(fn(array $t): bool => $t['idorden'] === $orderId && $t['fin'] === null); }
+    public function measuredActivities(int $orderId): array { return array_values(array_unique(array_column($this->byOrder($orderId), 'idactividad'))); }
+    public function openWork(int $technicianId): array|false
+    { return $this->hideBusy ? false : ($this->rows(fn(array $t): bool => $t['tecnicoid'] === $technicianId && $t['fin'] === null && $t['tipo'] === 'trabajo')[0] ?? false); }
+    public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool { return false; }
+    public function totals(int $activityId, ?int $cycle = null): array
+    {
+        $rows = $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && ($cycle === null || $t['ciclo'] === $cycle));
+        $ends = array_filter(array_column($rows, 'fin_vigente'));
+        return ['tramos' => count($rows), 'abiertos' => count(array_filter($rows, fn(array $t): bool => $t['fin'] === null)),
+            'inicio' => $rows ? min(array_column($rows, 'inicio_vigente')) : null, 'fin' => $ends ? max($ends) : null,
+            'segundos_trabajo' => array_sum(array_map(fn(array $t): int => $t['tipo'] === 'trabajo' && $t['fin'] !== null
+                ? strtotime($t['fin_vigente']) - strtotime($t['inicio_vigente']) : 0, $rows))];
+    }
+    /** Aplica los mismos índices únicos que srv_005. */
+    public function create(array $data, string $now, int $userId): int
+    {
+        $this->requireTransaction();
+        foreach ($this->pdo->t['tramos'] as $t) {
+            if ($t['fin'] === null && ($t['idactividad'] === $data['idactividad']
+                || ($t['tipo'] === 'trabajo' && $data['tipo'] === 'trabajo' && $t['tecnicoid'] === $data['tecnicoid']))) { $this->duplicate(); }
+        }
+        return $this->pdo->add('tramos', 'idtramo', $data + ['motivo' => null, 'motivo_detalle' => null, 'fin' => null, 'cerrado_por' => null,
+            'observaciones' => null, 'revision' => 'no_requiere', 'created_at' => $now, 'created_by' => $userId]);
+    }
+    public function close(int $id, string $end, ?string $note, string $review, int $userId): bool
+    {
+        $this->requireTransaction();
+        if ($this->pdo->t['tramos'][$id]['fin'] !== null) { return false; }
+        $this->pdo->t['tramos'][$id] = ['fin' => $end, 'observaciones' => $note, 'revision' => $review, 'cerrado_por' => $userId] + $this->pdo->t['tramos'][$id];
+        return true;
+    }
+    public function setReview(int $id, string $review, string $now, int $userId): bool
+    { $this->pdo->t['tramos'][$id]['revision'] = $review; return true; }
+    public function addCorrection(int $id, array $previous, array $new, string $reason, string $now, int $userId): int
+    { return $this->pdo->add('correcciones', 'idcorreccion', ['idtramo' => $id, 'inicio_nuevo' => $new['inicio'], 'fin_nuevo' => $new['fin']]); }
+}
+class BandejaFake extends Srv_bandejaModel
+{
+    use EnMemoria;
+    public function activities(int $technicianId, ?int $activityId = null): array
+    {
+        $rows = [];
+        foreach ($this->pdo->t['actividades'] as $id => $a) {
+            $o = $this->pdo->t['ordenes'][$a['idorden']];
+            if ($a['tecnicoid'] !== $technicianId || ($activityId !== null && $activityId !== $id)
+                || !in_array($o['estatus'], ['autorizada', 'en_proceso', 'adicional_por_autorizar'], true)
+                || ($a['origen'] === 'adicional' && $a['estatus_autorizacion'] !== 'autorizada')) { continue; }
+            $tramos = array_filter($this->pdo->t['tramos'], fn(array $t): bool => $t['idactividad'] === $id);
+            $open = current(array_filter($tramos, fn(array $t): bool => $t['fin'] === null)) ?: [];
+            $p = current(array_filter($this->pdo->t['programacion'], fn(array $p): bool => $p['idactividad'] === $id && $p['ciclo'] === $o['ciclo'])) ?: [];
+            $rows[] = ['actividad' => $a['descripcion'], 'ciclo' => $o['ciclo'], 'programado_inicio' => $p['inicio'] ?? null, 'programado_fin' => $p['fin'] ?? null,
+                'lugar' => null, 'idtramo' => $open['idtramo'] ?? null, 'tipo' => $open['tipo'] ?? null, 'motivo' => $open['motivo'] ?? null,
+                'motivo_detalle' => $open['motivo_detalle'] ?? null, 'inicio' => $open['inicio'] ?? null, 'tramos_total' => count($tramos),
+                'tramos_ciclo' => count(array_filter($tramos, fn(array $t): bool => $t['ciclo'] === $o['ciclo']))] + $a + $o;
+        }
+        return $rows;
+    }
+}
+
+/** Controlador real: solo sustituye la salida HTTP (header, echo y exit) por una excepción. */
+class SalidaHttp extends Exception {}
+class BandejaControllerFixture extends Controllers\Api\V1\Srv_bandejaController
+{
+    public function successResponse(mixed $data, string $message = '', int $code = 200)
+    { throw new SalidaHttp(json_encode(['code' => $code, 'data' => $data]), $code); }
+    public function errorResponse(string $message, int $code = 500, mixed $data = null)
+    { throw new SalidaHttp(json_encode(['code' => $code, 'message' => $message] + ($data ? ['errors' => $data] : [])), $code); }
+}
+
+$checks = 0;
+function verify(bool $condition, string $message): void
+{
+    global $checks;
+    $checks++;
+    if (!$condition) { throw new RuntimeException($message); }
+}
+
+try {
+    $pdo = new TallerPDO();
+    $clock = new RelojFijo();
+    $policy = new Srv_permisosService();
+    [$ordenModel, $alcance, $agendaModel, $tramoModel] = [new OrdenFake($pdo), new AlcanceFake($pdo), new AgendaFake($pdo), new TramoFake($pdo)];
+    $tiempos = new Srv_tiemposService($tramoModel, $alcance);
+    $bandeja = new Srv_bandejaService(new BandejaFake($pdo), $tramoModel, $ordenModel, $tiempos, $policy, $clock);
+    $tramos = new Srv_tramosService($tramoModel, $agendaModel, $ordenModel, $policy, $clock, $tiempos);
+    $flujo = new Srv_flujoService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy,
+        new Srv_costosService(), new Srv_camposService(), $agendaModel, $tramoModel, $clock);
+    $ordenes = new Srv_ordenesService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy, new Srv_costosService(),
+        new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel);
+
+    $coord = ['id' => 7, 'rolid' => 1, 'plantaid' => 10];
+    $ana = ['id' => 21, 'rolid' => 2, 'plantaid' => 10];
+    $beto = ['id' => 22, 'rolid' => 2, 'plantaid' => 10];
+    $lector = ['id' => 21, 'rolid' => 3, 'plantaid' => 10];
+    $nadie = ['id' => 21, 'rolid' => 4, 'plantaid' => 10];
+
+    $order = fn(string $status, int $ciclo = 1): int => $pdo->add('ordenes', 'idorden', ['estatus' => $status, 'plantaid' => 10, 'usuarioid' => 1, 'ciclo' => $ciclo,
+        'folio' => 'OT-' . (count($pdo->t['ordenes']) + 1), 'vin' => 'VIN', 'vin_modelo' => 'M', 'tipo_servicio' => 'pintura', 'total_estimado' => '10.00',
+        'total_real' => null, 'fecha_compromiso' => null, 'created_at' => 'x']);
+    $activity = fn(int $orderId, ?int $tech = 21, array $data = []): int => $pdo->add('actividades', 'idactividad', $data + ['idorden' => $orderId, 'tecnicoid' => $tech,
+        'origen' => 'original', 'estatus_autorizacion' => null, 'descripcion' => 'Actividad ' . (count($pdo->t['actividades']) + 1), 'fecha_inicio' => null,
+        'fecha_fin' => null, 'horas_reales' => null, 'costo_real' => null, 'costo_estimado' => '10.00', 'horas_estimadas' => '2.00', 'observaciones' => null]);
+    $plan = fn(int $orderId, int $activityId, int $tech, string $start, string $end, int $ciclo = 1): int => $pdo->add('programacion', 'idprogramacion',
+        ['idorden' => $orderId, 'idactividad' => $activityId, 'tecnicoid' => $tech, 'ciclo' => $ciclo, 'idlugar' => null, 'inicio' => $start, 'fin' => $end]);
+    $at = function (string $time, string $day = '2026-12-17') use ($clock): void { $clock->hora = "{$day} {$time}:00"; };
+    $expect = function (ServiceResponse $response, int $code, string $case, ?array $before = null) use ($pdo): mixed {
+        verify($response->code === $code, "{$case}: se esperaba {$code} y llegó {$response->code} ({$response->message}) " . json_encode($response->data));
+        verify(!$pdo->inTransaction(), "{$case}: dejó la transacción abierta.");
+        if ($before !== null) { verify($pdo->t === $before, "{$case}: cambió datos pese al error."); }
+        return $response->data;
+    };
+    $fail = fn(ServiceResponse $response, int $code, string $case, array $before): mixed => $expect($response, $code, $case, $before);
+
+    // --- Dos tiempos por actividad: horas hombre y tiempo de la actividad ---
+    $o1 = $order('en_proceso');
+    $a1 = $activity($o1);
+    $a2 = $activity($o1);
+    $before = $pdo->t;
+    $fail($bandeja->pause($a1, [], $ana), 409, 'Pausar sin iniciar', $before);
+    $fail($bandeja->resume($a1, [], $ana), 409, 'Reanudar sin iniciar', $before);
+    $fail($bandeja->finish($a1, [], $ana), 409, 'Terminar sin iniciar', $before);
+    $fail($bandeja->start($a1, $beto), 404, 'Iniciar una actividad ajena', $before);
+    $fail($bandeja->start(999, $ana), 404, 'Actividad inexistente', $before);
+    $fail($bandeja->start($a1, $lector), 403, 'Iniciar sin permiso u', $before);
+    $fail($bandeja->start($a1, $coord), 403, 'El coordinador no registra avance', $before);
+
+    $data = $expect($bandeja->start($a1, $ana), 200, 'Iniciar');
+    verify($data['actividad']['estado'] === 'trabajo' && $data['actividad']['acciones'] === ['pausar', 'en_proceso', 'terminar'] && $data['avisos'] === [], 'Estado al iniciar.');
+    verify($pdo->t['actividades'][$a1]['fecha_inicio'] === '2026-12-17 08:00:00' && $pdo->t['ordenes'][$o1]['estatus'] === 'en_proceso', 'Marca de inicio.');
+    $before = $pdo->t;
+    $fail($bandeja->start($a1, $ana), 409, 'Iniciar dos veces', $before);
+    $fail($bandeja->resume($a1, [], $ana), 409, 'Reanudar lo que está en trabajo', $before);
+    verify(str_contains($bandeja->start($a2, $ana)->message, 'OT-1: Actividad 1'), 'El mensaje no dice qué trabajo está abierto.');
+    $fail($bandeja->start($a2, $ana), 409, 'Dos trabajos abiertos (A13)', $before);
+    $tramoModel->hideBusy = true;
+    $fail($bandeja->start($a2, $ana), 409, 'Dos trabajos abiertos al mismo tiempo: índice único', $before);
+    $tramoModel->hideBusy = false;
+
+    $at('09:30');
+    $data = $expect($bandeja->pause($a1, ['observaciones' => 'Comida'], $ana), 200, 'Pausar');
+    verify($data['actividad']['estado'] === 'pausa' && $data['actividad']['horas_hombre'] === 1.5 && $pdo->t['tramos'][1]['observaciones'] === 'Comida', 'Datos de la pausa.');
+    verify($pdo->t['actividades'][$a1]['horas_reales'] === 1.5 && $pdo->t['actividades'][$a1]['fecha_fin'] === null, 'Horas al cerrar un tramo.');
+    $at('10:00');
+    $expect($bandeja->resume($a1, [], $ana), 200, 'Reanudar');
+    $at('10:15');
+    $data = $expect($bandeja->hold($a1, ['motivo' => 'secado'], $ana), 200, 'En proceso');
+    verify($data['actividad']['estado'] === 'en_proceso' && $data['actividad']['motivo'] === 'secado' && $data['actividad']['acciones'] === ['reanudar', 'terminar'], 'Datos de la espera.');
+    $expect($bandeja->start($a2, $ana), 200, 'La espera libera al técnico');
+    $fail($bandeja->resume($a1, [], $ana), 409, 'Reanudar con otro trabajo abierto', $pdo->t);
+    $at('11:15');
+    $data = $expect($bandeja->finish($a2, [], $ana), 200, 'Terminar la segunda');
+    verify($data['actividad']['estado'] === 'terminada' && $data['actividad']['horas_hombre'] === 1.0 && $data['actividad']['horas_actividad'] === 1.0, 'Tiempos de la segunda.');
+    // Cruza medianoche y termina estando en espera.
+    $at('06:00', '2026-12-18');
+    $expect($bandeja->resume($a1, [], $ana), 200, 'Reanudar al día siguiente');
+    $at('06:15', '2026-12-18');
+    $expect($bandeja->hold($a1, ['motivo' => 'otro', 'motivo_detalle' => 'Espera de pieza'], $ana), 200, 'Espera con detalle');
+    $at('08:00', '2026-12-18');
+    $data = $expect($bandeja->finish($a1, ['observaciones' => 'Listo'], $ana), 200, 'Terminar en espera');
+    verify($data['actividad']['horas_hombre'] === 2.0 && $data['actividad']['horas_actividad'] === 24.0, 'Horas hombre y tiempo de la actividad: ' . json_encode($data));
+    $a = $pdo->t['actividades'][$a1];
+    verify([$a['fecha_inicio'], $a['fecha_fin'], $a['horas_reales']] === ['2026-12-17 08:00:00', '2026-12-18 08:00:00', 2.0], 'Totales de la actividad.');
+    verify($a['costo_real'] === null, 'El costo debe seguir siendo manual.');
+    $fail($bandeja->start($a1, $ana), 409, 'Iniciar una terminada', $pdo->t);
+    $mine = array_filter($pdo->t['tramos'], fn(array $t): bool => $t['idactividad'] === $a1);
+    verify(array_column($mine, 'tipo') === ['trabajo', 'pausa', 'trabajo', 'en_proceso', 'trabajo', 'en_proceso'], 'Secuencia de tramos.');
+    $mine = array_values($mine);
+    foreach ($mine as $i => $t) { verify($i === 0 || $t['inicio'] === $mine[$i - 1]['fin'], 'Los tramos no son continuos.'); }
+    verify(end($pdo->t['audit'])[0] === 'srv_tra_tramos' && str_contains(end($pdo->t['audit'])[3], 'terminar'), 'Auditoría del avance.');
+
+    // --- Máximo de horas, avisos y corrección ---
+    $o2 = $order('en_proceso');
+    $b1 = $activity($o2);
+    $plan($o2, $b1, 21, '2026-12-19 08:00:00', '2026-12-19 10:00:00');
+    $at('07:59', '2026-12-19');
+    verify(count($expect($bandeja->start($b1, $ana), 200, 'Iniciar antes de lo programado')['avisos']) === 1, 'Falta el aviso de horario.');
+    $at('17:59', '2026-12-19');
+    $data = $expect($bandeja->pause($b1, [], $ana), 200, 'Pausar a las 10 horas');
+    verify(end($pdo->t['tramos'])['tipo'] === 'pausa' && $pdo->t['tramos'][count($pdo->t['tramos']) - 1]['revision'] === 'no_requiere', '10 horas exactas no requieren revisión.');
+    verify(count($data['avisos']) === 2, 'Faltan avisos de horario y de horas estimadas.');
+    $at('18:00', '2026-12-19');
+    $expect($bandeja->resume($b1, [], $ana), 200, 'Reanudar');
+    $at('04:01', '2026-12-20');
+    $expect($bandeja->finish($b1, [], $ana), 200, 'Terminar con más de 10 horas');
+    $long = array_key_last($pdo->t['tramos']);
+    verify($pdo->t['tramos'][$long]['revision'] === 'por_revisar' && $pdo->t['actividades'][$b1]['horas_reales'] === 20.02, 'El tramo largo debe marcarse y seguir sumando.');
+    $expect($tramos->approve($long, $coord), 200, 'Revisar');
+    verify($pdo->t['actividades'][$b1]['horas_reales'] === 20.02, 'Revisar no debe cambiar las horas.');
+    $expect($tramos->correct($long, ['inicio' => '2026-12-19 18:00:00', 'fin' => '2026-12-19 19:00:00', 'motivo' => 'Olvidó terminar'], $coord), 200, 'Corregir');
+    verify($pdo->t['actividades'][$b1]['horas_reales'] === 11.0 && $pdo->t['actividades'][$b1]['fecha_fin'] === '2026-12-19 19:00:00', 'Corregir no recalculó la actividad.');
+    $c1 = $activity($o2, 22);
+    $plan($o2, $c1, 22, '2026-12-20 08:00:00', '2026-12-20 10:00:00');
+    $at('08:00', '2026-12-20');
+    verify($bandeja->start($c1, $beto)->data['avisos'] === [], 'Aviso de más al iniciar a tiempo.');
+    $at('10:00', '2026-12-20');
+    verify($bandeja->finish($c1, [], $beto)->data['avisos'] === [], 'Aviso de más al terminar a tiempo y en lo estimado.');
+
+    // --- Tramo ajeno cerrado por el coordinador y reanudado por otro técnico ---
+    $c2 = $activity($o2, 22);
+    $expect($bandeja->start($c2, $beto), 200, 'Iniciar C2');
+    $at('12:00', '2026-12-20');
+    $expect($tramos->close(array_key_last($pdo->t['tramos']), 'Olvidó cerrar', $coord), 200, 'Cerrar un tramo ajeno');
+    verify($pdo->t['actividades'][$c2]['horas_reales'] === 2.0 && $pdo->t['actividades'][$c2]['fecha_fin'] === null, 'Cerrar un tramo ajeno no recalculó.');
+    $pdo->t['actividades'][$c2]['tecnicoid'] = 21;
+    $fail($bandeja->resume($c2, [], $beto), 404, 'La actividad ya es de otro técnico', $pdo->t);
+    $expect($bandeja->resume($c2, [], $ana), 200, 'Reanuda el técnico nuevo');
+    verify(end($pdo->t['tramos'])['tecnicoid'] === 21, 'Las horas deben ir al técnico que trabaja.');
+
+    // --- Estatus de la OT ---
+    $fail($flujo->transition($o2, Srv_accionEnum::ENVIAR_CALIDAD, $coord), 409, 'Enviar a calidad con trabajo abierto', $pdo->t);
+    foreach (['pausa' => fn() => $bandeja->pause($c2, [], $ana), 'en_proceso' => fn() => $bandeja->resume($c2, [], $ana)] as $state => $step) {
+        $expect($step(), 200, "Preparar {$state}");
+        if ($state === 'en_proceso') { $expect($bandeja->hold($c2, ['motivo' => 'curado'], $ana), 200, 'Curado'); }
+        $response = $flujo->transition($o2, Srv_accionEnum::ENVIAR_CALIDAD, $coord);
+        verify(str_contains($response->message, 'tiempo corriendo'), "Enviar a calidad en {$state}: {$response->message}");
+        $fail($response, 409, "Enviar a calidad en {$state}", $pdo->t);
+    }
+    $pdo->t['ordenes'][$o2]['estatus'] = 'adicional_por_autorizar';
+    $fail($bandeja->resume($c2, [], $ana), 409, 'Reanudar con adicional pendiente', $pdo->t);
+    $expect($bandeja->finish($c2, [], $ana), 200, 'Terminar con adicional pendiente');
+    $c3 = $activity($o2);
+    $fail($bandeja->start($c3, $ana), 409, 'Iniciar con adicional pendiente', $pdo->t);
+    unset($pdo->t['actividades'][$c3]);
+    $pdo->t['ordenes'][$o2]['estatus'] = 'en_proceso';
+    $expect($flujo->transition($o2, Srv_accionEnum::ENVIAR_CALIDAD, $coord), 200, 'Enviar a calidad sin tramos abiertos');
+    $fail($bandeja->start($c2, $ana), 404, 'Una OT en calidad sale de la bandeja', $pdo->t);
+
+    // Reproceso: mismo alcance, ciclo nuevo; el tiempo del primero se conserva.
+    $pdo->t['ordenes'][$o2] = ['estatus' => 'en_proceso', 'ciclo' => 2] + $pdo->t['ordenes'][$o2];
+    $at('08:00', '2026-12-21');
+    $data = $expect($bandeja->start($c1, $beto), 200, 'Iniciar reproceso');
+    verify($data['actividad']['reproceso'] && $data['actividad']['ciclo'] === 2 && $pdo->t['actividades'][$c1]['fecha_fin'] === null, 'Datos del reproceso.');
+    $at('09:00', '2026-12-21');
+    $data = $expect($bandeja->finish($c1, [], $beto), 200, 'Terminar reproceso');
+    verify($data['actividad']['horas_actividad'] === 1.0 && $pdo->t['actividades'][$c1]['horas_reales'] === 3.0, 'Horas del reproceso.');
+    verify(count($data['avisos']) === 1, 'El aviso de horas debe sumar los dos ciclos.');
+
+    // Cancelar cierra los tramos para no dejar ocupado al técnico.
+    $o3 = $order('en_proceso');
+    $d1 = $activity($o3);
+    $expect($bandeja->start($d1, $ana), 200, 'Iniciar D1');
+    $at('10:00', '2026-12-21');
+    $before = $pdo->t;
+    $fail($flujo->cancel($o3, $coord), 422, 'Cancelar sin motivo', $before);
+    $fail($flujo->cancel($o3, $coord, ['comentario' => 'corto']), 422, 'Cancelar con motivo corto', $before);
+    $fail($flujo->cancel($o3, ['rolid' => 5] + $coord, ['comentario' => 'El cliente canceló el servicio']), 403, 'Cancelar sin permiso d', $before);
+    $expect($flujo->cancel($o3, $coord, ['comentario' => 'El cliente canceló el servicio']), 200, 'Cancelar');
+    verify(end($pdo->t['tramos'])['observaciones'] === 'OT cancelada', 'El tramo no dice por qué se cerró.');
+    verify(count(array_filter($pdo->t['audit'], fn(array $r): bool => $r[0] === 'srv_tra_tramos' && str_contains($r[3], 'OT cancelada'))) === 1, 'Falta el rastro del cierre por cancelación.');
+    verify(end($pdo->t['tramos'])['fin'] === $clock->hora && $pdo->t['actividades'][$d1]['horas_reales'] === 1.0 && !$tramoModel->openWork(21), 'Cancelar dejó un tramo abierto.');
+
+    // --- Iniciar la OT ---
+    $o4 = $order('autorizada');
+    $e1 = $activity($o4, null);
+    $e2 = $activity($o4, null);
+    $fail($bandeja->start($activity($o4), $ana), 409, 'Iniciar en la bandeja con OT autorizada', $pdo->t);
+    unset($pdo->t['actividades'][$e2 + 1]);
+    $before = $pdo->t;
+    $assign = fn(int ...$techs): array => ['asignaciones' => array_map(fn(int $id, int $tech): array => ['idactividad' => $id, 'tecnicoid' => $tech], [$e1, $e2], $techs)];
+    $fail($flujo->start($o4, $coord, []), 422, 'Sin programación: falta técnico', $before);
+    $expect($flujo->start($o4, $coord, $assign(21, 22)), 200, 'Sin programación: igual que hoy');
+    verify(array_column(array_slice($pdo->t['actividades'], -2), 'tecnicoid') === [21, 22], 'Técnicos asignados al iniciar.');
+    $pdo->t = $before;
+    $plan($o4, $e1, 22, '2026-12-22 08:00:00', '2026-12-22 10:00:00');
+    $before = $pdo->t;
+    $errors = $fail($flujo->start($o4, $coord, $assign(21, 21)), 422, 'Técnico distinto al programado', $before);
+    verify(isset($errors->{'asignaciones.0'}) && count((array)$errors) === 1, 'Campo del error de técnico programado.');
+    $fail($flujo->start($o4, $coord, []), 422, 'Falta técnico en la actividad sin programar', $before);
+    $expect($flujo->start($o4, $coord, $assign(22, 21)), 200, 'Mismo técnico que el programado');
+    $pdo->t = $before;
+    $expect($flujo->start($o4, $coord, ['asignaciones' => [['idactividad' => $e2, 'tecnicoid' => 21]]]), 200, 'Usa el técnico programado');
+    verify($pdo->t['actividades'][$e1]['tecnicoid'] === 22, 'No tomó el técnico de la agenda.');
+
+    // --- Ejecución: lo medido no se captura a mano ---
+    $execute = fn(array $data): ServiceResponse => $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $a1] + $data], 'materiales' => []], $coord);
+    $same = ['fecha_inicio' => '2026-12-17 08:00:00', 'fecha_fin' => '2026-12-18 08:00:00', 'horas_reales' => '2.00'];
+    $before = $pdo->t;
+    foreach (['fecha_inicio' => '2026-12-17 07:00:00', 'fecha_fin' => null, 'horas_reales' => 5] as $key => $value) {
+        verify(isset($fail($execute([$key => $value] + $same), 422, "Capturar {$key} a mano", $before)->$key), "Campo del error en {$key}.");
+    }
+    $expect($execute($same + ['costo_real' => 350]), 200, 'Capturar el costo reenviando los mismos tiempos');
+    $expect($execute(['costo_real' => 400]), 200, 'Capturar solo el costo');
+    verify($pdo->t['actividades'][$a1]['costo_real'] === 400 && $pdo->t['actividades'][$a1]['horas_reales'] === 2.0, 'Costo manual con horas medidas.');
+    $manual = $activity($o1);
+    $response = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual, 'horas_reales' => 3] + $same], 'materiales' => []], $coord);
+    $expect($response, 200, 'Sin tramos: captura manual como hoy');
+    verify($pdo->t['actividades'][$manual]['horas_reales'] === 3, 'Horas capturadas a mano.');
+    $pdo->t['actividades'][$manual]['fecha_fin'] = null;
+    verify(str_contains($bandeja->start($manual, $ana)->message, 'capturados a mano'), 'Mensaje de captura manual.');
+    $fail($bandeja->start($manual, $ana), 409, 'Iniciar tramos perdería las horas capturadas a mano', $pdo->t);
+
+    // --- Detalle de la OT ---
+    $plan($o1, $a1, 21, '2026-12-17 08:00:00', '2026-12-17 10:00:00');
+    $detail = $expect($ordenes->show($o1, $coord), 200, 'Detalle');
+    $first = $detail['actividades'][0];
+    verify($first['programacion']['tecnicoid'] === 21 && count($first['tramos']) === 6 && $first['tramos'][0]['horas'] === 1.5, 'Programación y tramos en el detalle.');
+    $last = end($detail['actividades']);
+    verify($last['programacion'] === null && $last['tramos'] === [], 'Actividad sin programación ni tramos.');
+    foreach ([[$agendaModel, 'programacion', 'tramos'], [$tramoModel, 'tramos', 'programacion']] as [$model, $missing, $present]) {
+        Bitacora::$rows = [];
+        $model->fail = true;
+        $partial = $expect($ordenes->show($o1, $coord), 200, "Detalle sin {$missing}");
+        verify(!array_key_exists($missing, $partial['actividades'][0]) && array_key_exists($present, $partial['actividades'][0]), "Debe faltar solo {$missing}.");
+        verify(Bitacora::$rows === [[LogLevel::CRITICAL, ['accion' => "detalle_{$missing}", 'idorden' => $o1]]], "No registró la falla de {$missing}.");
+        $strip = fn(array $d): array => ['actividades' => array_map(fn(array $x): array => array_diff_key($x, ['programacion' => 1, 'tramos' => 1]), $d['actividades'])] + $d;
+        verify($strip($partial) === $strip($detail), 'El resto del detalle cambió.');
+        $model->fail = false;
+    }
+
+    // --- Sin srv_005: error claro, registrado y sin cambios ---
+    $o6 = $order('autorizada');
+    $f1 = $activity($o6);
+    $o7 = $order('en_proceso');
+    $f2 = $activity($o7, 21, ['fecha_fin' => '2026-12-17 10:00:00', 'horas_reales' => '1.00']);
+    $agendaModel->fail = $tramoModel->fail = true;
+    $motivo = ['comentario' => 'El cliente canceló el servicio'];
+    foreach ([
+        'Iniciar' => fn() => $flujo->start($o6, $coord, ['asignaciones' => [['idactividad' => $f1, 'tecnicoid' => 21]]]),
+        'Enviar a calidad' => fn() => $flujo->transition($o7, Srv_accionEnum::ENVIAR_CALIDAD, $coord),
+        'Cancelar' => fn() => $flujo->cancel($o7, $coord, $motivo),
+        'Guardar ejecución' => fn() => $ordenes->saveExecution($o7, ['actividades' => [['idactividad' => $f2, 'costo_real' => 1]], 'materiales' => []], $coord),
+        'Tramos por revisar' => fn() => $tramos->close(1, 'Olvidó cerrar', $coord),
+    ] as $case => $action) {
+        Bitacora::$rows = [];
+        $response = $action();
+        $fail($response, 503, "{$case} sin srv_005", $pdo->t);
+        verify($response->message === 'Falta habilitar la agenda del taller: srv_005', "{$case}: mensaje sin srv_005.");
+        verify(count(Bitacora::$rows) === 1 && Bitacora::$rows[0][0] === LogLevel::CRITICAL, "{$case}: no lo registró en el log.");
+    }
+    $agendaModel->fail = $tramoModel->fail = false;
+    foreach ([['usuarios', 1146], ['srv_tra_tramos', 1054]] as [$table, $code]) {
+        try { sinTabla($table, $code); } catch (PDOException $e) { verify(!Srv_tallerService::missingAgenda($e), "Confunde otra falla con srv_005: {$table} {$code}."); }
+    }
+
+    // --- Bandeja ---
+    $pdo->t = array_fill_keys(array_keys($pdo->t), []);
+    $at('12:00', '2026-12-17');
+    $o5 = $order('en_proceso');
+    $wait = $order('autorizada');
+    $late = $activity($o5); $today = $activity($o5); $tomorrow = $activity($wait); $none = $activity($o5); $running = $activity($o5);
+    $activity($o5, 22); $activity($o5, 21, ['origen' => 'adicional', 'estatus_autorizacion' => 'pendiente']);
+    $activity($o5, 21, ['fecha_inicio' => 'x', 'fecha_fin' => 'y', 'horas_reales' => '1.00']);
+    $activity($order('cancelada'));
+    $plan($o5, $late, 21, '2026-12-16 08:00:00', '2026-12-16 10:00:00');
+    $plan($o5, $today, 21, '2026-12-17 23:00:00', '2026-12-18 02:00:00');
+    $plan($wait, $tomorrow, 21, '2026-12-18 00:00:00', '2026-12-18 02:00:00');
+    $plan($o5, $running, 21, '2026-12-30 08:00:00', '2026-12-30 10:00:00');
+    $expect($bandeja->start($running, $ana), 200, 'Iniciar antes de su fecha');
+    $at('12:30', '2026-12-17');
+    $groups = $expect($bandeja->index($ana), 200, 'Bandeja');
+    $ids = array_map(fn(array $rows): array => array_column($rows, 'idactividad'), $groups);
+    verify($ids === ['hoy' => [$late, $today, $running], 'proximas' => [$tomorrow], 'sin_fecha' => [$none]], 'Grupos de la bandeja: ' . json_encode($ids));
+    verify(array_column($groups['hoy'], 'atrasada') === [true, false, false] && $groups['hoy'][2]['horas_hombre'] === 0.5, 'Atraso o tiempo corriendo.');
+    verify($groups['proximas'][0]['acciones'] === [] && $groups['sin_fecha'][0]['acciones'] === ['iniciar'], 'Acciones según el estatus de la OT.');
+    verify(!preg_match('/costo|total_|precio/', json_encode($groups)), 'La bandeja expone costos.');
+    verify(count($expect($bandeja->index($beto), 200, 'Bandeja de otro técnico')['sin_fecha']) === 1, 'Cada técnico ve lo suyo.');
+    $expect($bandeja->index($lector), 200, 'Bandeja de solo lectura');
+    $expect($bandeja->index($nadie), 403, 'Bandeja sin permiso');
+
+    // --- Requests y controlador ---
+    $controller = function (string $method, array $input, array $arguments, array $user) use ($bandeja): array {
+        $_GET = $input;
+        $fixture = new BandejaControllerFixture();
+        $fixture->request = ['auth_user' => $user];
+        (new ReflectionProperty(Controllers\Api\V1\Srv_bandejaController::class, 'bandejaService'))->setValue($fixture, $bandeja);
+        ob_start();
+        try { $fixture->$method(...$arguments); } catch (SalidaHttp $e) { return json_decode($e->getMessage(), true); } finally { ob_end_clean(); }
+        throw new RuntimeException('El controlador no respondió.');
+    };
+    foreach ([['hold', [], 'motivo'], ['hold', ['motivo' => 'comida'], 'motivo'], ['hold', ['motivo' => 'otro'], 'motivo_detalle'],
+        ['hold', ['motivo' => 'otro', 'motivo_detalle' => str_repeat('a', 256)], 'motivo_detalle'], ['pause', ['observaciones' => str_repeat('a', 501)], 'observaciones'],
+        ['finish', ['observaciones' => ['x']], 'observaciones']] as [$method, $input, $field]) {
+        $response = $controller($method, $input, [$running], $ana);
+        verify($response['code'] === 422 && array_keys($response['errors']) === [$field], "Request {$method}: " . json_encode($response));
+    }
+    verify(count($controller('index', ['tecnicoid' => 22], [], $ana)['data']['hoy']) === 3, 'La bandeja aceptó el técnico del cliente.');
+    $response = $controller('pause', ['observaciones' => '  ', 'inicio' => '2020-01-01 00:00:00', 'fin' => '2020-01-01 00:00:00', 'tecnicoid' => 22], [$running], $ana);
+    verify($response['code'] === 200 && $pdo->t['tramos'][1]['fin'] === $clock->hora && $pdo->t['tramos'][1]['observaciones'] === null, 'Aceptó una hora del cliente.');
+    foreach (['resume' => [], 'hold' => ['motivo' => 'secado'], 'finish' => []] as $method => $input) {
+        verify($controller($method, $input, [$running], $ana)['code'] === 200, "Controlador {$method}.");
+    }
+    verify($controller('start', [], [$none], $ana)['code'] === 200, 'Controlador start.');
+    $_GET = [];
+
+    // --- SQL del modelo real ---
+    $real = new Srv_bandejaModel();
+    $real->activities(21);
+    $real->activities(21, 5);
+    $sql = implode("\n", array_column(Mysql::$queries, 0));
+    verify(!preg_match('/NOW\(|CURRENT_|CURDATE|costo|total_/i', $sql), 'La consulta usa el reloj de MySQL o lee costos.');
+    if (isset($argv[1])) { file_put_contents($argv[1], json_encode(Mysql::$queries, JSON_UNESCAPED_UNICODE)); }
+
+    echo "OK: bandeja, tiempos e integración con la OT, {$checks} comprobaciones; sin BD.\n";
+} catch (Throwable $exception) {
+    fwrite(STDERR, 'ERROR: ' . $exception->getMessage() . ' (' . basename($exception->getFile()) . ':' . $exception->getLine() . ")\n");
+    exit(1);
+}

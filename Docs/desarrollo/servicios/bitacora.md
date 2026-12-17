@@ -8,6 +8,53 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 16:05 (America/Mexico_City) · A y B · Se revierte D33 y se cancela D34
+- D33 (inspección inicial sin checklist) se aplicó y se revirtió el mismo día. La inspección vuelve a exigir el checklist completo y al menos una foto.
+- `show.js` y la documentación de D33 habían entrado en `b3cc6f1c` y `06c7bb7a`; se corrigen en el commit de la reversión. Servidor, vista y pruebas nunca tuvieron commit.
+- Entre `b3cc6f1c` y ese commit, la pantalla no envía el checklist y el servidor lo exige: la inspección responde 422. No publicar esos commits sin la reversión.
+- El caso 38 sale del guion. D34 se canceló antes de aplicarse: no cambió nada en el repo.
+
+## 2026-12-17 15:40 (America/Mexico_City) · A y B · Inspección inicial sin checklist (D33)
+- **Cambio de comportamiento:** la inspección inicial solo exige una foto. La pantalla ya no muestra el checklist ni el combustible. Cambia la sección 2.2 del requerimiento.
+- Cambian `Srv_checklistEnum`, `StoreInspectionRequest`, `Srv_flujoService`, `tab_inspeccion.php`, `ordenes/show.js` y tres suites. Sin migración: `respuestas` guarda `[]`.
+- Las inspecciones anteriores se muestran igual. `GET checklists/inspeccion_inicial` se conserva, con los reactivos como opcionales.
+- Los casos 16 a 37 pasaron en las pruebas manuales de Cristian.
+- Verificación: siete suites y Chromium con API simulada. Pendiente: caso 38 y cierre del PR.
+
+## 2026-12-17 14:14 (America/Mexico_City) · B frontend · MVP3, bloques 4 y 5: agenda, bandeja y detalle de la OT
+- Nuevos: `Controllers/Srv_{agenda,bandeja}.php`, `Views/Srv_agenda/`, `Views/Srv_bandeja/` y `servicios/{agenda,bandeja}/index.js`. Menú: `nav_admin.php` (+14). `Routes/api.php` sin cambios.
+- **Cambio en Ejecución** (`ordenes/show.js`): ya no exige inicio en todas las actividades; lo que no se captura no se envía, tampoco los materiales vacíos. Con tramos solo se capturan costo y observaciones.
+- El detalle muestra programación, tramos y los dos tiempos. Al iniciar la OT, el técnico programado no se puede cambiar ahí.
+- Corrección del contrato: los empalmes del 409 vienen en `errors.empalmes`.
+- Verificación: php -l, node --check y 70 comprobaciones en Chromium con API simulada, fuera del repo.
+- Pendiente: pruebas manuales (casos 16 a 37), incluidas dos sesiones simultáneas.
+
+## 2026-12-17 13:41 (America/Mexico_City) · A backend · MVP3, bloque 3: bandeja, tiempos e integración con la OT
+- **Cambio de comportamiento:** `iniciar` responde 422 si el técnico enviado difiere del programado en la agenda; sin técnico, toma el programado. Sin programación funciona igual que antes.
+- Además: enviar a calidad con un tramo abierto da 409, cancelar cierra los tramos ("OT cancelada") y los tiempos medidos no se capturan a mano (422).
+- Nuevos: `Srv_bandeja{Service,Model,Controller}`, `Srv_tiemposService`, `Requests/Srv_bandeja/` (2) y `test_bandeja.php`. Cambian flujo, órdenes, tramos, taller, dos modelos y `Routes/api.php` (+8, aplicado).
+- Sin `srv_005`, iniciar, enviar a calidad, cancelar y guardar ejecución dan 503 con mensaje claro y log CRITICAL; el detalle abre sin esas secciones.
+- Documentos: `contrato-taller.md` (nuevo), contrato de OT, estados, guion (casos 16 a 32), habilitación y D22 a D31.
+- Verificación: php -l y las siete suites OK, sin BD. Pendiente en MySQL: `EXPLAIN` del bloque 3, comparación antes/después y dos sesiones simultáneas.
+- Para bloques 4 y 5: la pantalla de Ejecución exige inicio en todas las actividades y vuelve "manuales" las no iniciadas. Corregir.
+
+## 2026-12-17 12:55 (America/Mexico_City) · A backend · MVP3, bloque 2: agenda, lugares y revisión de tramos
+- Nuevos: `Services/Srv_{taller,reloj,agenda,lugares,tramos}Service.php`, `Models/Srv_{agenda,lugar,tramo}Model.php`, `Requests/Srv_agenda/` (7), `Controllers/Api/V1/Srv_agendaController.php` y `tests/servicios/test_agenda.php`.
+- Empalme solo de técnico. `GET_LOCK` por planta antes de la transacción, liberado en `finally` después del commit o rollback. Hora solo de `Srv_relojService`.
+- Nadie revisa, cierra ni corrige sus propios tramos (403). Cerrar un tramo ajeno deja la actividad en pausa. Una corrección no puede duplicar horas del técnico (409) ni tocar una OT finalizada o cancelada.
+- Verificación: php -l, `test_agenda` (438) y las cinco suites anteriores OK. `EXPLAIN` de 26 consultas y candado correctos en MySQL local.
+- Rutas aplicadas (15). Lugares con `SRV_CATALOGOS` (r ver, w crear, u editar, d inactivar), limitados a la planta. `log_audit.comentario` es TEXT: los motivos caben completos. Pendiente: probar dos sesiones simultáneas.
+- Para el bloque 3: al corregir un tramo hay que recalcular `horas_reales` de la actividad. Aún no se hace.
+
+## 2026-12-17 12:20 (America/Mexico_City) · MVP3, bloque 1: migraciones del taller
+- `migrations/srv_005_agenda.sql` (lugares, programación, tramos y correcciones) y `srv_006_modulos_taller.sql` (`SRV_AGENDA`, `SRV_BANDEJA`). Rollback local de ambas, sin versionar.
+- Las horas las escribe PHP en hora de México: sin `CURRENT_TIMESTAMP` en las tablas nuevas.
+- La base impide dos programaciones vigentes o dos tramos abiertos por actividad, y dos tramos de trabajo abiertos por técnico.
+- Verificación: solo revisión del texto. Sin ejecutar en MySQL; las corre Cristian. Sin commit (`git add -f`, `*.sql` está ignorado).
+- Acordado: `pausa` no suma horas hombre ni ocupa al técnico. Cerrar un tramo ajeno exige `SRV_AGENDA` u y motivo, y lo deja `por_revisar`; después se corrige.
+- P-13: las tablas nuevas guardan hora de México y las del MVP1 guardan `created_at` en UTC. Tenerlo en cuenta en reportes.
+- P-15 (pendiente): tarifa por hora para calcular la mano de obra real. Mientras tanto el costo se captura a mano; las horas salen de los tramos. Faltan también las constantes en Config.
+
 ## 2026-12-17 09:57 (America/Mexico_City) · A backend · MVP2: mensaje del 409 sin configuración
 - `Services/Srv_flujoService.php`: el 409 del dictamen ya no menciona el script; dice "Esta orden no tiene checklist de calidad configurado. Contacta a Sistemas."
 - `test_evidencias` verifica el código 409, no el texto: sin cambios.
@@ -200,3 +247,18 @@ Tabla de equivalencias D15 (archivo y clase con el mismo nombre base):
 ## 2026-12-14 · Hallazgo de BD (Cristian)
 - Cotejamientos mixtos: `rol` usa utf8mb4_swedish_ci; las variables de MySQL 8, utf8mb4_0900_ai_ci; las tablas srv_, utf8mb4_general_ci.
 - Al comparar o hacer JOIN entre columnas de texto de tablas distintas (p. ej. vin contra wms_numeros_series.numero_serie), usa `COLLATE utf8mb4_general_ci` en la comparación o compara contra un parámetro. Los JOIN por ID numérico no tienen problema.
+
+## Cierre del MVP2: pendientes
+El PR del MVP2 ya está integrado en `main`.
+
+1. **Migraciones:** confirmar con Carlos quién corre `srv_001` a `srv_004` y define las constantes en staging y producción, y cuándo se publica `main`. Sin las migraciones, al publicar fallan la apertura de OT, la bandeja, el detalle y la pantalla de Catálogos; sin la constante `SRV_CATALOGOS`, falla Catálogos. Pasos en `habilitacion.md`.
+2. **Staging:** caso 15 de `guion-pruebas.md`: una OT sin `config_servicio` da 409 al dictaminar y se repara al volver a correr `srv_003`.
+3. **CAT-14:** sin prueba de concurrencia (editar un tipo mientras otro usuario abre una OT).
+4. **Avisos a Carlos, ajenos al módulo:**
+   - `Models/UsuariosModel.php`: al `UPDATE` le falta `SET` cuando se cambia la contraseña de un usuario.
+   - `Sys_Core.Format.toDate()` muestra un día antes las fechas sin hora; revisar Requisiciones y Cuentas por pagar.
+   - Zona horaria de MySQL y PHP: en local, `created_at` se guarda en UTC.
+   - Hallazgos de seguridad: reportados por mensaje directo.
+5. **Alejandro:** definir los tipos de servicio iniciales desde la pantalla de Catálogos.
+6. **Plugin:** en `/checklist-precommit`, cambiar la regla de PR a `staging` por PR a `main`.
+7. **Limpieza local:** ramas `feature/servicios-mvp`, `feature/servicios-catalogos` y `respaldo/servicios-mvp-15dic`, stash "config local" y capturas con VIN.

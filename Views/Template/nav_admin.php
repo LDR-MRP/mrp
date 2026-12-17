@@ -598,6 +598,20 @@
                                 </a>
                             </li>
 
+                            <!-- Agenda del taller -->
+                            <li class="nav-item" data-permiso="SRV_AGENDA|r">
+                                <a href="<?= base_url(); ?>/srv_agenda" class="nav-link" data-key="t-srv-agenda">
+                                    <i class="ri-calendar-todo-line align-bottom me-1"></i> Agenda del taller
+                                </a>
+                            </li>
+
+                            <!-- Bandeja del técnico -->
+                            <li class="nav-item" data-permiso="SRV_BANDEJA|r">
+                                <a href="<?= base_url(); ?>/srv_bandeja" class="nav-link" data-key="t-srv-bandeja">
+                                    <i class="ri-task-line align-bottom me-1"></i> Bandeja del técnico
+                                </a>
+                            </li>
+
                         </ul>
                     </div>
                 </li>

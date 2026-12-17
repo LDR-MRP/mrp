@@ -42,9 +42,39 @@ Requieren permisos de `SRV_CATALOGOS` y `SRV_ORDENES`. Los escenarios CAT están
 | 14 | Permisos y tipo inactivo | Con un rol de prueba: solo Ver, Ver + Crear, Ver + Actualizar, Ver + Eliminar y ninguno. Luego inactivar Herrería | Cada rol ve solo sus botones; sin Ver, "Acceso restringido". Herrería sale de "Nueva OT", sigue en el filtro y su OT se consulta |
 | 15 | OT sin configuración (**pendiente, solo staging**) | Entre migrar y publicar el código, abrir una OT con el código anterior y dejarla `en_proceso`. Publicar, enviarla a calidad e intentar el dictamen. Correr `srv_003` otra vez y continuar | La pantalla avisa que falta el checklist y bloquea el envío; por API, 409. Después de `srv_003` llega hasta el cierre |
 
+## Casos del MVP3 (taller)
+Requieren dos técnicos en la misma planta (rol con Ver y Actualizar en la bandeja) y un coordinador con permisos de agenda y OT.
+
+| # | Caso | Pasos | Resultado esperado |
+| --- | --- | --- | --- |
+| 16 | Lugares | Crear "Cabina 1", repetir "cabina 1", inactivarla y reactivarla | El repetido da 409. Inactiva, no se ofrece al programar |
+| 17 | Programar e iniciar | Programar una actividad de una OT `autorizada` con el técnico A. Iniciar la OT asignando al técnico B | 422 que pide cambiarlo en la agenda. Con A, o sin enviar asignación, inicia |
+| 18 | Empalme | Programar al técnico A en otra actividad a la misma hora. Guardar, y luego aceptar con motivo | Primero avisa y no guarda; después guarda y marca el empalme |
+| 19 | Fecha compromiso | Programar con fin posterior a la fecha compromiso | Guarda y avisa |
+| 20 | Reprogramar y quitar | Cambiar horario sin motivo y con motivo; quitar y ver el historial | Sin motivo, 422. El historial conserva lo anterior con autor y motivo |
+| 21 | Bandeja completa | Como técnico A: iniciar, pausar, reanudar, poner en secado, reanudar y terminar | Las pausas y el secado cuentan en la actividad, no en horas hombre. `horas_reales` es la suma de los tramos de trabajo |
+| 22 | Un trabajo a la vez | Con un trabajo abierto, iniciar otro. Poner el primero en curado e iniciar el segundo | Primero 409 con el folio abierto; después inicia |
+| 23 | Solo lo propio | Como técnico B, abrir su bandeja y, por API, iniciar una actividad de A | No ve nada de A ni costos; por API, 404 |
+| 24 | Ejecución con tramos | En la OT, cambiar a mano las horas de una actividad medida; después solo su costo | Las horas no se pueden cambiar (422 por API); el costo se guarda |
+| 25 | Horas manuales | Capturar inicio en Ejecución y abrir la bandeja del técnico | Aparece sin el botón Iniciar; por API, 409 |
+| 26 | Enviar a calidad | Enviar con una actividad en pausa; terminarla y enviar otra vez | Primero 409; después `en_calidad` |
+| 27 | Tramo por revisar | Con `SRV_TRAMO_MAX_HORAS` en un valor bajo (por ejemplo, 0.01), dejar pasar el tiempo. Cerrar el tramo, corregirlo y, en otro, aprobarlo | Aparece por revisar; cerrar exige motivo y deja la actividad en pausa; corregir recalcula `horas_reales` y conserva la marca original |
+| 28 | Nadie revisa lo propio | Con un rol que tenga agenda y bandeja, revisar un tramo propio | 403 |
+| 29 | Cancelar con trabajo abierto | Cancelar la OT mientras el técnico trabaja | El tramo se cierra con "OT cancelada" y el técnico puede iniciar otro trabajo |
+| 30 | Adicional por autorizar | Con un trabajo abierto, solicitar un adicional | El técnico puede pausar y terminar, no iniciar ni reanudar |
+| 31 | Reproceso | Rechazar calidad. Programar otra vez, trabajar y terminar | Vuelve a la bandeja como reproceso; `horas_reales` suma ambos ciclos y el historial conserva el primero |
+| 32 | Dos sesiones | Programar al mismo técnico y hora desde dos navegadores, a la vez. Presionar Iniciar en dos ventanas del mismo técnico | Una guarda y la otra recibe el aviso de empalme; solo queda un tramo abierto |
+| 33 | Guardar ejecución parcial | En una OT `en_proceso` con una actividad medida, una sin iniciar y un material sin consumo, guardar solo el costo de la medida | Se guarda. La actividad sin iniciar sigue sin inicio y el técnico la puede iniciar en su bandeja |
+| 34 | Captura manual | En una actividad sin programar, escribir solo el costo; después agregar el inicio | Sin inicio no deja guardar; con inicio, guarda |
+| 35 | Detalle de la OT | Abrir Ejecución en una OT con programación y tramos | Muestra horario, técnico y lugar, los tramos por ciclo, horas hombre y tiempo de la actividad |
+| 36 | Bandeja en celular | Abrir `/srv_bandeja` en un teléfono y registrar un avance; bloquear y volver | Botones cómodos, sin desplazamiento horizontal; al volver se actualiza |
+| 37 | Permisos en pantalla | Rol con solo Ver en agenda; rol con solo Ver en bandeja; rol sin Catálogos | Sin botones de cambio; sin Ver en Catálogos no aparece la pestaña Lugares |
+
+La falta de `srv_005` (503) se cubre en `test_bandeja.php`; no hace falta quitar tablas para probarla.
+
 **Pruebas automáticas**, sin base de datos:
 ```bash
-for t in enums costos catalogos evidencias integracion; do docker exec mrp-app php tests/servicios/test_$t.php | tail -1; done
+for t in enums costos catalogos evidencias integracion agenda bandeja; do docker exec mrp-app php tests/servicios/test_$t.php | tail -1; done
 ```
 
 ## Comandos de ejemplo
