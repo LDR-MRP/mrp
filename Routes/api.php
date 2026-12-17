@@ -13,6 +13,7 @@ use Controllers\Api\V1\RequisitionController;
 use Controllers\Api\V1\Srv_ordenesController;
 use Controllers\Api\V1\Srv_catalogosController;
 use Controllers\Api\V1\Srv_agendaController;
+use Controllers\Api\V1\Srv_bandejaController;
 use Controllers\Api\V1\PurchaseOrderController;
 use Controllers\Api\V1\SourcingController;
 use Controllers\Api\V1\SrmController;
@@ -287,4 +288,11 @@ Route::post('api/v1/service-schedule/segments/{id}/correct', [Srv_agendaControll
 Route::post('api/v1/service-schedule', [Srv_agendaController::class, 'store'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-schedule/{id}', [Srv_agendaController::class, 'update'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-schedule/{id}/remove', [Srv_agendaController::class, 'remove'])->middleware([AuthMiddleware::class]);
+// Servicios: bandeja del técnico
+Route::get('api/v1/service-tasks', [Srv_bandejaController::class, 'index'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-tasks/{id}/start', [Srv_bandejaController::class, 'start'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-tasks/{id}/pause', [Srv_bandejaController::class, 'pause'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-tasks/{id}/hold', [Srv_bandejaController::class, 'hold'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-tasks/{id}/resume', [Srv_bandejaController::class, 'resume'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-tasks/{id}/finish', [Srv_bandejaController::class, 'finish'])->middleware([AuthMiddleware::class]);
 ?>
