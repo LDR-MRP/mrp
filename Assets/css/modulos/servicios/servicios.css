@@ -34,7 +34,7 @@
 /* Tarjetas */
 .srv-modulo .srv-card { background: #fff; border: 1px solid var(--srv-borde); border-radius: 4px; box-shadow: var(--srv-sombra); margin-bottom: 20px; }
 .srv-modulo .srv-card-body { padding: 20px; }
-.srv-modulo .srv-card-titulo { font-size: 15px; font-weight: 600; margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--srv-borde); }
+.srv-modulo .srv-card-titulo { color: var(--srv-texto); font-size: 15px; font-weight: 600; margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--srv-borde); }
 .srv-modulo .srv-tenue { color: var(--srv-tenue); }
 .srv-modulo .text-muted { color: var(--srv-tenue) !important; }
 .srv-modulo .srv-mono { font-family: SFMono-Regular, Menlo, Consolas, monospace; font-weight: 600; }
@@ -72,6 +72,7 @@
 /* Indicadores */
 .srv-modulo .srv-indicadores { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 20px; margin-bottom: 20px; }
 .srv-modulo .srv-indicador { background: #fff; border: 1px solid var(--srv-borde); border-radius: 4px; box-shadow: var(--srv-sombra); padding: 16px 20px; }
+.srv-modulo .srv-indicador-icono { float: right; font-size: 24px; line-height: 1; color: var(--srv-primario); }
 .srv-modulo .srv-indicador-etiqueta { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--srv-secundario); margin: 0 0 8px; }
 .srv-modulo .srv-indicador-valor { font-size: 20px; font-weight: 600; margin: 0; }
 .srv-modulo .srv-indicador-valor small { font-size: 14px; font-weight: 500; color: var(--srv-tenue); }
@@ -131,12 +132,21 @@
 .srv-modulo .srv-reciente li.srv-punto-cancelado::before { background: var(--srv-peligro); }
 .srv-modulo .srv-reciente-pie { padding: 0 18px 14px; }
 
+/* Bandeja, consulta por VIN y Nueva OT */
+.srv-modulo .srv-celda-nota { display: block; font-size: 12px; }
+.srv-modulo .srv-lectura-campo { background: var(--srv-encabezado); }
+.srv-modulo .srv-vehiculo { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 20px; margin: 0; padding: 16px 18px; }
+.srv-modulo .srv-vehiculo dt { font-weight: 400; color: var(--srv-tenue); }
+.srv-modulo .srv-vehiculo dd { margin: 0; font-weight: 500; }
+.srv-modulo #ot-abiertas a { display: inline-block; padding: 2px 0; }
+@media (min-width: 768px) { .srv-modulo .srv-buscar { padding-top: 29px; } }
+
 /* Móvil: objetivos táctiles de 44px */
 @media (max-width: 767.98px) {
     .srv-modulo .srv-btn, .srv-modulo .srv-tabs .nav-link, .srv-modulo .form-control, .srv-modulo .form-select { min-height: 44px; }
     .srv-modulo .srv-acciones .srv-btn { flex: 1 1 100%; }
     .srv-modulo .srv-avance { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 12px; }
     .srv-modulo .srv-avance li { font-size: 11px; overflow-wrap: anywhere; }
-    .srv-modulo .srv-reciente-pie a, .srv-modulo .srv-indicador-nota a { display: inline-block; padding: 12px 0; }
+    .srv-modulo .srv-reciente-pie a, .srv-modulo .srv-indicador-nota a, .srv-modulo #ot-abiertas a { display: inline-block; padding: 12px 0; }
     .srv-modulo .srv-card-body, .srv-modulo .srv-panel { padding: 16px; }
 }

@@ -46,10 +46,10 @@ const SrvOrdenesCreate = {
                 if (version !== this.lookupVersion) return;
                 const vehicle = res.data;
                 this.verifiedVin = vin;
-                ['marca', 'modelo', 'anio', 'color'].forEach(key => $(`#vehiculo-${key}`).val(vehicle[key] ?? 'Sin dato'));
+                ['marca', 'modelo', 'anio', 'color'].forEach(key => $(`#vehiculo-${key}`).val(vehicle[key] ?? '—'));
                 $('#vin-resultado').text('VIN encontrado.');
                 if ((vehicle.ot_abiertas || []).length) {
-                    $('#ot-abiertas').append($('<p>', {class: 'text-warning fw-bold', text: 'Este VIN tiene órdenes abiertas:'}));
+                    $('#ot-abiertas').append($('<p>', {class: 'srv-aviso-curso fw-semibold mb-1', text: 'Este VIN tiene órdenes abiertas:'}));
                     vehicle.ot_abiertas.forEach(order => {
                         const date = order.fecha_compromiso ? Sys_Core.Format.toDate(this.localDate(order.fecha_compromiso)) : 'Sin fecha compromiso';
                         $('#ot-abiertas').append($('<div>').append($('<a>', {

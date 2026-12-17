@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 17:36 (America/Mexico_City) · B · Rediseño visual, bloque 2: bandeja de OT, consulta por VIN y Nueva OT
+- Solo presentación: sin cambios de backend, rutas, endpoints, permisos, consultas ni payloads.
+- Cambian `Srv_ordenes/index.php`, `create.php`, `vin.php`, `ordenes/index.js`, `create.js`, `vin.js` y `servicios.css`: barra de título con ruta, indicadores con sus iconos, filtros y tablas `srv-`, chips de tipo y estatus, VIN en monoespaciada y tarjetas `srv-card`.
+- Cambios visibles aprobados: aviso de vencimiento en la bandeja (no en finalizadas ni canceladas); último elemento de la ruta sin enlace; "—" en vez de "Sin dato"; aviso de OT abiertas con `srv-aviso-curso` por contraste.
+- Los chips de la bandeja se arman con `.text()` y se pasan a DataTables como HTML ya escapado.
+- Verificación: `node --check`, `php -l`, siete suites en verde y 55 comprobaciones en Chromium (filtros, Limpiar, payload de Nueva OT, XSS, detalle del bloque 1).
+- `capturar.sh` (fuera del repo) agrega `service-orders/catalogs` y `by-vin/{vin}`. Pendiente: captura "después", comparación y pruebas manuales (Responsive de DataTables solo carga por CDN). Siguiente: bloque 3.
+
 ## 2026-12-17 17:25 (America/Mexico_City) · B · Rediseño visual, bloque 1: detalle de la OT
 - Rama `feature/servicios-ui`. Solo presentación: sin cambios de backend, rutas, endpoints, permisos ni flujo.
 - Nuevo `Assets/css/modulos/servicios/servicios.css` (clases `srv-`, botón principal #1b74a8, texto tenue #5f666d), cargado con `<link>` desde la vista.
