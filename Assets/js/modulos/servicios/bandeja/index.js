@@ -3,17 +3,18 @@ const SrvBandeja = {
     sequence: 0,
     sending: false,
     current: null,
-    // [texto, ruta, color, pide datos]
+    // [texto, ruta, estilo del botón, pide datos]. Terminar va en verde y separado para evitar toques por error.
     actions: {
-        iniciar: ['Iniciar', 'start', 'success', false],
-        reanudar: ['Reanudar', 'resume', 'success', false],
-        pausar: ['Pausar', 'pause', 'warning', true],
-        en_proceso: ['En proceso', 'hold', 'info', true],
-        terminar: ['Terminar', 'finish', 'primary', true]
+        iniciar: ['Iniciar', 'start', 'srv-btn-primario', false],
+        reanudar: ['Reanudar', 'resume', 'srv-btn-primario', false],
+        pausar: ['Pausar', 'pause', '', true],
+        en_proceso: ['En proceso', 'hold', '', true],
+        terminar: ['Terminar', 'finish', 'srv-btn-terminar', true]
     },
+    // [texto, clase del chip], con los mismos colores que el detalle de la OT.
     states: {
-        sin_iniciar: ['Sin iniciar', 'secondary'], trabajo: ['Trabajando', 'success'], pausa: ['En pausa', 'warning'],
-        en_proceso: ['En proceso', 'info'], terminada: ['Terminada', 'primary'], manual: ['Captura manual', 'secondary']
+        sin_iniciar: ['Sin iniciar', ''], trabajo: ['Trabajando', 'srv-chip-curso'], pausa: ['En pausa', 'srv-chip-curso'],
+        en_proceso: ['En proceso', 'srv-chip-curso'], terminada: ['Terminada', 'srv-chip-hecho'], manual: ['Captura manual', '']
     },
     init() {
         Sys_Core.Auth.validateSession();
@@ -97,27 +98,27 @@ const SrvBandeja = {
         return `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}`;
     },
     card(row) {
-        const [state, color] = this.states[row.estado] ?? [row.estado, 'secondary'];
+        const [state, chip] = this.states[row.estado] ?? [row.estado, ''];
         const line = (text, style = '') => $('<p>', {class: `mb-1 ${style}`, text});
-        const $badges = $('<p>', {class: 'mb-2'}).append($('<span>', {class: `badge bg-${color} me-1`, text: state}));
-        if (row.atrasada) $badges.append($('<span>', {class: 'badge bg-danger me-1', text: 'Atrasada'}));
-        if (row.reproceso) $badges.append($('<span>', {class: 'badge bg-warning me-1', text: 'Reproceso'}));
-        if (row.origen === 'adicional') $badges.append($('<span>', {class: 'badge bg-info', text: 'Adicional'}));
-        const $body = $('<div>', {class: 'card-body'}).append($('<h5>', {class: 'mb-1', text: row.actividad}), $badges,
-            line(`${row.folio} · ${row.vin_modelo ?? 'Modelo sin dato'}`), line(`VIN ${row.vin}`, 'text-muted'));
+        const $badges = $('<div>', {class: 'srv-chips'}).append($('<span>', {class: `srv-chip ${chip}`, text: state}));
+        if (row.atrasada) $badges.append($('<span>', {class: 'srv-chip srv-chip-cancelado', text: 'Atrasada'}));
+        if (row.reproceso) $badges.append($('<span>', {class: 'srv-chip srv-chip-curso', text: 'Reproceso'}));
+        if (row.origen === 'adicional') $badges.append($('<span>', {class: 'srv-chip srv-chip-info', text: 'Adicional'}));
+        const $body = $('<div>', {class: 'srv-card-body'}).append($('<h5>', {class: 'srv-tarea-titulo', text: row.actividad}), $badges,
+            line(`${row.folio} · ${row.vin_modelo ?? 'Modelo sin dato'}`), $('<p>', {class: 'mb-1 srv-tenue'}).append('VIN ', $('<span>', {class: 'srv-mono', text: row.vin})));
         if (row.programado_inicio) $body.append(line(`Programada: ${this.dateTime(row.programado_inicio)} a ${this.dateTime(row.programado_fin)}`));
         if (row.lugar) $body.append(line(`Lugar: ${row.lugar}`));
         if (row.motivo) $body.append(line(`Esperando: ${row.motivo}${row.motivo_detalle ? ` (${row.motivo_detalle})` : ''}`));
         if (row.desde) $body.append(line(`${state} desde ${this.dateTime(row.desde)}`, 'fw-bold'));
-        $body.append(line(`Estimado: ${row.horas_estimadas} h · Trabajado: ${row.horas_hombre} h · Con pausas y esperas: ${row.horas_actividad} h`, 'text-muted'));
+        $body.append(line(`Estimado: ${row.horas_estimadas} h · Trabajado: ${row.horas_hombre} h · Con pausas y esperas: ${row.horas_actividad} h`, 'srv-tenue'));
         const actions = Sys_Core.Auth.hasPermissions(MODS.SRV_BANDEJA, 'u') ? row.acciones.filter(action => Object.hasOwn(this.actions, action)) : [];
         const note = this.note(row);
         if (note) $body.append(line(note, 'alert alert-warning py-2 mt-2'));
         if (actions.length) {
             $body.append($('<div>', {class: 'd-grid gap-2 mt-3'}).append(actions.map(action =>
-                $('<button>', {type: 'button', class: `btn btn-lg btn-${this.actions[action][2]}`, text: this.actions[action][0], 'data-avance': action}).data('row', row))));
+                $('<button>', {type: 'button', class: `btn srv-btn ${this.actions[action][2]}`, text: this.actions[action][0], 'data-avance': action}).data('row', row))));
         }
-        return $('<div>', {class: 'card shadow-sm mb-3'}).append($body);
+        return $('<div>', {class: 'srv-card srv-tarea'}).append($body);
     },
     note(row) {
         if (row.estado === 'manual') return 'Sus tiempos se capturan en la OT. Consulta al coordinador.';

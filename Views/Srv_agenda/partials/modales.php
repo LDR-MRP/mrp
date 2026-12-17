@@ -13,7 +13,7 @@
     <form id="form-programar" autocomplete="off">
         <div class="modal-header"><h5 class="modal-title" id="titulo-programar"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
-            <p id="programar-datos" class="text-muted"></p>
+            <p id="programar-datos" class="srv-tenue"></p>
             <label for="programar-tecnico" class="form-label">Técnico *</label><select id="programar-tecnico" required class="form-select mb-3"></select>
             <p id="programar-sin-tecnicos" class="alert alert-warning py-2 d-none">No hay técnicos en la planta de esta OT. En Roles, el técnico necesita Ver en "Bandeja del técnico".</p>
             <label for="programar-lugar" class="form-label">Lugar</label><select id="programar-lugar" class="form-select mb-3"></select>
@@ -28,7 +28,7 @@
                 <label for="programar-motivo-empalme" class="form-label">Para guardar de todos modos, escribe el motivo *</label><textarea id="programar-motivo-empalme" minlength="10" maxlength="500" rows="2" required class="form-control"></textarea>
             </fieldset>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario">Guardar</button></div>
     </form>
 </div></div></div>
 
@@ -44,7 +44,7 @@
             <label for="motivo-texto" class="form-label">Motivo *</label><textarea id="motivo-texto" minlength="10" maxlength="500" rows="3" required class="form-control"></textarea>
             <div class="form-text">Mínimo 10 caracteres. Queda en el historial.</div>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario">Guardar</button></div>
     </form>
 </div></div></div>
 
@@ -52,6 +52,6 @@
     <form id="form-lugar" autocomplete="off">
         <div class="modal-header"><h5 class="modal-title" id="titulo-lugar"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body"><label for="lugar-nombre" class="form-label">Nombre *</label><input id="lugar-nombre" maxlength="100" required class="form-control"></div>
-        <div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario">Guardar</button></div>
     </form>
 </div></div></div>

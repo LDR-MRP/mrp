@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 17:44 (America/Mexico_City) · B · Rediseño visual, bloque 3: agenda del taller y bandeja del técnico
+- Solo presentación: sin cambios de backend, endpoints, payloads ni de la lógica de FullCalendar.
+- Cambian `Srv_agenda/index.php`, `partials/modales.php`, `Srv_bandeja/index.php`, `agenda/index.js`, `bandeja/index.js` y `servicios.css`.
+- Agenda: barra con ruta, pestañas con subrayado, eventos en colores suaves (programada, empalme, terminada; misma regla), leyenda, tarjetas y chips `srv-`. Los botones del calendario conservan el estilo de la plantilla (usa `!important`); solo se ajusta su tamaño.
+- Bandeja: tarjetas `srv-card`, chips como en el detalle, botones de 48 px; Pausar y En proceso con contorno; Terminar en verde (#0a6b5d sobre #e3f4f1, 5.6:1) y separado 16 px. Sin ruta para ahorrar espacio.
+- Verificación: `node --check`, `php -l`, siete suites en verde; Chromium a 390 y 1440 px: agenda 33, bandeja 23, y bloques 1 y 2 sin cambios (55).
+- Pendiente: captura "después", comparación y pruebas manuales. Siguiente: bloque 4 (catálogos).
+
 ## 2026-12-17 17:36 (America/Mexico_City) · B · Rediseño visual, bloque 2: bandeja de OT, consulta por VIN y Nueva OT
 - Solo presentación: sin cambios de backend, rutas, endpoints, permisos, consultas ni payloads.
 - Cambian `Srv_ordenes/index.php`, `create.php`, `vin.php`, `ordenes/index.js`, `create.js`, `vin.js` y `servicios.css`: barra de título con ruta, indicadores con sus iconos, filtros y tablas `srv-`, chips de tipo y estatus, VIN en monoespaciada y tarjetas `srv-card`.
