@@ -54,6 +54,49 @@ class Srv_tramoModel extends Mysql
         );
     }
 
+    /** Tramos de la OT con valores vigentes, en orden. */
+    public function byOrder(int $orderId): array
+    {
+        return $this->select_all(
+            self::TRAMO . ' WHERE t.idorden = ? AND t.estado != 0 ORDER BY t.idactividad, t.inicio, t.idtramo', [$orderId]
+        );
+    }
+
+    public function openByOrder(int $orderId): array
+    {
+        return $this->select_all(
+            'SELECT * FROM srv_tra_tramos WHERE idorden = ? AND fin IS NULL AND estado != 0 ORDER BY idtramo', [$orderId]
+        );
+    }
+
+    /** Actividades de la OT que se miden con tramos. */
+    public function measuredActivities(int $orderId): array
+    {
+        return array_map('intval', array_column($this->select_all(
+            'SELECT DISTINCT idactividad FROM srv_tra_tramos WHERE idorden = ? AND estado != 0', [$orderId]
+        ), 'idactividad'));
+    }
+
+    /** Trabajo abierto del técnico en cualquier OT. */
+    public function openWork(int $technicianId): array|false
+    {
+        return $this->select(self::TRAMO . ' WHERE t.tecnico_ocupado = ? LIMIT 1', [$technicianId]);
+    }
+
+    /** Totales de una actividad con las correcciones aplicadas; sin $cycle, de todos sus ciclos. */
+    public function totals(int $activityId, ?int $cycle = null): array
+    {
+        return $this->select(
+            "SELECT COUNT(*) AS tramos, COALESCE(SUM(t.fin IS NULL), 0) AS abiertos,
+                    MIN(COALESCE(c.inicio_nuevo, t.inicio)) AS inicio, MAX(COALESCE(c.fin_nuevo, t.fin)) AS fin,
+                    COALESCE(SUM(IF(t.tipo = 'trabajo' AND t.fin IS NOT NULL,
+                        TIMESTAMPDIFF(SECOND, COALESCE(c.inicio_nuevo, t.inicio), COALESCE(c.fin_nuevo, t.fin)), 0)), 0) AS segundos_trabajo
+             FROM srv_tra_tramos t " . self::VIGENTE . '
+             WHERE t.idactividad = ? AND t.estado != 0' . ($cycle === null ? '' : ' AND t.ciclo = ?'),
+            $cycle === null ? [$activityId] : [$activityId, $cycle]
+        );
+    }
+
     public function hasOpenWork(int $activityId): bool
     {
         return (bool)$this->select(

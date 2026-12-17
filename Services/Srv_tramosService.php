@@ -11,13 +11,15 @@ class Srv_tramosService extends Srv_tallerService
     private Srv_tramoModel $tramoModel;
     private Srv_agendaModel $agendaModel;
     private Srv_ordenModel $ordenModel;
+    private Srv_tiemposService $tiempos;
 
     public function __construct(
         ?Srv_tramoModel $tramoModel = null,
         ?Srv_agendaModel $agendaModel = null,
         ?Srv_ordenModel $ordenModel = null,
         ?Srv_permisosService $policy = null,
-        ?Srv_relojService $reloj = null
+        ?Srv_relojService $reloj = null,
+        ?Srv_tiemposService $tiempos = null
     ) {
         $this->tramoModel = $tramoModel ?? new Srv_tramoModel();
         $this->db = $this->tramoModel->getConexion();
@@ -25,6 +27,7 @@ class Srv_tramosService extends Srv_tallerService
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->policy = $policy ?? new Srv_permisosService();
         $this->reloj = $reloj ?? new Srv_relojService();
+        $this->tiempos = $tiempos ?? new Srv_tiemposService($this->tramoModel);
     }
 
     /** Máximo de horas de un tramo de trabajo antes de pedir revisión. SRV_TRAMO_MAX_HORAS es opcional. */
@@ -66,13 +69,13 @@ class Srv_tramosService extends Srv_tallerService
                 throw new Exception('Solo se puede cerrar un tramo de trabajo abierto.', 409);
             }
             $userId = (int)$user['id'];
-            $this->persisted($this->tramoModel->close($id, $now, $reason, 'por_revisar', $userId));
+            $this->tiempos->close($segment, $now, $reason, $userId, 'por_revisar');
             // El tiempo de la actividad sigue corriendo: la pausa empieza donde terminó el trabajo.
-            $this->persisted($this->tramoModel->create([
+            $this->tiempos->open([
                 'idorden' => (int)$segment['idorden'], 'idactividad' => (int)$segment['idactividad'],
                 'ciclo' => (int)$segment['ciclo'], 'tecnicoid' => (int)$segment['tecnicoid'],
-                'tipo' => 'pausa', 'inicio' => $now,
-            ], $now, $userId));
+                'tipo' => Srv_tiemposService::PAUSA,
+            ], $now, $userId);
             $this->audit($id, AuditAction::UPDATED, 'Cierre de un tramo ajeno. Motivo: ' . $reason, $user);
         });
     }
@@ -120,6 +123,7 @@ class Srv_tramosService extends Srv_tallerService
                     $this->persisted($this->ordenModel->getForUpdate((int)$segment['idorden']));
                     $now = $this->reloj->now();
                     $operation($this->segment($id, $user), $now);
+                    $this->tiempos->refresh((int)$segment['idorden'], (int)$segment['idactividad'], (int)$user['id']);
                     return $this->data($this->segment($id, $user), $now, $user);
                 });
         });

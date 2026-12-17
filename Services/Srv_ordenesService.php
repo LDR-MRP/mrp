@@ -14,6 +14,8 @@ class Srv_ordenesService
     private Srv_vinService $vinService;
     private Srv_catalogosService $catalogosService;
     private Srv_camposService $camposService;
+    private ?Srv_agendaModel $agendaModel;
+    private ?Srv_tramoModel $tramoModel;
 
     public function __construct(
         ?Srv_ordenModel $ordenModel = null,
@@ -24,7 +26,9 @@ class Srv_ordenesService
         ?Srv_costosService $costService = null,
         ?Srv_vinService $vinService = null,
         ?Srv_catalogosService $catalogosService = null,
-        ?Srv_camposService $camposService = null
+        ?Srv_camposService $camposService = null,
+        ?Srv_agendaModel $agendaModel = null,
+        ?Srv_tramoModel $tramoModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -36,6 +40,8 @@ class Srv_ordenesService
         $this->vinService = $vinService ?? new Srv_vinService();
         $this->catalogosService = $catalogosService ?? new Srv_catalogosService();
         $this->camposService = $camposService ?? new Srv_camposService();
+        $this->agendaModel = $agendaModel;
+        $this->tramoModel = $tramoModel;
     }
 
     public function index(array $filters, array $user): ServiceResponse
@@ -217,6 +223,7 @@ class Srv_ordenesService
             }
             $activities = array_column($this->activities($idorden), null, 'idactividad');
             $materials = array_column($this->materials($idorden), null, 'idmaterial');
+            $measured = $this->tramos()->measuredActivities($idorden);
             $uid = (int)$user['id'];
             foreach ($payload['actividades'] as $activity) {
                 if (!is_array($activity)) {
@@ -231,6 +238,9 @@ class Srv_ordenesService
                     if (isset($values[$key])) {
                         $this->nonnegative($values[$key], $key);
                     }
+                }
+                if (in_array($id, $measured, true)) {
+                    $values = $this->withoutMeasured($values, $activities[$id]);
                 }
                 $merged = array_replace($activities[$id], $values);
                 foreach (['fecha_inicio', 'fecha_fin'] as $key) {
@@ -329,6 +339,7 @@ class Srv_ordenesService
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
             $data['actividades'][] = $item;
         }
+        $data['actividades'] = $this->withWorkshop($id, $data['actividades']);
         // Los dictámenes del MVP1 no guardaron etiqueta: se resuelve con el checklist de la OT.
         $labels = [
             'inicial' => array_column(Srv_checklistEnum::items(Srv_checklistEnum::INSPECCION_INICIAL->value), 'descripcion', 'clave'),
@@ -351,6 +362,65 @@ class Srv_ordenesService
             $this->pages(fn(int $offset): array => $this->ordenModel->getHistory($id, 500, $offset)));
         $data['costos'] = $this->costService->calculate($data['actividades'], $data['materiales_generales']);
         return $data;
+    }
+
+    /**
+     * Agrega programación y tramos a cada actividad. Son informativos: si no se pueden leer, la OT
+     * se devuelve sin esa sección.
+     */
+    private function withWorkshop(int $id, array $activities): array
+    {
+        $sections = [
+            'programacion' => function () use ($id): array {
+                $rows = array_column(($this->agendaModel ??= new Srv_agendaModel())->activeByOrder($id), null, 'idactividad');
+                return array_map(fn(array $row): array => ['terminada' => (bool)$row['terminada']] + $this->numbers(
+                    $this->fields($row, 'idprogramacion ciclo tecnicoid tecnico idlugar lugar inicio fin'),
+                    ['idprogramacion', 'ciclo', 'tecnicoid', 'idlugar']), $rows);
+            },
+            'tramos' => function () use ($id): array {
+                $grouped = [];
+                foreach ($this->tramos()->byOrder($id) as $row) {
+                    $grouped[(int)$row['idactividad']][] = $this->numbers($this->fields($row,
+                        'idtramo ciclo tipo motivo motivo_detalle tecnicoid tecnico revision observaciones'), ['idtramo', 'ciclo', 'tecnicoid'])
+                        + ['inicio' => $row['inicio_vigente'], 'fin' => $row['fin_vigente'],
+                            'inicio_original' => $row['inicio'], 'fin_original' => $row['fin'],
+                            'horas' => $row['fin'] === null ? null
+                                : round(Srv_tiemposService::seconds($row['inicio_vigente'], $row['fin_vigente']) / 3600, 2)];
+                }
+                return $grouped;
+            },
+        ];
+        foreach ($sections as $key => $read) {
+            try {
+                $rows = $read();
+            } catch (Throwable $e) {
+                $this->logMessage($e, LogLevel::CRITICAL, ['accion' => 'detalle_' . $key, 'idorden' => $id]);
+                continue;
+            }
+            foreach ($activities as $i => $activity) {
+                $activities[$i][$key] = $rows[$activity['idactividad']] ?? ($key === 'tramos' ? [] : null);
+            }
+        }
+        return $activities;
+    }
+
+    /** Los tiempos medidos solo cambian al corregir un tramo. Reenviar el mismo valor no es un cambio. */
+    private function withoutMeasured(array $values, array $activity): array
+    {
+        foreach (['fecha_inicio', 'fecha_fin', 'horas_reales'] as $key) {
+            $same = $key === 'horas_reales' && isset($values[$key], $activity[$key])
+                ? (float)$values[$key] === (float)$activity[$key] : ($values[$key] ?? null) === ($activity[$key] ?? null);
+            if (array_key_exists($key, $values) && !$same) {
+                $this->invalid([$key => 'Esta actividad se mide con tramos de tiempo. Para cambiarla, corrige el tramo en la agenda del taller.']);
+            }
+            unset($values[$key]);
+        }
+        return $values;
+    }
+
+    private function tramos(): Srv_tramoModel
+    {
+        return $this->tramoModel ??= new Srv_tramoModel();
     }
 
     private function order(int $id, array $user, bool $lock = false): array
@@ -523,6 +593,10 @@ class Srv_ordenesService
             }
             if ($e instanceof InvalidArgumentException) {
                 return ServiceResponse::validation($e->getMessage());
+            }
+            if ($e instanceof PDOException && $e->errorInfo !== null && Srv_tallerService::missingAgenda($e)) {
+                $this->logMessage($e, LogLevel::CRITICAL, ['accion' => 'ordenes_servicio']);
+                return ServiceResponse::error(Srv_tallerService::SIN_AGENDA, 503);
             }
             $business = !($e instanceof PDOException) && $e->getCode() >= 400 && $e->getCode() <= 409;
             $this->logMessage($e, $business ? LogLevel::WARNING : LogLevel::CRITICAL, ['accion' => 'ordenes_servicio']);

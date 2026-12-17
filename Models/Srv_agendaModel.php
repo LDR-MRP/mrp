@@ -79,6 +79,12 @@ class Srv_agendaModel extends Mysql
         return $this->select(self::EVENTO . ' WHERE p.actividad_vigente = ? LIMIT 1', [$activityId]);
     }
 
+    /** Programación vigente de las actividades de una OT. */
+    public function activeByOrder(int $orderId): array
+    {
+        return $this->select_all(self::EVENTO . ' WHERE p.idorden = ? AND p.estado = 2 ORDER BY p.idactividad', [$orderId]);
+    }
+
     /** Todas las programaciones de una actividad, de la más reciente a la más antigua. */
     public function history(int $activityId): array
     {

@@ -12,6 +12,9 @@ class Srv_flujoService
     private Srv_permisosService $policy;
     private Srv_costosService $costService;
     private Srv_camposService $camposService;
+    private ?Srv_agendaModel $agendaModel;
+    private ?Srv_tramoModel $tramoModel;
+    private ?Srv_relojService $reloj;
 
     public function __construct(
         ?Srv_ordenModel $ordenModel = null,
@@ -20,7 +23,10 @@ class Srv_flujoService
         ?Srv_evidenciaModel $evidenciaModel = null,
         ?Srv_permisosService $policy = null,
         ?Srv_costosService $costService = null,
-        ?Srv_camposService $camposService = null
+        ?Srv_camposService $camposService = null,
+        ?Srv_agendaModel $agendaModel = null,
+        ?Srv_tramoModel $tramoModel = null,
+        ?Srv_relojService $reloj = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -30,6 +36,10 @@ class Srv_flujoService
         $this->policy = $policy ?? new Srv_permisosService();
         $this->costService = $costService ?? new Srv_costosService();
         $this->camposService = $camposService ?? new Srv_camposService();
+        // Solo se crean en las acciones que los usan: iniciar, enviar a calidad y cancelar.
+        $this->agendaModel = $agendaModel;
+        $this->tramoModel = $tramoModel;
+        $this->reloj = $reloj;
     }
 
     /**
@@ -79,7 +89,9 @@ class Srv_flujoService
         } catch (PDOException | Error $e) {
             $this->revert($rutas);
             $this->logMessage($e, LogLevel::CRITICAL, ['idorden' => $idorden, 'accion' => $accion->value]);
-            return ServiceResponse::error('Falla crítica de persistencia. Operación revertida.', 500);
+            return $e instanceof PDOException && $e->errorInfo !== null && Srv_tallerService::missingAgenda($e)
+                ? ServiceResponse::error(Srv_tallerService::SIN_AGENDA, 503)
+                : ServiceResponse::error('Falla crítica de persistencia. Operación revertida.', 500);
         } catch (Exception $e) {
             $this->revert($rutas);
             $negocio = $e->getCode() >= 400 && $e->getCode() <= 409;
@@ -223,8 +235,13 @@ class Srv_flujoService
                 $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas, $checklist);
             return ['idinspeccion' => $id, 'intento' => $intento];
         }
-        if (in_array($accion, [Srv_accionEnum::AUTORIZAR, Srv_accionEnum::NO_AUTORIZAR,
-            Srv_accionEnum::CANCELAR], true)) {
+        if ($accion === Srv_accionEnum::CANCELAR) {
+            // Un tramo abierto en una OT cancelada dejaría al técnico sin poder trabajar en otra.
+            (new Srv_tiemposService($this->tramos(), $this->alcanceModel))
+                ->closeOrder($idorden, 'OT cancelada', ($this->reloj ?? new Srv_relojService())->now(), $userId);
+            return [];
+        }
+        if (in_array($accion, [Srv_accionEnum::AUTORIZAR, Srv_accionEnum::NO_AUTORIZAR], true)) {
             return [];
         }
 
@@ -254,6 +271,9 @@ class Srv_flujoService
                     $this->invalid(['asignaciones' => 'Debe ser un arreglo.']);
                 }
                 $porId = array_column($originales, null, 'idactividad');
+                // Una actividad programada conserva el técnico de la agenda.
+                $programados = array_intersect_key(
+                    array_column($this->agenda()->activeByOrder($idorden), 'tecnicoid', 'idactividad'), $porId);
                 $vistos = [];
                 foreach ($asignaciones as $index => $asignacion) {
                     $id = (int)($asignacion['idactividad'] ?? 0);
@@ -262,8 +282,18 @@ class Srv_flujoService
                         $this->invalid(['asignaciones.' . $index => 'Actividad original única y técnico válido requeridos.']);
                     }
                     $vistos[$id] = true;
+                    if (isset($programados[$id]) && (int)$programados[$id] !== $tecnico) {
+                        $this->invalid(['asignaciones.' . $index =>
+                            'La actividad está programada con otro técnico. Cámbialo en la agenda del taller.']);
+                    }
                     $this->persisted($this->alcanceModel->updateActivity($idorden, $id, ['tecnicoid' => $tecnico], $userId));
                     $porId[$id]['tecnicoid'] = $tecnico;
+                }
+                foreach ($programados as $id => $tecnico) {
+                    if ((int)($porId[$id]['tecnicoid'] ?? 0) !== (int)$tecnico) {
+                        $this->persisted($this->alcanceModel->updateActivity($idorden, $id, ['tecnicoid' => (int)$tecnico], $userId));
+                        $porId[$id]['tecnicoid'] = (int)$tecnico;
+                    }
                 }
                 foreach ($porId as $id => $actividad) {
                     if ((int)($actividad['tecnicoid'] ?? 0) < 1) {
@@ -293,6 +323,9 @@ class Srv_flujoService
             case Srv_accionEnum::ENVIAR_CALIDAD:
                 if ($pendientes) {
                     throw new Exception('Hay adicionales pendientes de autorización.', 409);
+                }
+                if ($this->tramos()->openByOrder($idorden)) {
+                    throw new Exception('Hay actividades con tiempo corriendo. Termínalas antes de enviar a calidad.', 409);
                 }
                 foreach ($actividades as $actividad) {
                     if ($this->authorized($actividad) && (empty($actividad['fecha_fin'])
@@ -472,6 +505,16 @@ class Srv_flujoService
         if ($errores) {
             $this->invalid($errores);
         }
+    }
+
+    private function agenda(): Srv_agendaModel
+    {
+        return $this->agendaModel ??= new Srv_agendaModel();
+    }
+
+    private function tramos(): Srv_tramoModel
+    {
+        return $this->tramoModel ??= new Srv_tramoModel();
     }
 
     /** Recorre todas las páginas: una OT con más de 500 filas no se calcula parcialmente. */

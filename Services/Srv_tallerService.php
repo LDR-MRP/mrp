@@ -9,10 +9,18 @@ abstract class Srv_tallerService
     protected const PROGRAMABLES = [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO];
     protected const DUPLICADO = 'Otro usuario guardó un cambio al mismo tiempo. Recarga la página e intenta de nuevo.';
     private const ESPERA_CANDADO = 5;
+    public const SIN_AGENDA = 'Falta habilitar la agenda del taller: srv_005';
 
     protected PDO $db;
     protected Srv_permisosService $policy;
     protected Srv_relojService $reloj;
+
+    /** La base no tiene las tablas de srv_005 (error 1146 de MySQL: la tabla no existe). */
+    public static function missingAgenda(Throwable $e): bool
+    {
+        return $e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1146
+            && preg_match('/srv_(cat_lugares|tra_programacion|tra_tramos|tra_tramo_correcciones)\b/', $e->getMessage()) === 1;
+    }
 
     protected function permission(array $user, string $permission, int $module): void
     {
@@ -93,6 +101,10 @@ abstract class Srv_tallerService
             // Respaldo de los índices únicos ante dos escrituras simultáneas.
             if ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1062) {
                 $e = new Exception(static::DUPLICADO, 409);
+            }
+            if (self::missingAgenda($e)) {
+                $this->logMessage($e, LogLevel::CRITICAL, ['accion' => static::class]);
+                return ServiceResponse::error(self::SIN_AGENDA, 503);
             }
             $business = !($e instanceof PDOException) && $e->getCode() >= 400 && $e->getCode() <= 409;
             $this->logMessage($e, $business ? LogLevel::WARNING : LogLevel::CRITICAL, ['accion' => static::class]);

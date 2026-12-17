@@ -92,7 +92,7 @@ class Srv_permisosService
 foreach (['Srv_agendaModel', 'Srv_lugarModel', 'Srv_tramoModel', 'Srv_ordenModel', 'Srv_alcanceModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_lugaresService', 'Srv_tramosService'] as $service) {
+foreach (['Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_lugaresService', 'Srv_tiemposService', 'Srv_tramosService'] as $service) {
     require_once $project . '/Services/' . $service . '.php';
 }
 require_once $project . '/Requests/Srv_ordenes/BaseOrdenRequest.php';
@@ -270,6 +270,14 @@ class TramoFake extends Srv_tramoModel
         return array_values(array_filter(array_map($this->find(...), array_keys($this->pdo->t['tramos'])), fn(array $t): bool =>
             $t['revision'] === 'por_revisar' || ($t['fin'] === null && $t['tipo'] === 'trabajo' && $t['inicio'] < $openSince)));
     }
+    public function totals(int $activityId, ?int $cycle = null): array
+    {
+        $rows = array_filter(array_map($this->find(...), array_keys($this->pdo->t['tramos'])), fn(array $t): bool => $t['idactividad'] === $activityId);
+        $work = array_filter($rows, fn(array $t): bool => $t['tipo'] === 'trabajo' && $t['fin'] !== null);
+        return ['tramos' => count($rows), 'abiertos' => count(array_filter($rows, fn(array $t): bool => $t['fin'] === null)),
+            'inicio' => min(array_column($rows, 'inicio_vigente')), 'fin' => max(array_column($rows, 'fin_vigente')),
+            'segundos_trabajo' => array_sum(array_map(fn(array $t): int => strtotime($t['fin_vigente']) - strtotime($t['inicio_vigente']), $work))];
+    }
     public function hasOpenWork(int $activityId): bool
     { return (bool)array_filter($this->pdo->t['tramos'], fn(array $t): bool => $t['idactividad'] === $activityId && $t['tipo'] === 'trabajo' && $t['fin'] === null); }
     public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool
@@ -331,7 +339,8 @@ try {
     $tramoModel = new TramoFake($pdo);
     $agenda = new Srv_agendaService($agendaModel, new OrdenFake($pdo), new AlcanceFake($pdo), new LugarFake($pdo), $tramoModel, $policy, $clock);
     $lugares = new Srv_lugaresService(new LugarFake($pdo), $policy, $clock);
-    $tramos = new Srv_tramosService($tramoModel, $agendaModel, new OrdenFake($pdo), $policy, $clock);
+    $tramos = new Srv_tramosService($tramoModel, $agendaModel, new OrdenFake($pdo), $policy, $clock,
+        new Srv_tiemposService($tramoModel, new AlcanceFake($pdo)));
 
     $jefe = ['id' => 7, 'rolid' => 1, 'plantaid' => 10];
     $consulta = ['id' => 8, 'rolid' => 2, 'plantaid' => 10];
@@ -606,6 +615,8 @@ try {
     verify($data['fin'] === $clock->hora && $data['revision'] === 'por_revisar' && $data['cerrado_por_otro'] && $data['observaciones'] === 'Olvidó cerrar', 'Cierre con hora del servidor.');
     $pause = end($pdo->t['tramos']);
     verify($pause['tipo'] === 'pausa' && $pause['inicio'] === $clock->hora && $pause['fin'] === null && $pause['idactividad'] === $b2, 'La actividad debe quedar en pausa.');
+    // 10 horas de este tramo y 24 del que ya estaba cerrado.
+    verify($pdo->t['actividades'][$b2]['horas_reales'] === 34.0 && $pdo->t['actividades'][$b2]['fecha_fin'] === null, 'Cerrar un tramo no recalculó las horas.');
     verify(str_contains(end($pdo->t['audit'])[3], 'Olvidó cerrar') && end($pdo->t['audit'])[4] === 7, 'Auditoría del cierre.');
 
     $before = $pdo->t;
@@ -617,6 +628,8 @@ try {
     $raw = $pdo->t['tramos'][$open];
     verify($raw['inicio'] === '2026-12-18 09:59:59' && $raw['fin'] === '2026-12-18 20:00:00', 'La corrección modificó la marca original.');
     verify($data['horas'] === 4.0 && $data['fin_original'] === '2026-12-18 20:00:00' && $data['revision'] === 'corregido', 'Valores vigentes.');
+    // 4 horas corregidas, 2 del tramo de 07:00 a 09:00 y 24 del tramo de otra persona.
+    verify($pdo->t['actividades'][$b2]['horas_reales'] === 30.0, 'Corregir un tramo no recalculó las horas.');
     $c = $pdo->t['correcciones'][1];
     verify([$c['inicio_anterior'], $c['fin_anterior'], $c['fin_nuevo'], $c['created_by'], $c['created_at'], $c['motivo']]
         === ['2026-12-18 09:59:59', '2026-12-18 20:00:00', '2026-12-18 13:00:00', 7, $clock->hora, 'Olvidó cerrar el tramo'], 'Datos de la corrección.');
@@ -699,6 +712,7 @@ try {
     $real->find(1); $real->activeByActivity(1); $real->history(1); $real->activity(1);
     verify($real->cycle(1) === 3, 'Ciclo a partir de los rechazos.');
     $real->unscheduled(['autorizada', 'en_proceso'], $scope);
+    $real->activeByOrder(1);
     $real->conflicts(1, '2026-12-01 09:00:00', '2026-12-01 10:00:00', 1);
     $real->create(['idorden' => 1, 'idactividad' => 1, 'ciclo' => 1, 'tecnicoid' => 1, 'idlugar' => null, 'inicio' => '2026-12-01 09:00:00',
         'fin' => '2026-12-01 10:00:00', 'motivo' => null, 'motivo_empalme' => null], '2026-12-01 08:00:00', 1);
@@ -708,6 +722,7 @@ try {
     $real->rename(1, 'B', '2026-12-01 08:00:00', 1); $real->setActive(1, false, '2026-12-01 08:00:00', 1);
     $real = new Srv_tramoModel();
     $real->find(1); $real->toReview('2026-12-01 08:00:00', $scope); $real->hasOpenWork(1);
+    $real->byOrder(1); $real->openByOrder(1); $real->measuredActivities(1); $real->openWork(1); $real->totals(1); $real->totals(1, 2);
     $real->overlapsWork(1, '2026-12-01 08:00:00', '2026-12-01 09:00:00', 1);
     $real->create(['idorden' => 1, 'idactividad' => 1, 'ciclo' => 1, 'tecnicoid' => 1, 'tipo' => 'pausa', 'inicio' => '2026-12-01 08:00:00'], '2026-12-01 08:00:00', 1);
     $real->close(1, '2026-12-01 09:00:00', 'Nota', 'por_revisar', 1); $real->setReview(1, 'revisado', '2026-12-01 09:00:00', 1);
