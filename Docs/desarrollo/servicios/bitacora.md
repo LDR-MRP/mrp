@@ -200,3 +200,18 @@ Tabla de equivalencias D15 (archivo y clase con el mismo nombre base):
 ## 2026-12-14 · Hallazgo de BD (Cristian)
 - Cotejamientos mixtos: `rol` usa utf8mb4_swedish_ci; las variables de MySQL 8, utf8mb4_0900_ai_ci; las tablas srv_, utf8mb4_general_ci.
 - Al comparar o hacer JOIN entre columnas de texto de tablas distintas (p. ej. vin contra wms_numeros_series.numero_serie), usa `COLLATE utf8mb4_general_ci` en la comparación o compara contra un parámetro. Los JOIN por ID numérico no tienen problema.
+
+## Cierre del MVP2: pendientes
+El PR del MVP2 ya está integrado en `main`.
+
+1. **Migraciones:** confirmar con Carlos quién corre `srv_001` a `srv_004` y define las constantes en staging y producción, y cuándo se publica `main`. Sin las migraciones, al publicar fallan la apertura de OT, la bandeja, el detalle y la pantalla de Catálogos; sin la constante `SRV_CATALOGOS`, falla Catálogos. Pasos en `habilitacion.md`.
+2. **Staging:** caso 15 de `guion-pruebas.md`: una OT sin `config_servicio` da 409 al dictaminar y se repara al volver a correr `srv_003`.
+3. **CAT-14:** sin prueba de concurrencia (editar un tipo mientras otro usuario abre una OT).
+4. **Avisos a Carlos, ajenos al módulo:**
+   - `Models/UsuariosModel.php`: al `UPDATE` le falta `SET` cuando se cambia la contraseña de un usuario.
+   - `Sys_Core.Format.toDate()` muestra un día antes las fechas sin hora; revisar Requisiciones y Cuentas por pagar.
+   - Zona horaria de MySQL y PHP: en local, `created_at` se guarda en UTC.
+   - Hallazgos de seguridad: reportados por mensaje directo.
+5. **Alejandro:** definir los tipos de servicio iniciales desde la pantalla de Catálogos.
+6. **Plugin:** en `/checklist-precommit`, cambiar la regla de PR a `staging` por PR a `main`.
+7. **Limpieza local:** ramas `feature/servicios-mvp`, `feature/servicios-catalogos` y `respaldo/servicios-mvp-15dic`, stash "config local" y capturas con VIN.
