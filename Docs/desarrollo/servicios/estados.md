@@ -21,26 +21,28 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 ## Acciones que cambian el estatus (`Srv_accionEnum`, string)
 | Acción | Desde | Hacia | Permiso | Condiciones (si no se cumplen: 422 o 409) | AuditAction |
 | --- | --- | --- | --- | --- | --- |
-| `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` válido | CREATED |
+| `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` disponible en el catálogo. Congela `config_servicio` | CREATED |
 | `inspeccionar` | `registrada` | `inspeccionada` | w | Checklist `inspeccion_inicial` completo en los reactivos obligatorios; al menos 1 foto | UPDATED |
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
 | `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
 | `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original con técnico asignado | UPDATED |
-| `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
+| `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
 | `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
 | `enviar_calidad` | `en_proceso` | `en_calidad` | w | Toda actividad original o adicional autorizada tiene `fecha_fin` y `horas_reales`; ningún adicional pendiente | UPDATED |
-| `aprobar_calidad` | `en_calidad` | `liberada` | u | Checklist de calidad del tipo de servicio completo; **PDI cargado** en ese mismo dictamen | APPROVED |
-| `rechazar_calidad` | `en_calidad` | `en_proceso` | u | Observaciones obligatorias. Queda el dictamen con su `intento` | REJECTED |
+| `aprobar_calidad` | `en_calidad` | `liberada` | u | Checklist congelado en la OT completo y **sin reactivos en `rechazado`**; **PDI cargado** en ese mismo dictamen | APPROVED |
+| `rechazar_calidad` | `en_calidad` | `en_proceso` | u | Observaciones obligatorias; foto en cada reactivo `rechazado` que la requiera. Queda el dictamen con su `intento` | REJECTED |
 | `cerrar` | `liberada` | `finalizada` | u | Costos reales capturados en actividades y consumos en materiales; al menos 1 foto de etapa `cierre`. Fija `total_real` | FINALIZED |
 | `cancelar` | Cualquiera excepto `finalizada` y `cancelada` | `cancelada` | d | Motivo obligatorio (mínimo 10 caracteres) | CANCELED |
+
+Ambos dictámenes responden 409 si la OT no tiene `config_servicio` (ver `habilitacion.md`, paso 5).
 
 Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | Acción | Estatus permitidos | Permiso |
 | --- | --- | --- |
 | Editar datos generales | `registrada`, `inspeccionada` | w |
-| Guardar alcance y presupuesto | `inspeccionada` | w |
+| Guardar alcance y presupuesto (exige los campos técnicos obligatorios) | `inspeccionada` | w |
 | Registrar ejecución (horas, consumos, costos reales) | `en_proceso` | w |
 | Subir evidencias | Cualquiera excepto `finalizada` y `cancelada` | w |
 | Consultar | Todos | r |
@@ -49,6 +51,7 @@ Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 Mientras no se definan los roles, **las acciones se autorizan con los permisos del módulo `SRV_ORDENES`** en la tabla `permisos` (los mismos que configura la pantalla de Roles):
 - `r` consultar · `w` operar (abrir, inspeccionar, presupuestar, ejecutar, solicitar adicional, enviar a calidad, subir evidencias) · `u` autorizar, dictaminar calidad y cerrar · `d` cancelar.
 - Se leen por `rolid` con `PermisosModel::permisosModulo()`; no se confía en el cliente.
+- Los catálogos usan su propio módulo, `SRV_CATALOGOS`: `r` consultar · `w` altas · `u` ediciones · `d` inactivar y reactivar. No da acceso a las OT, ni al revés.
 - **No se modifica `RoleEnum` en el MVP.** Al resolver P-01 se agregan los casos y `getTransitionConfig('service_order')`.
 
 ## Alcance de datos (IDOR)

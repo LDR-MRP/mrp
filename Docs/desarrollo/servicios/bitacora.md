@@ -8,6 +8,75 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 09:57 (America/Mexico_City) · A backend · MVP2: mensaje del 409 sin configuración
+- `Services/Srv_flujoService.php`: el 409 del dictamen ya no menciona el script; dice "Esta orden no tiene checklist de calidad configurado. Contacta a Sistemas."
+- `test_evidencias` verifica el código 409, no el texto: sin cambios.
+- Verificación: php -l y las cinco pruebas OK. Sin commit.
+
+## 2026-12-16 17:41 (America/Mexico_City) · MVP2: revisión previa al PR (checklist-precommit)
+- Alcance: `feature/servicios-catalogos` contra main (d2893c14), 8 commits más lo que está sin commit. Solo lectura, sin cambios de código.
+- Sin causas de rechazo: capas, ServiceResponse, transacciones, IDOR, SQL parametrizado, archivos y secretos revisados.
+- Verificación: php -l en 33 archivos sin errores ni avisos, node --check y git diff --check correctos; enums (235), costos (3 casos), catálogos (248), evidencias (78) e integración (146) OK.
+- Por decidir: rama destino del PR (el checklist pide staging; la rama salió de main y el MVP1 entró por main en el PR #277).
+- Pendiente: caso 15 en staging (409 y reparación), CAT-14 sin prueba de concurrencia y preguntas para Carlos.
+
+## 2026-12-16 17:31 (America/Mexico_City) · MVP2: documentación y procedimiento de habilitación
+- Creados `habilitacion.md` (procedimiento único por ambiente) y `contrato-catalogos.md` (11 endpoints y CAT-01 a CAT-17). Actualizados `contrato-api.md`, `estados.md`, `README.md` y `guion-pruebas.md` (casos 7 a 15).
+- `Views/Srv_ordenes/index.php`: los filtros dicen "Creada desde" y "Creada hasta".
+- **Pregunta para Carlos:** ¿qué zona horaria usan MySQL y PHP en staging y producción? Confirmado en local: MySQL guarda en UTC (OT 3 creada cerca de las 15:45 de México, `created_at` 21:45). Es de todo el MRP y depende del ambiente; no se corrige en el MVP2.
+- También para Carlos: si staging se despliega automáticamente al integrar el PR y quién corre las migraciones en cada ambiente. Decisiones nuevas en el README: D18 a D21.
+- Verificación: php -l correcto; contratos contrastados con rutas, Requests y servicios. CAT-14 (concurrencia) no tiene prueba.
+- Pendiente: `/checklist-precommit`; en staging, el caso 15 (OT sin configuración). Sin commit.
+
+## 2026-12-16 17:27 (America/Mexico_City) · B frontend · MVP2: fecha compromiso y menú
+- `ordenes/{create,index,vin}.js`: nueva `localDate()`; agrega T00:00:00 solo a AAAA-MM-DD. Causa: `new Date('AAAA-MM-DD')` es medianoche UTC y en México mostraba el día anterior.
+- `Views/Template/nav_admin.php`: opción Catálogos (`SRV_CATALOGOS|r`) en el bloque de Servicios. El rol necesita además Ver en "Servicios - Menú" (`SRV_SERVICIOS`); incluirlo en el procedimiento de habilitación.
+- **Aviso al equipo:** `Sys_Core.Format.toDate()` tiene ese desfase con fechas sin hora. Revisar Requisiciones (`fecha_requerida`) y Cuentas por pagar (`fecha_vencimiento`); no se comprobó y no se tocó `sys_core.js`.
+- Filtros Desde/Hasta: sin ese desfase (mandan AAAA-MM-DD y comparan en SQL contra `created_at`). Por confirmar: si MySQL guarda `created_at` en UTC, una OT creada después de las 18:00 de México cae en el día siguiente.
+- Verificación: node --check y php -l correctos; `localDate()` probada en los tres archivos con zona de México (fecha, fecha con hora, vacío, null). Sin commit.
+
+## 2026-12-16 16:34 (America/Mexico_City) · B frontend · MVP2: pantalla de administración de catálogos
+- Creados `Controllers/Srv_catalogos.php`, `Views/Srv_catalogos/{index,partials/modales}.php` y `Assets/js/modulos/servicios/catalogos/index.js`. Sin cambios de backend, rutas ni archivos compartidos.
+- Tipos, campos con opciones y checklist: alta (w), edición (u), inactivar y reactivar (d). Tipo inactivo en solo lectura. Aviso mientras falte el reactivo obligatorio.
+- **Para el procedimiento de habilitación:** la pantalla requiere haber corrido srv_004 y definir la constante `SRV_CATALOGOS` en la configuración con el idmodulo de ese ambiente; después, asignar el permiso al rol.
+- Sin permiso `r`: ni este controlador ni `Srv_ordenes` redirigen; la pantalla debe abrir sin datos y la API responder 403 (por lectura del código; se confirma con un rol de prueba).
+- Verificación: php -l (3) y node --check correctos; test_catalogos (248) OK; 22 comprobaciones y 5 combinaciones de permisos en Chromium local con API simulada, fuera del repo.
+- Pruebas manuales en local (Cristian), todas OK: A catálogos, B OT de Herrería de punta a punta con foto por reactivo, C configuración congelada, D permisos con rol de prueba (ya retirado) y E tipo inactivo.
+- Pendiente: menú y documentación.
+
+## 2026-12-16 15:37 (America/Mexico_City) · B frontend · MVP2: integración de los catálogos con la OT
+- Modificados `ordenes/{show,create,index,vin}.js`, `Views/Srv_ordenes/index.php` y `partials/modales.php`.
+- Alcance y adicional dibujan los campos de `config_servicio`; el dictamen usa su checklist y, al rechazar, pide foto en cada reactivo rechazado que la requiera. Un opcional sin contestar no se envía.
+- El alta ofrece solo tipos disponibles; tablas, encabezado, dictámenes y evidencias muestran etiquetas. OT sin configuración: el modal de calidad avisa y bloquea el envío.
+- Verificación: node --check y php -l correctos; 21 comprobaciones de `show.js` en Chromium local con las vistas reales y API simulada. `create`, `index` y `vin` solo con node --check.
+- Pruebas manuales en local (Cristian), OK: bandeja con etiquetas; campos de mecánica; CAT-17 revisado en base; adicional con campos; rechazo sin fotos (sin el 422 del MVP1); 422 al aprobar con un reactivo rechazado; aprobación con PDI hasta el cierre.
+- Ajuste visual posterior en los dictámenes: separador solo si hay comentario; tipo y resultado con etiqueta.
+- Pendiente: probar la foto por reactivo con datos reales (al tener la pantalla de administración), pantalla de administración, menú y documentación. Sin commit.
+
+## 2026-12-16 15:06 (America/Mexico_City) · A backend · MVP2: integración de los catálogos con la OT
+- Creados `Services/Srv_camposService.php` y `tests/servicios/test_integracion.php`; borrado `Enums/Srv_tipoServicioEnum.php` (autorizado, sin referencias en PHP ni JS).
+- Modificados `Srv_checklistEnum`; modelos de orden, alcance y evidencia; servicios de órdenes, flujo, evidencias y catálogos; Requests Base, StoreScope, StoreExtraWork y QualityVerdict; `test_enums` y `test_evidencias`.
+- La OT congela `config_servicio` al abrir; alcance y adicional piden campos; el dictamen usa el checklist congelado. CAT-16: aprobar con un reactivo rechazado da 422. CAT-11: foto solo en reactivo rechazado que la requiera. OT sin configuración: dictamen 409.
+- Corregido del MVP1: dictaminar con el campo `fotos[]` vacío daba 422.
+- Verificación: php -l Docker correcto; enums (235), costos (3 casos), catálogos (248), evidencias (78) e integración (146) OK, sin BD ni HTTP. El SQL nuevo no se ha ejecutado contra MySQL.
+- Prueba real en local (Cristian): `comparar.php` con 0 fallas y 0 avisos, solo las 8 claves nuevas esperadas.
+- **Prueba pendiente para staging:** una OT sin `config_servicio` da 409 al dictaminar y, al volver a correr srv_003, queda reparada y continúa su flujo. No se probó con MySQL real; en local la cubre `test_evidencias` con dobles.
+
+## 2026-12-16 13:56 (America/Mexico_City) · A backend · MVP2: uso de lo que se retira (para la descripción del PR)
+- Búsqueda en los 12,254 archivos versionados y en los nuevos sin commit, incluido `vendor/`: `calidad_pintura`, `calidad_mecanica`, `checklists/` y `Srv_tipoServicioEnum`. Excluidos sin abrir: `Config/`, `Helpers/` y `Docs/db historicos/`.
+- Resultado: ningún uso fuera del módulo de Servicios. El único consumidor de `GET service-orders/checklists/calidad_*` es `ordenes/show.js` (líneas 177 y 182). No cubre clientes externos al repositorio.
+- `Srv_tipoServicioEnum` se usa en `Srv_ordenModel`, `BaseOrdenRequest`, `Srv_flujoService`, `Srv_ordenesService`, `test_enums` y `test_evidencias`; se borra cuando la búsqueda en código dé cero.
+- Cambio incompatible para el PR: `checklists/{tipo}` aceptará solo `inspeccion_inicial`; los de calidad darán 422 y su checklist vendrá en `config_servicio` del detalle. Backend y frontend van en dos commits del mismo PR y se publican juntos.
+- Sin cambios de código en esta entrada. Pendiente: captura previa de la API y segunda corrida de srv_003 (CAT-15), a cargo de Cristian.
+
+## 2026-12-16 13:25 (America/Mexico_City) · A backend · MVP2: migraciones y backend de catálogos
+- Creadas `migrations/srv_003_catalogos.sql`, `srv_004_modulo_catalogos.sql` y `srv_003_rollback_local.sql` (esta no se sube); Cristian corrió srv_003 y srv_004 en local sin errores.
+- Creados `Enums/Srv_tipoDatoEnum.php`, `Models/Srv_catalogoModel.php`, `Services/Srv_catalogosService.php`, `Requests/Srv_catalogos/` (5), `Controllers/Api/V1/Srv_catalogosController.php` y `tests/servicios/test_catalogos.php`.
+- Modificado `Services/Srv_permisosService.php`: can() acepta un módulo opcional; por defecto sigue evaluando SRV_ORDENES.
+- Auditoría: cada cambio de tipo, campo, reactivo y opción (alta, renombre, inactivación, reactivación) queda en log_audit con la tabla afectada.
+- Verificación: php -l Docker correcto en los 11 PHP; pruebas catálogos (248), enums (259), costos (3 casos) y evidencias (55) OK, sin BD ni HTTP. El SQL del modelo no se ha ejecutado contra MySQL.
+- Aplicadas en `Routes/api.php` las 11 rutas aprobadas de `service-catalogs`. Pendiente: prueba HTTP, integración con la OT, pantalla, menú, contrato-catalogos.md y procedimiento de habilitación. Sin commit.
+
 ## 2026-12-14 20:14 (America/Mexico_City) · A backend · MVP-08: corrección X de descarga
 - Modificados `Controllers/Api/V1/Srv_ordenesController.php`, `Services/Srv_evidenciasService.php` y `tests/servicios/test_evidencias.php`; controlador sin limpieza ni cabeceras, exit tras stream.
 - Servicio limpia todos los búferes después de validar y abrir el archivo; si headers_sent, registra CRITICAL con archivo:línea y lanza RuntimeException 500 antes de emitir el binario; stream cerrado en finally.

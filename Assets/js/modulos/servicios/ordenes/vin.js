@@ -1,6 +1,10 @@
 const SrvOrdenesVin = {
     api: `${Sys_Core.Config.baseUrl}/api/v1/service-orders`,
     sequence: 0,
+    // Solo fecha (AAAA-MM-DD): new Date() la toma como UTC y en México muestra el día anterior.
+    localDate(value) {
+        return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value;
+    },
     init() {
         Sys_Core.Auth.validateSession();
         const column = (key, format = value => value) => ({
@@ -11,8 +15,8 @@ const SrvOrdenesVin = {
         this.table = $('#tblOrdenesVin').DataTable({
             data: [], responsive: true, autoWidth: false, order: [[0, 'desc']],
             columns: [
-                ...['folio', 'tipo_servicio', 'estatus_label', 'responsable'].map(key => column(key)),
-                column('fecha_compromiso', value => Sys_Core.Format.toDate(value)),
+                ...['folio', 'tipo_servicio_label', 'estatus_label', 'responsable'].map(key => column(key)),
+                column('fecha_compromiso', value => Sys_Core.Format.toDate(this.localDate(value))),
                 ...['total_estimado', 'total_real'].map(key => column(key, value => Sys_Core.Format.toCurrency(value))),
                 {data: 'idorden', orderable: false, defaultContent: '', render: () => '',
                     createdCell: (cell, id) => {

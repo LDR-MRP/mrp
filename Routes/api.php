@@ -11,6 +11,7 @@ use Controllers\Api\V1\InventoryReceptionController;
 use Controllers\Api\V1\SupplierController;
 use Controllers\Api\V1\RequisitionController;
 use Controllers\Api\V1\Srv_ordenesController;
+use Controllers\Api\V1\Srv_catalogosController;
 use Controllers\Api\V1\PurchaseOrderController;
 use Controllers\Api\V1\SourcingController;
 use Controllers\Api\V1\SrmController;
@@ -257,4 +258,16 @@ Route::post('api/v1/service-orders/{id}/close', [Srv_ordenesController::class, '
 Route::post('api/v1/service-orders/{id}/cancel', [Srv_ordenesController::class, 'cancel'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-orders/{id}/evidences', [Srv_ordenesController::class, 'storeEvidence'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/{id}/evidences', [Srv_ordenesController::class, 'listEvidence'])->middleware([AuthMiddleware::class]);
+// Servicios: catálogos
+Route::get('api/v1/service-catalogs/types', [Srv_catalogosController::class, 'index'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/types', [Srv_catalogosController::class, 'storeType'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-catalogs/types/{id}', [Srv_catalogosController::class, 'show'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-catalogs/types/{id}', [Srv_catalogosController::class, 'updateType'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/types/{id}/status', [Srv_catalogosController::class, 'typeStatus'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/types/{id}/fields', [Srv_catalogosController::class, 'storeField'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-catalogs/fields/{id}', [Srv_catalogosController::class, 'updateField'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/fields/{id}/status', [Srv_catalogosController::class, 'fieldStatus'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/types/{id}/checklist', [Srv_catalogosController::class, 'storeChecklistItem'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-catalogs/checklist/{id}', [Srv_catalogosController::class, 'updateChecklistItem'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/checklist/{id}/status', [Srv_catalogosController::class, 'checklistStatus'])->middleware([AuthMiddleware::class]);
 ?>

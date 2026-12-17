@@ -54,7 +54,8 @@ abstract class BaseOrdenRequest extends \Requests
                 $this->addError('vin', 'Debe tener 17 caracteres.');
             }
             $type = $this->input('tipo_servicio');
-            if (!is_string($type) || \Srv_tipoServicioEnum::tryFrom($type) === null) {
+            // Solo formato: si existe y está disponible lo valida el servicio contra el catálogo.
+            if (!is_string($type) || !preg_match('/^[a-z0-9_]{1,20}$/D', $type)) {
                 $this->addError('tipo_servicio', 'Tipo de servicio no válido.');
             }
         }
@@ -120,6 +121,20 @@ abstract class BaseOrdenRequest extends \Requests
     {
         foreach ($this->rows($value, $path) as $i => $row) {
             $this->estimate($row, $path . '.' . $i, true);
+        }
+    }
+
+    /** Solo estructura: obligatorios y tipos de dato dependen de la configuración de la OT. */
+    protected function technicalFields(array $row, string $path): void
+    {
+        if (!isset($row['campos'])) {
+            return;
+        }
+        foreach ($this->rows($row['campos'], $path) as $i => $field) {
+            $this->text($field, 'clave', $path . '.' . $i . '.clave', true);
+            if (isset($field['valor']) && !is_scalar($field['valor'])) {
+                $this->addError($path . '.' . $i . '.valor', 'Debe ser texto o número.');
+            }
         }
     }
 

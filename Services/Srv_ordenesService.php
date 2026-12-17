@@ -12,6 +12,8 @@ class Srv_ordenesService
     private Srv_permisosService $policy;
     private Srv_costosService $costService;
     private Srv_vinService $vinService;
+    private Srv_catalogosService $catalogosService;
+    private Srv_camposService $camposService;
 
     public function __construct(
         ?Srv_ordenModel $ordenModel = null,
@@ -20,7 +22,9 @@ class Srv_ordenesService
         ?Srv_evidenciaModel $evidenciaModel = null,
         ?Srv_permisosService $policy = null,
         ?Srv_costosService $costService = null,
-        ?Srv_vinService $vinService = null
+        ?Srv_vinService $vinService = null,
+        ?Srv_catalogosService $catalogosService = null,
+        ?Srv_camposService $camposService = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -30,6 +34,8 @@ class Srv_ordenesService
         $this->policy = $policy ?? new Srv_permisosService();
         $this->costService = $costService ?? new Srv_costosService();
         $this->vinService = $vinService ?? new Srv_vinService();
+        $this->catalogosService = $catalogosService ?? new Srv_catalogosService();
+        $this->camposService = $camposService ?? new Srv_camposService();
     }
 
     public function index(array $filters, array $user): ServiceResponse
@@ -55,8 +61,7 @@ class Srv_ordenesService
             $users = $this->pages(fn(int $offset): array =>
                 $this->ordenModel->users((int)$user['plantaid'], 500, $offset));
             return [
-                'tipos_servicio' => array_map(static fn($e): array =>
-                    ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_tipoServicioEnum::cases()),
+                'tipos_servicio' => $this->catalogosService->typeOptions(),
                 'estatus' => array_map(static fn($e): array =>
                     ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_estatusEnum::cases()),
                 'usuarios' => array_map(static fn(array $u): array =>
@@ -121,9 +126,13 @@ class Srv_ordenesService
             if ($vehicle === null) {
                 $this->invalid(['vin' => 'El VIN no existe como unidad tatuada o facturada en WMS.']);
             }
+            // Congela campos y checklist: los cambios posteriores al catálogo no afectan a esta OT.
+            $config = $this->catalogosService->configFor((string)($payload['tipo_servicio'] ?? ''));
             $uid = (int)$user['id'];
             $id = (int)$this->ordenModel->insert([
-                ...$this->fields($payload, 'vin tipo_servicio responsableid ubicacion kilometraje descripcion_solicitud fecha_compromiso'),
+                ...$this->fields($payload, 'vin responsableid ubicacion kilometraje descripcion_solicitud fecha_compromiso'),
+                'tipo_servicio' => $config['clave'],
+                'config_servicio' => json_encode($config, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
                 'vin_modelo' => $vehicle['modelo'], 'estatus' => Srv_estatusEnum::REGISTRADA,
                 'plantaid' => (int)$user['plantaid'], 'usuarioid' => $uid, 'created_by' => $uid,
             ]);
@@ -170,11 +179,16 @@ class Srv_ordenesService
             foreach ($originals as $activity) {
                 $this->persisted($this->alcanceModel->updateActivity($idorden, (int)$activity['idactividad'], ['estado' => 0], $uid));
             }
-            foreach ($payload['actividades'] as $activity) {
+            $config = $this->camposService->configOf($order);
+            foreach ($payload['actividades'] as $index => $activity) {
                 $this->validateEstimate($activity, false);
+                $values = $this->camposService->rows($config, $activity['campos'] ?? null, "actividades.{$index}.");
                 $id = $this->alcanceModel->insertActivity($idorden,
                     $this->fields($activity, 'descripcion horas_estimadas costo_estimado') + ['origen' => 'original'], $uid);
                 $this->persisted($id);
+                foreach ($values as $value) {
+                    $this->persisted($this->alcanceModel->insertFieldValue($id, $value, $uid));
+                }
                 if (!is_array($activity['materiales'] ?? null)) {
                     $this->invalid(['materiales' => 'Debe ser un arreglo.']);
                 }
@@ -263,6 +277,7 @@ class Srv_ordenesService
     {
         $data = $this->fields($row, 'idorden folio vin vin_modelo tipo_servicio estatus responsable fecha_compromiso total_estimado total_real created_at');
         $data['idorden'] = (int)$row['idorden'];
+        $data['tipo_servicio_label'] = $row['tipo_servicio_label'] ?? $row['tipo_servicio'];
         $data['responsable'] = $row['responsable'] ?? null;
         $data['estatus_label'] = Srv_estatusEnum::from($row['estatus'])->label();
         $data['total_estimado'] = (float)$row['total_estimado'];
@@ -286,6 +301,8 @@ class Srv_ordenesService
             $this->logMessage($e, LogLevel::CRITICAL, ['accion' => 'consulta_vehiculo']);
             $data['vehiculo'] = null;
         }
+        $config = $this->camposService->configOf($order);
+        $data['config_servicio'] = $config;
         $data['acciones_permitidas'] = $this->policy->allowedActions($user, $order);
         $materials = $this->materials($id);
         $data['actividades'] = [];
@@ -300,19 +317,32 @@ class Srv_ordenesService
                 $grouped[(int)$material['idactividad']][] = $item;
             }
         }
+        $values = [];
+        foreach ($this->pages(fn(int $offset): array => $this->alcanceModel->getFieldValues($id, 500, $offset)) as $value) {
+            $values[(int)$value['idactividad']][] = $this->numbers(
+                $this->fields($value, 'clave etiqueta tipo_dato valor idopcion'), ['idopcion']);
+        }
         foreach ($this->activities($id) as $activity) {
             $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion');
             $item = $this->numbers($item, ['idactividad', 'tecnicoid'], ['horas_estimadas', 'costo_estimado', 'horas_reales', 'costo_real']);
+            $item['campos'] = $values[(int)$activity['idactividad']] ?? [];
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
             $data['actividades'][] = $item;
         }
-        $data['inspecciones'] = array_map(function (array $i): array {
+        // Los dictámenes del MVP1 no guardaron etiqueta: se resuelve con el checklist de la OT.
+        $labels = [
+            'inicial' => array_column(Srv_checklistEnum::items(Srv_checklistEnum::INSPECCION_INICIAL->value), 'descripcion', 'clave'),
+            'calidad' => array_column($config['checklist'] ?? [], 'descripcion', 'clave'),
+        ];
+        $data['inspecciones'] = array_map(function (array $i) use ($labels): array {
             $item = $this->fields($i, 'idinspeccion tipo intento resultado respuestas observaciones usuario created_at');
-            $item['respuestas'] = json_decode($item['respuestas'], true, 512, JSON_THROW_ON_ERROR);
+            $item['respuestas'] = array_map(static fn(array $r): array =>
+                $r + ['etiqueta' => $labels[$i['tipo']][$r['clave']] ?? $r['clave']],
+                json_decode($item['respuestas'], true, 512, JSON_THROW_ON_ERROR));
             return $this->numbers($item, ['idinspeccion', 'intento']);
         }, $this->pages(fn(int $offset): array => $this->inspeccionModel->list($id, 500, $offset)));
         $data['evidencias'] = array_map(function (array $e): array {
-            $item = $this->fields($e, 'idevidencia etapa tipo_archivo idinspeccion nombre_original mime tamano created_at');
+            $item = $this->fields($e, 'idevidencia etapa tipo_archivo idinspeccion reactivo_clave nombre_original mime tamano created_at');
             $item['url'] = 'api/v1/service-orders/evidences/' . (int)$e['idevidencia'] . '/file';
             return $this->numbers($item, ['idevidencia', 'idinspeccion', 'tamano']);
         }, $this->pages(fn(int $offset): array => $this->evidenciaModel->list($id, ['limit' => 500, 'offset' => $offset])));
@@ -353,9 +383,6 @@ class Srv_ordenesService
     {
         if ($create && (!is_string($payload['vin'] ?? null) || strlen($payload['vin']) !== 17)) {
             $this->invalid(['vin' => 'Debe tener 17 caracteres.']);
-        }
-        if ($create && Srv_tipoServicioEnum::tryFrom((string)($payload['tipo_servicio'] ?? '')) === null) {
-            $this->invalid(['tipo_servicio' => 'Tipo de servicio no válido.']);
         }
         if (($create || array_key_exists('descripcion_solicitud', $payload)) &&
             (!is_string($payload['descripcion_solicitud'] ?? null) || trim($payload['descripcion_solicitud']) === '')) {

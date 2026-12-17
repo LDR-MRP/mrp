@@ -5,16 +5,17 @@ class Srv_permisosService
     /** Permisos del módulo por rol, durante la vida de esta instancia. */
     private array $permisos = [];
 
-    public function can(array $user, string $permiso): bool
+    /** Sin $modulo evalúa SRV_ORDENES. */
+    public function can(array $user, string $permiso, ?int $modulo = null): bool
     {
         if (!in_array($permiso, ['r', 'w', 'u', 'd'], true) || empty($user['rolid'])) {
             return false;
         }
         $roleId = (int)$user['rolid'];
         if (!array_key_exists($roleId, $this->permisos)) {
-            $this->permisos[$roleId] = (new PermisosModel())->permisosModulo($roleId)[SRV_ORDENES] ?? [];
+            $this->permisos[$roleId] = (new PermisosModel())->permisosModulo($roleId);
         }
-        return (int)($this->permisos[$roleId][$permiso] ?? 0) === 1;
+        return (int)($this->permisos[$roleId][$modulo ?? SRV_ORDENES][$permiso] ?? 0) === 1;
     }
 
     public function canView(array $user, array $orden): bool

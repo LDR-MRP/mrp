@@ -70,15 +70,14 @@ class Srv_ordenModel extends Mysql
             return parent::insert($query, $arrValues);
         }
         $status = $query['estatus'] ?? Srv_estatusEnum::REGISTRADA;
-        $type = $query['tipo_servicio'];
         return parent::insert(
             "INSERT INTO {$this->table}
-                (folio, vin, vin_modelo, tipo_servicio, estatus, plantaid, usuarioid, responsableid,
+                (folio, vin, vin_modelo, tipo_servicio, config_servicio, estatus, plantaid, usuarioid, responsableid,
                  ubicacion, kilometraje, descripcion_solicitud, fecha_compromiso, created_by)
-             VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 $query['vin'], $query['vin_modelo'] ?? null,
-                $type instanceof Srv_tipoServicioEnum ? $type->value : $type,
+                $query['tipo_servicio'], $query['config_servicio'],
                 $status instanceof Srv_estatusEnum ? $status->value : $status,
                 (int)$query['plantaid'], (int)$query['usuarioid'],
                 isset($query['responsableid']) ? (int)$query['responsableid'] : null,
@@ -115,15 +114,20 @@ class Srv_ordenModel extends Mysql
         );
     }
 
+    /** Sin config_servicio: el JSON solo se lee en get() y getForUpdate(). */
     public function list(array $filters = []): array
     {
         [$where, $params] = $this->buildFilters($filters);
         $limit = max(1, min(500, (int)($filters['limit'] ?? 100)));
         $offset = max(0, (int)($filters['offset'] ?? 0));
         $statement = $this->getConexion()->prepare(
-            "SELECT o.*, CONCAT(r.nombres, ' ', r.apellidos) AS responsable,
+            "SELECT o.idorden, o.folio, o.vin, o.vin_modelo, o.tipo_servicio, t.nombre AS tipo_servicio_label,
+                    o.estatus, o.plantaid, o.usuarioid, o.responsableid, o.ubicacion, o.kilometraje,
+                    o.descripcion_solicitud, o.fecha_compromiso, o.total_estimado, o.total_real, o.created_at,
+                    CONCAT(r.nombres, ' ', r.apellidos) AS responsable,
                     CONCAT(u.nombres, ' ', u.apellidos) AS solicitante
              FROM {$this->table} o
+             LEFT JOIN srv_cat_tipos_servicio t ON t.clave = o.tipo_servicio
              LEFT JOIN usuarios r ON r.idusuario = o.responsableid
              LEFT JOIN usuarios u ON u.idusuario = o.usuarioid
              WHERE {$where} ORDER BY o.created_at DESC, o.idorden DESC LIMIT {$limit} OFFSET {$offset}"

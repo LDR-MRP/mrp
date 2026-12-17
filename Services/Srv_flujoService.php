@@ -11,6 +11,7 @@ class Srv_flujoService
     private Srv_evidenciaModel $evidenciaModel;
     private Srv_permisosService $policy;
     private Srv_costosService $costService;
+    private Srv_camposService $camposService;
 
     public function __construct(
         ?Srv_ordenModel $ordenModel = null,
@@ -18,7 +19,8 @@ class Srv_flujoService
         ?Srv_inspeccionModel $inspeccionModel = null,
         ?Srv_evidenciaModel $evidenciaModel = null,
         ?Srv_permisosService $policy = null,
-        ?Srv_costosService $costService = null
+        ?Srv_costosService $costService = null,
+        ?Srv_camposService $camposService = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -27,6 +29,7 @@ class Srv_flujoService
         $this->evidenciaModel = $evidenciaModel ?? new Srv_evidenciaModel();
         $this->policy = $policy ?? new Srv_permisosService();
         $this->costService = $costService ?? new Srv_costosService();
+        $this->camposService = $camposService ?? new Srv_camposService();
     }
 
     /**
@@ -212,15 +215,12 @@ class Srv_flujoService
             return ['idinspeccion' => $id];
         }
         if (in_array($accion, [Srv_accionEnum::APROBAR_CALIDAD, Srv_accionEnum::RECHAZAR_CALIDAD], true)) {
-            $tipo = Srv_tipoServicioEnum::from($orden['tipo_servicio'])->qualityChecklist();
-            $errores = Srv_checklistEnum::validate($tipo->value, $payload['respuestas']);
-            if ($errores) {
-                $this->invalid($errores);
-            }
+            $checklist = $this->qualityChecklist($orden);
+            $payload['respuestas'] = $this->qualityAnswers($checklist, $accion, $payload['respuestas']);
             $intento = $this->inspeccionModel->countQualityAttempts($idorden) + 1;
             $id = $this->createInspection($idorden, 'calidad', $intento, $payload, $userId);
             $this->saveFiles($idorden, $id, 'calidad',
-                $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas);
+                $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas, $checklist);
             return ['idinspeccion' => $id, 'intento' => $intento];
         }
         if (in_array($accion, [Srv_accionEnum::AUTORIZAR, Srv_accionEnum::NO_AUTORIZAR,
@@ -275,7 +275,7 @@ class Srv_flujoService
                 if ($pendientes) {
                     throw new Exception('Ya existe un adicional pendiente de autorización.', 409);
                 }
-                return $this->createExtra($idorden, $payload, $userId);
+                return $this->createExtra($orden, $payload, $userId);
             case Srv_accionEnum::AUTORIZAR_ADICIONAL:
             case Srv_accionEnum::RECHAZAR_ADICIONAL:
                 $id = (int)($payload['idactividad'] ?? 0);
@@ -331,8 +331,38 @@ class Srv_flujoService
         }
     }
 
-    private function createExtra(int $idorden, array $payload, int $userId): array
+    /** Reactivos congelados al abrir la OT, con sus opciones. */
+    private function qualityChecklist(array $orden): array
     {
+        $config = $this->camposService->configOf($orden);
+        if (empty($config['checklist'])) {
+            throw new Exception('Esta orden no tiene checklist de calidad configurado. Contacta a Sistemas.', 409);
+        }
+        return Srv_checklistEnum::qualityItems($config['checklist']);
+    }
+
+    /** Valida las respuestas y les agrega la etiqueta vigente en la OT, que nunca se toma del cliente. */
+    private function qualityAnswers(array $checklist, Srv_accionEnum $accion, array $respuestas): array
+    {
+        $errores = Srv_checklistEnum::validateItems($checklist, $respuestas);
+        if (!$errores && $accion === Srv_accionEnum::APROBAR_CALIDAD) {
+            foreach ($respuestas as $respuesta) {
+                if ($respuesta['valor'] === 'rechazado') {
+                    $errores[$respuesta['clave']] = 'No se puede aprobar la calidad con este reactivo rechazado.';
+                }
+            }
+        }
+        if ($errores) {
+            $this->invalid($errores);
+        }
+        $etiquetas = array_column($checklist, 'descripcion', 'clave');
+        return array_map(static fn(array $r): array => ['clave' => $r['clave'], 'etiqueta' => $etiquetas[$r['clave']]]
+            + array_intersect_key($r, ['valor' => true, 'comentario' => true]), array_values($respuestas));
+    }
+
+    private function createExtra(array $orden, array $payload, int $userId): array
+    {
+        $idorden = (int)$orden['idorden'];
         if (!is_string($payload['descripcion'] ?? null) || trim($payload['descripcion']) === ''
             || mb_strlen($payload['descripcion'], 'UTF-8') > 500) {
             $this->invalid(['descripcion' => 'Se requiere una descripción de hasta 500 caracteres.']);
@@ -345,12 +375,16 @@ class Srv_flujoService
         if (!is_array($payload['materiales'] ?? [])) {
             $this->invalid(['materiales' => 'Debe ser un arreglo.']);
         }
+        $campos = $this->camposService->rows($this->camposService->configOf($orden), $payload['campos'] ?? null);
         $id = $this->alcanceModel->insertActivity($idorden, [
             'origen' => 'adicional', 'estatus_autorizacion' => 'pendiente',
             'descripcion' => trim($payload['descripcion']), 'horas_estimadas' => $payload['horas_estimadas'],
             'costo_estimado' => $payload['costo_estimado'],
         ], $userId);
         $this->persisted($id);
+        foreach ($campos as $campo) {
+            $this->persisted($this->alcanceModel->insertFieldValue($id, $campo, $userId));
+        }
         foreach ($payload['materiales'] ?? [] as $index => $material) {
             if (!is_array($material) || !is_string($material['descripcion'] ?? null)
                 || trim($material['descripcion']) === '' || mb_strlen($material['descripcion'], 'UTF-8') > 255
@@ -379,7 +413,8 @@ class Srv_flujoService
     }
 
     private function saveFiles(
-        int $idorden, int $idinspeccion, string $etapa, ?string $tipoRequerido, array $payload, array &$rutas
+        int $idorden, int $idinspeccion, string $etapa, ?string $tipoRequerido, array $payload, array &$rutas,
+        array $checklist = []
     ): void {
         $guardar = $payload['guardar_archivos'] ?? null;
         $ids = [];
@@ -398,6 +433,8 @@ class Srv_flujoService
             $ids = $guardados['ids_evidencia'];
         }
         $encontrado = false;
+        $conFoto = [];
+        $claves = array_column($checklist, 'clave');
         foreach ($ids as $id) {
             $evidencia = $this->evidenciaModel->get((int)$id);
             if (!$evidencia || (int)$evidencia['idorden'] !== $idorden
@@ -405,10 +442,35 @@ class Srv_flujoService
                 throw new UnexpectedValueException('La evidencia no pertenece al dictamen actual.');
             }
             $encontrado = $encontrado || $evidencia['tipo_archivo'] === $tipoRequerido;
+            $reactivo = $evidencia['reactivo_clave'] ?? null;
+            if ($reactivo !== null) {
+                if (!in_array($reactivo, $claves, true)) {
+                    $this->invalid(['foto_reactivo.' . $reactivo => 'El reactivo no pertenece al checklist.']);
+                }
+                $conFoto[$reactivo] = true;
+            }
         }
+        $this->requireItemPhotos($checklist, $payload['respuestas'], $conFoto);
         if ($tipoRequerido !== null && !$encontrado) {
             $this->invalid([$tipoRequerido === 'pdi' ? 'pdi' : 'fotos' =>
                 $tipoRequerido === 'pdi' ? 'Debes cargar un PDI en este dictamen.' : 'Debes guardar al menos una foto.']);
+        }
+    }
+
+    /** Cada reactivo rechazado que requiere foto debe traer la suya en este mismo dictamen. */
+    private function requireItemPhotos(array $checklist, array $respuestas, array $conFoto): void
+    {
+        $reactivos = array_column($checklist, null, 'clave');
+        $errores = [];
+        foreach ($respuestas as $respuesta) {
+            $reactivo = $reactivos[$respuesta['clave']] ?? null;
+            if ($reactivo !== null && $reactivo['requiere_foto'] && $respuesta['valor'] === 'rechazado'
+                && !isset($conFoto[$respuesta['clave']])) {
+                $errores['foto_reactivo.' . $respuesta['clave']] = 'Adjunta la foto de: ' . $reactivo['descripcion'] . '.';
+            }
+        }
+        if ($errores) {
+            $this->invalid($errores);
         }
     }
 

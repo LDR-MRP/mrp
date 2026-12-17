@@ -43,11 +43,11 @@ class Srv_evidenciaModel extends Mysql
     {
         return (int)parent::insert(
             "INSERT INTO {$this->table}
-                (idorden, etapa, tipo_archivo, idinspeccion, ruta, nombre_original, mime, tamano, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (idorden, etapa, tipo_archivo, idinspeccion, reactivo_clave, ruta, nombre_original, mime, tamano, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [(int)$orderId, $data['etapa'], $data['tipo_archivo'],
                 isset($data['idinspeccion']) ? (int)$data['idinspeccion'] : null,
-                $data['ruta'], $data['nombre_original'], $data['mime'], (int)$data['tamano'], (int)$userId]
+                $data['reactivo_clave'] ?? null, $data['ruta'], $data['nombre_original'], $data['mime'], (int)$data['tamano'], (int)$userId]
         );
     }
 }

@@ -1,10 +1,9 @@
 <?php
 
+/** Inspección inicial, fija en código. El checklist de calidad vive en el catálogo y se congela en la OT. */
 enum Srv_checklistEnum: string
 {
     case INSPECCION_INICIAL = 'inspeccion_inicial';
-    case CALIDAD_PINTURA = 'calidad_pintura';
-    case CALIDAD_MECANICA = 'calidad_mecanica';
 
     public static function items(string $tipo): array
     {
@@ -20,22 +19,13 @@ enum Srv_checklistEnum: string
                 'accesorios' => 'Accesorios', 'fluidos' => 'Fluidos', 'llaves' => 'Llaves',
                 'interior' => 'Interior', 'combustible' => 'Combustible',
             ],
-            self::CALIDAD_PINTURA => [
-                'color' => 'Color', 'acabado' => 'Acabado', 'uniformidad' => 'Uniformidad',
-                'sin_defectos' => 'Sin defectos', 'limpieza' => 'Limpieza',
-            ],
-            self::CALIDAD_MECANICA => [
-                'funcionamiento' => 'Funcionamiento', 'reparaciones' => 'Reparaciones',
-                'pruebas' => 'Pruebas', 'sin_fallas' => 'Sin fallas',
-            ],
         };
-        $options = $checklist === self::INSPECCION_INICIAL
-            ? ['ok', 'con_observacion', 'no_aplica'] : ['aprobado', 'rechazado'];
         $items = [];
         foreach ($descriptions as $key => $description) {
             $items[] = [
                 'clave' => $key, 'descripcion' => $description, 'obligatorio' => true,
-                'opciones' => $key === 'combustible' ? ['vacio', '1/4', '1/2', '3/4', 'lleno'] : $options,
+                'opciones' => $key === 'combustible' ? ['vacio', '1/4', '1/2', '3/4', 'lleno']
+                    : ['ok', 'con_observacion', 'no_aplica'],
             ];
         }
         return $items;
@@ -47,7 +37,19 @@ enum Srv_checklistEnum: string
         if (self::tryFrom($tipo) === null) {
             return ['tipo' => 'Tipo de checklist no válido.'];
         }
-        $items = array_column(self::items($tipo), null, 'clave');
+        return self::validateItems(self::items($tipo), $respuestas);
+    }
+
+    /** Reactivos de calidad de config_servicio, con las opciones del dictamen. */
+    public static function qualityItems(array $checklist): array
+    {
+        return array_map(static fn(array $item): array => $item + ['opciones' => ['aprobado', 'rechazado']], $checklist);
+    }
+
+    /** Mismas reglas para cualquier lista de reactivos (clave, obligatorio, opciones). */
+    public static function validateItems(array $items, array $respuestas): array
+    {
+        $items = array_column($items, null, 'clave');
         $seen = [];
         $errors = [];
         foreach ($respuestas as $index => $answer) {
