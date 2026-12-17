@@ -1,13 +1,13 @@
 <h5>Costos y cierre</h5>
-<div class="table-responsive"><table class="table"><thead><tr><th>Concepto</th><th>Estimado</th><th>Real</th></tr></thead><tbody id="ot-costos"></tbody></table></div>
+<div class="table-responsive srv-tabla-marco mb-3"><table class="table srv-tabla"><thead><tr><th>Concepto</th><th>Estimado</th><th>Real</th></tr></thead><tbody id="ot-costos"></tbody></table></div>
 <h6>Evidencias</h6><div id="ot-evidencias" class="mb-3"></div>
 <form id="form-evidencias" enctype="multipart/form-data"><fieldset disabled>
-    <legend class="fs-6">Subir evidencias</legend>
+    <legend>Subir evidencias</legend>
     <label class="form-label" for="evidencias-etapa">Etapa</label>
     <select id="evidencias-etapa" name="etapa" class="form-select mb-3" required>
         <option value="inspeccion">Inspección</option><option value="avance">Avance</option><option value="calidad">Calidad</option><option value="cierre">Cierre</option>
     </select>
     <label class="form-label" for="evidencias-archivos">Archivos</label>
     <input id="evidencias-archivos" name="archivos[]" type="file" multiple required class="form-control mb-3">
-    <button type="submit" id="subir-evidencias" class="btn btn-primary d-none" data-permiso="SRV_ORDENES|w">Subir evidencias</button>
+    <button type="submit" id="subir-evidencias" class="btn srv-btn srv-btn-primario d-none" data-permiso="SRV_ORDENES|w">Subir evidencias</button>
 </fieldset></form>

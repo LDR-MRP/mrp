@@ -21,6 +21,10 @@ const SrvOrdenShow = {
         cerrar: ['Cerrar OT', 'close', 'u'],
         cancelar: ['Cancelar OT', 'cancel', 'd']
     },
+    // Solo presentación: avance del flujo y textos del historial.
+    flow: {registrada: 'Registrada', inspeccionada: 'Inspeccionada', por_autorizar: 'Por autorizar', autorizada: 'Autorizada', en_proceso: 'En proceso', en_calidad: 'En calidad', liberada: 'Liberada', finalizada: 'Finalizada'},
+    tones: {inspeccionada: 'info', autorizada: 'info', en_calidad: 'info', por_autorizar: 'curso', en_proceso: 'curso', adicional_por_autorizar: 'curso', liberada: 'hecho', finalizada: 'hecho', cancelada: 'cancelado'},
+    historyLabels: {abrir: 'Abrió la OT', inspeccionar: 'Registró la inspección', enviar_autorizacion: 'Envió a autorización', autorizar: 'Autorizó', no_autorizar: 'No autorizó', iniciar: 'Inició los trabajos', solicitar_adicional: 'Solicitó un adicional', autorizar_adicional: 'Autorizó un adicional', rechazar_adicional: 'Rechazó un adicional', enviar_calidad: 'Envió a calidad', aprobar_calidad: 'Aprobó calidad', rechazar_calidad: 'Rechazó calidad', cerrar: 'Cerró la OT', cancelar: 'Canceló la OT'},
     init() {
         Sys_Core.Auth.validateSession();
         this.id = Number($('#srv-orden-detalle').attr('data-idorden'));
@@ -30,6 +34,7 @@ const SrvOrdenShow = {
         this.load();
         this.loadChecklist('inspeccion_inicial');
         this.loadCatalogs();
+        this.loadReview();
     },
     // Net.post no expone onError. Este filtro se limita a la API de esta pantalla.
     // UI.alert admite un nodo DOM: todos los mensajes remotos se insertan como texto.
@@ -73,6 +78,11 @@ const SrvOrdenShow = {
     },
     bind() {
         $('#srv-orden-detalle').on('click', '[data-ot-action]', e => this.openAction($(e.currentTarget)));
+        $('#ot-ver-historial').on('click', e => {
+            e.preventDefault();
+            bootstrap.Tab.getOrCreateInstance(document.getElementById('ot-tab-historial')).show();
+            document.getElementById('ot-tab-historial').focus();
+        });
         $('#form-datos').on('submit', e => {
             e.preventDefault();
             if (!this.data || !['registrada', 'inspeccionada'].includes(this.data.estatus)) return;
@@ -223,24 +233,31 @@ const SrvOrdenShow = {
     },
     render() {
         const d = this.data;
-        const fields = {folio: d.folio, vin: d.vin, estatus: d.estatus_label || d.estatus, tipo: d.tipo_servicio_label, solicitante: d.solicitante, responsable: d.responsable, ubicacion: d.ubicacion, kilometraje: d.kilometraje, compromiso: d.fecha_compromiso, creada: d.created_at, solicitud: d.descripcion_solicitud, estimado: this.money(d.total_estimado), real: this.money(d.total_real)};
-        Object.entries(fields).forEach(([key, value]) => $(`#ot-${key}`).text(value ?? 'Sin dato'));
-        $('#ot-vehiculo').text(d.vehiculo ? ['marca', 'modelo', 'anio', 'color'].map(key => d.vehiculo[key] ?? 'Sin dato').join(' · ') : 'Vehículo no disponible');
+        const fields = {folio: d.folio, ruta: d.folio, vin: d.vin, estatus: d.estatus_label || d.estatus, tipo: d.tipo_servicio_label, solicitante: d.solicitante, responsable: d.responsable, ubicacion: d.ubicacion || 'Sin ubicación', kilometraje: d.kilometraje == null ? null : `${d.kilometraje} km`, compromiso: this.date(d.fecha_compromiso), creada: d.created_at ? this.dateTime(d.created_at) : null, solicitud: d.descripcion_solicitud, estimado: this.money(d.total_estimado), real: this.money(d.total_real)};
+        Object.entries(fields).forEach(([key, value]) => $(`#ot-${key}`).text(value ?? '—'));
+        $('#ot-estatus').attr('class', `srv-chip ${this.tone(d.estatus)}`);
+        $('#ot-vehiculo').text(d.vehiculo ? ['marca', 'modelo', 'anio', 'color'].map(key => d.vehiculo[key] ?? '—').join(' · ') : 'Vehículo no disponible');
+        this.renderProgress();
+        this.renderIndicators();
+        this.renderRecent();
         this.fillUsers($('#datos-responsable'), d.responsableid);
         $('#datos-ubicacion').val(d.ubicacion ?? '');
         $('#datos-kilometraje').val(d.kilometraje ?? '');
         $('#datos-fecha, #alcance-fecha').val(d.fecha_compromiso || '');
         $('#datos-descripcion').val(d.descripcion_solicitud || '');
         $('#alcance-actividades, #alcance-materiales, #alcance-adicionales, #ejecucion-actividades, #ejecucion-materiales').empty();
-        (d.actividades || []).forEach(activity => {
+        (d.actividades || []).forEach((activity, index) => {
             if (activity.origen === 'original') this.activityEditor(activity);
             else this.renderExtra(activity);
-            this.renderExecution(activity);
+            this.renderExecution(activity, index + 1);
         });
         (d.materiales_generales || []).forEach(material => {
             this.materialEditor($('#alcance-materiales'), material);
             this.executionMaterial(material, 'General');
         });
+        if (!$('#ejecucion-materiales').children().length) $('#ejecucion-materiales').append($('<tr>').append($('<td>', {colspan: 7, class: 'srv-tenue', text: 'Sin materiales.'})));
+        $('#ejecucion-total-estimado').text(this.money(d.costos?.estimado?.materiales));
+        $('#ejecucion-total-real').text(this.money(d.costos?.real?.materiales));
         this.renderAssignments();
         this.renderInspections();
         this.renderCosts();
@@ -248,15 +265,91 @@ const SrvOrdenShow = {
         const $history = $('#ot-historial').empty();
         (d.historial || []).forEach(item => {
             const $row = $('<tr>');
-            ['created_at', 'usuario', 'accion', 'estatus_anterior', 'estatus_nuevo', 'comentario'].forEach(key => $row.append($('<td>', {text: item[key] ?? '—'})));
+            [this.dateTime(item.created_at), item.usuario, this.historyLabels[item.accion] ?? item.accion, this.statusLabel(item.estatus_anterior), this.statusLabel(item.estatus_nuevo), item.comentario]
+                .forEach(text => $row.append($('<td>', {text: text ?? '—'})));
             $history.append($row);
         });
         this.renderActions();
         this.updateForms();
         Sys_Core.Auth.applyUIPermissions();
     },
+    tone(status) {
+        return this.tones[status] ? `srv-chip-${this.tones[status]}` : '';
+    },
+    statusLabel(status) {
+        return status == null ? null : (this.flow[status] ?? {adicional_por_autorizar: 'Adicional por autorizar', cancelada: 'Cancelada'}[status] ?? status);
+    },
+    /** Avance del flujo; un adicional por autorizar sigue en proceso y la cancelada solo lleva su chip. */
+    renderProgress() {
+        const status = this.data.estatus === 'adicional_por_autorizar' ? 'en_proceso' : this.data.estatus;
+        const steps = Object.keys(this.flow);
+        const current = steps.indexOf(status);
+        const $bar = $('#ot-avance').empty().toggleClass('d-none', current < 0);
+        steps.forEach((key, index) => {
+            const $step = $('<li>', {text: this.flow[key]});
+            if (index < current || (index === current && key === 'finalizada')) $step.addClass('srv-hecho');
+            else if (index === current) $step.addClass('srv-actual').attr('aria-current', 'step');
+            $bar.append($step);
+        });
+    },
+    /** Ejecutables: originales y adicionales autorizados. */
+    executable() {
+        return (this.data.actividades || []).filter(activity => activity.origen === 'original' || activity.estatus_autorizacion === 'autorizada');
+    },
+    hours(value) {
+        return `${Math.round(Number(value || 0) * 100) / 100} h`;
+    },
+    renderIndicators() {
+        const d = this.data;
+        let notice = '';
+        let warn = 'srv-aviso-curso';
+        if (d.fecha_compromiso && !['finalizada', 'cancelada'].includes(d.estatus)) {
+            const [year, month, day] = d.fecha_compromiso.split('-').map(Number);
+            const now = new Date();
+            const days = Math.round((new Date(year, month - 1, day) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+            if (days < 0) [notice, warn] = ['Vencida', 'srv-aviso-peligro'];
+            else if (days === 0) notice = 'Vence hoy';
+            else if (days === 1) notice = 'Vence mañana';
+        }
+        $('#ot-compromiso-aviso').text(notice).attr('class', `srv-indicador-nota ${warn}`);
+        const started = ['en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada', 'finalizada'].includes(d.estatus);
+        const partial = started && this.executable().some(activity => activity.costo_real == null);
+        $('#ot-costo-nota').text(partial ? 'Real parcial: falta mano de obra' : '');
+        const real = this.executable().reduce((sum, activity) => sum + Number(activity.horas_reales || 0), 0);
+        const planned = this.executable().reduce((sum, activity) => sum + Number(activity.horas_estimadas || 0), 0);
+        const percent = planned > 0 ? Math.min(100, Math.round(real / planned * 100)) : 0;
+        $('#ot-horas').text(this.hours(real));
+        $('#ot-horas-estimadas').text(`de ${this.hours(planned)} estimadas`);
+        $('#ot-horas-barra').toggleClass('srv-excede', real > planned).attr('aria-valuenow', percent).children('span').css('width', `${percent}%`);
+        $('#ot-horas-nota').text(real > planned ? 'Rebasa lo estimado' : '');
+    },
+    /** Tramos por revisar de esta OT: solo para quien los revisa (SRV_AGENDA u). */
+    loadReview() {
+        const allowed = typeof MODS !== 'undefined' && ['r', 'u'].every(permission => Sys_Core.Auth.hasPermissions(MODS.SRV_AGENDA, permission));
+        $('#ot-ind-tramos').toggleClass('d-none', !allowed);
+        if (!allowed) return;
+        Sys_Core.Net.get({url: `${Sys_Core.Config.baseUrl}/api/v1/service-schedule/segments/review`, onSuccess: res => {
+            const total = (res.data || []).filter(row => Number(row.idorden) === this.id).length;
+            $('#ot-tramos').text(total).toggleClass('srv-aviso-peligro', total > 0);
+        }});
+    },
+    /** Últimos cuatro movimientos del historial, del más reciente al más antiguo. */
+    renderRecent() {
+        const $list = $('#ot-reciente').empty();
+        const items = (this.data.historial || []).slice(-4).reverse();
+        items.forEach(item => {
+            const tone = this.tones[item.estatus_nuevo];
+            $list.append($('<li>', {class: tone ? `srv-punto-${tone}` : ''}).append(
+                $('<div>', {class: 'fw-semibold', text: `${this.historyLabels[item.accion] ?? item.accion}${item.comentario ? `: «${item.comentario}»` : ''}`}),
+                $('<div>', {class: 'srv-tenue', text: `${item.usuario ?? '—'} · ${this.dateTime(item.created_at)}`})));
+        });
+        if (!items.length) $list.append($('<li>', {class: 'srv-tenue', text: 'Sin movimientos.'}));
+    },
     money(value) {
-        return value == null ? 'Sin dato' : Sys_Core.Format.toCurrency(Number(value));
+        return value == null ? '—' : Sys_Core.Format.toCurrency(Number(value));
+    },
+    date(value) {
+        return value ? String(value).slice(0, 10).split('-').reverse().join('/') : null;
     },
     field($row, name, label, value, type = 'text', required = false) {
         const $label = $('<label>', {class: 'form-label d-block', text: label});
@@ -282,12 +375,12 @@ const SrvOrdenShow = {
         return id > 0 ? {[key]: id} : {};
     },
     materialEditor($container, material) {
-        const $row = $('<div>', {class: 'material fila-editable border rounded p-2 mb-2'}).data('idmaterial', material.idmaterial);
+        const $row = $('<div>', {class: 'material fila-editable srv-item'}).data('idmaterial', material.idmaterial);
         this.field($row, 'descripcion', 'Material', material.descripcion, 'text', true);
         this.field($row, 'unidad', 'Unidad', material.unidad, 'text', true);
         this.field($row, 'cantidad_estimada', 'Cantidad estimada', material.cantidad_estimada, 'number', true);
         this.field($row, 'costo_unitario_estimado', 'Costo unitario estimado', material.costo_unitario_estimado, 'number', true);
-        $row.append($('<button>', {type: 'button', class: 'btn btn-outline-danger quitar-fila', text: 'Quitar material', 'data-permiso': 'SRV_ORDENES|w'}));
+        $row.append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar material', 'data-permiso': 'SRV_ORDENES|w'}));
         $container.append($row);
     },
     materials($container) {
@@ -316,7 +409,7 @@ const SrvOrdenShow = {
         }).get();
     },
     activityEditor(activity) {
-        const $row = $('<div>', {class: 'actividad fila-editable border rounded p-3 mb-3'}).data('idactividad', activity.idactividad);
+        const $row = $('<div>', {class: 'actividad fila-editable srv-item'}).data('idactividad', activity.idactividad);
         const $fields = $('<div>', {class: 'actividad-campos'});
         this.field($fields, 'descripcion', 'Actividad', activity.descripcion, 'text', true);
         this.field($fields, 'horas_estimadas', 'Horas estimadas', activity.horas_estimadas, 'number', true);
@@ -325,17 +418,18 @@ const SrvOrdenShow = {
         this.technicalEditor($technical, activity.campos);
         const $materials = $('<div>', {class: 'materiales'});
         (activity.materiales || []).forEach(material => this.materialEditor($materials, material));
-        $row.append($fields, $technical, $materials, $('<button>', {type: 'button', class: 'btn btn-outline-secondary agregar-material me-2', text: 'Agregar material', 'data-permiso': 'SRV_ORDENES|w'}), $('<button>', {type: 'button', class: 'btn btn-outline-danger quitar-fila', text: 'Quitar actividad', 'data-permiso': 'SRV_ORDENES|w'}));
+        $row.append($fields, $technical, $materials, $('<button>', {type: 'button', class: 'btn srv-btn agregar-material me-2', text: 'Agregar material', 'data-permiso': 'SRV_ORDENES|w'}), $('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar actividad', 'data-permiso': 'SRV_ORDENES|w'}));
         $('#alcance-actividades').append($row);
     },
     renderExtra(activity) {
-        const $card = $('<div>', {class: 'border rounded p-3 mb-3'});
-        $card.append($('<h6>', {text: activity.descripcion}), $('<p>', {text: `Autorización: ${activity.estatus_autorizacion ?? 'Sin dato'} · Horas: ${activity.horas_estimadas ?? 'Sin dato'} · Mano de obra: ${this.money(activity.costo_estimado)}`}));
-        (activity.campos || []).forEach(field => $card.append($('<p>', {class: 'mb-1', text: `${field.etiqueta}: ${field.valor}`})));
-        (activity.materiales || []).forEach(material => $card.append($('<p>', {text: `${material.descripcion} · ${material.cantidad_estimada} ${material.unidad} · ${this.money(material.costo_unitario_estimado)}`})));
+        const $card = $('<div>', {class: 'srv-item'});
+        $card.append($('<h6>', {class: 'srv-item-titulo', text: activity.descripcion}), $('<p>', {class: 'srv-tenue', text: `Autorización: ${activity.estatus_autorizacion ?? '—'} · Horas: ${activity.horas_estimadas ?? '—'} · Mano de obra: ${this.money(activity.costo_estimado)}`}));
+        if ((activity.campos || []).length) $card.append($('<div>', {class: 'srv-chips'}).append(activity.campos.map(field => $('<span>', {class: 'srv-chip', text: `${field.etiqueta}: ${field.valor ?? '—'}`}))));
+        (activity.materiales || []).forEach(material => $card.append($('<p>', {class: 'mb-1', text: `${material.descripcion} · ${material.cantidad_estimada} ${material.unidad} · ${this.money(material.costo_unitario_estimado)}`})));
         if (activity.estatus_autorizacion === 'pendiente') {
+            const $buttons = $('<div>', {class: 'srv-acciones d-flex flex-wrap gap-2 mt-2'}).appendTo($card);
             ['autorizar_adicional', 'rechazar_adicional'].forEach(action => {
-                if (this.can(action)) $card.append(this.actionButton(action).data('extraId', activity.idactividad));
+                if (this.can(action)) $buttons.append(this.actionButton(action).data('extraId', activity.idactividad));
             });
         }
         $('#alcance-adicionales').append($card);
@@ -361,36 +455,80 @@ const SrvOrdenShow = {
             }
         });
     },
-    renderExecution(activity) {
+    /** Tarjeta de lectura; el bloque Capturar solo aparece en en_proceso, con los mismos campos de siempre. */
+    renderExecution(activity, number) {
         const eligible = activity.origen === 'original' || activity.estatus_autorizacion === 'autorizada';
-        const $row = $('<div>', {class: 'border rounded p-3 mb-3'}).data('idactividad', activity.idactividad);
-        $row.append($('<h6>', {text: activity.descripcion}), $('<p>', {text: `Técnico: ${activity.tecnico ?? 'Sin asignar'} · Origen: ${activity.origen} · Autorización: ${activity.estatus_autorizacion ?? '—'}`}));
+        const capture = eligible && this.data.estatus === 'en_proceso';
+        const [state, tone] = this.activityState(activity, eligible);
+        const $row = $('<div>', {class: 'srv-item'}).data('idactividad', activity.idactividad);
+        $row.append($('<div>', {class: 'srv-item-cabeza'}).append(
+            $('<div>').append($('<h6>', {class: 'srv-item-titulo', text: `${number}. ${activity.descripcion}`}), $('<p>', {class: 'mb-0 srv-tenue', text: this.activityMeta(activity)})),
+            $('<span>', {class: `srv-chip ${tone}`, text: state})));
+        if ((activity.campos || []).length) $row.append($('<div>', {class: 'srv-chips'}).append(activity.campos.map(field => $('<span>', {class: 'srv-chip', text: `${field.etiqueta}: ${field.valor ?? '—'}`}))));
         if (eligible) $row.addClass('ejecucion-actividad');
         this.renderWorkshop($row, activity);
-        const $fields = eligible ? $row : $('<fieldset>', {disabled: true}).appendTo($row);
         // Con tramos, los tiempos los mide el taller: solo se capturan costo y observaciones.
         const measured = !!activity.tramos?.length;
-        if (measured) {
-            $row.data('medida', {fecha_inicio: activity.fecha_inicio});
+        if (measured) $row.data('medida', {fecha_inicio: activity.fecha_inicio});
+        if (capture) {
+            const $grid = $('<div>', {class: 'row g-2'});
+            const cell = (wide = false) => $('<div>', {class: wide ? 'col-12' : 'col-md-6'}).appendTo($grid);
+            if (!measured) {
+                this.field(cell(), 'fecha_inicio', 'Inicio', (activity.fecha_inicio || '').replace(' ', 'T'), 'datetime-local');
+                this.field(cell(), 'fecha_fin', 'Fin', (activity.fecha_fin || '').replace(' ', 'T'), 'datetime-local');
+                this.field(cell(), 'horas_reales', 'Horas reales', activity.horas_reales, 'number');
+            }
+            this.field(cell(), 'costo_real', 'Costo real de mano de obra', activity.costo_real, 'number');
+            this.field(cell(true), 'observaciones', 'Observaciones', activity.observaciones);
+            $row.append($('<div>', {class: 'srv-captura'}).append($('<p>', {class: 'srv-captura-titulo', text: 'Capturar'}), $grid));
+            if (!measured) this.optionalRow($row, ['fecha_inicio'], !!activity.fecha_inicio);
         } else {
-            this.field($fields, 'fecha_inicio', 'Inicio', (activity.fecha_inicio || '').replace(' ', 'T'), 'datetime-local');
-            this.field($fields, 'fecha_fin', 'Fin', (activity.fecha_fin || '').replace(' ', 'T'), 'datetime-local');
-            this.field($fields, 'horas_reales', 'Horas reales', activity.horas_reales, 'number');
+            const $read = $('<dl>', {class: 'srv-lectura'});
+            const pair = (label, text) => $read.append($('<dt>', {text: label}), $('<dd>', {text: text ?? '—'}));
+            if (!measured) pair('Inicio y fin', activity.fecha_inicio ? `${this.dateTime(activity.fecha_inicio)} a ${this.dateTime(activity.fecha_fin)}` : null);
+            pair('Costo real de mano de obra', this.money(activity.costo_real));
+            pair('Observaciones', activity.observaciones);
+            $row.append($read);
         }
-        this.field($fields, 'costo_real', 'Costo real de mano de obra', activity.costo_real, 'number');
-        this.field($fields, 'observaciones', 'Observaciones', activity.observaciones);
-        if (eligible && !measured) this.optionalRow($row, ['fecha_inicio'], !!activity.fecha_inicio);
         $('#ejecucion-actividades').append($row);
         (activity.materiales || []).forEach(material => this.executionMaterial(material, activity.descripcion, eligible));
     },
+    activityMeta(activity) {
+        const plan = activity.programacion;
+        const parts = [`Técnico: ${activity.tecnico ?? plan?.tecnico ?? 'Sin asignar'}`];
+        if (plan) parts.push(plan.lugar ?? 'Sin lugar', `Programada ${this.range(plan.inicio, plan.fin)}`);
+        if (activity.origen !== 'original') parts.push('Adicional');
+        return parts.join(' · ');
+    },
+    /** Estado a partir de los tramos: el abierto manda; sin tramos, las fechas capturadas. */
+    activityState(activity, eligible) {
+        if (!eligible) return activity.estatus_autorizacion === 'rechazada' ? ['Adicional rechazado', 'srv-chip-cancelado'] : ['Adicional por autorizar', 'srv-chip-curso'];
+        const segments = activity.tramos || [];
+        const open = segments.find(item => !item.fin);
+        if (open) {
+            const reason = [open.motivo, open.motivo_detalle].filter(Boolean).join(': ');
+            return [`${{trabajo: 'Trabajando', pausa: 'En pausa', en_proceso: 'En proceso'}[open.tipo] ?? open.tipo}${reason ? ` · ${reason}` : ''}`, 'srv-chip-curso'];
+        }
+        if (activity.fecha_fin) return ['Terminada', 'srv-chip-hecho'];
+        if (activity.fecha_inicio || segments.length) return ['Iniciada', 'srv-chip-info'];
+        return ['Sin iniciar', ''];
+    },
+    /** Fila de la tabla de materiales: consumo y costo unitario real editables solo en en_proceso. */
     executionMaterial(material, activity, eligible = true) {
-        const $row = $('<div>', {class: 'border rounded p-2 mb-2'}).data('idmaterial', material.idmaterial);
-        $row.append($('<p>', {text: `${activity} · ${material.descripcion} · ${material.unidad}`}));
+        const capture = eligible && this.data.estatus === 'en_proceso';
+        const $row = $('<tr>').data('idmaterial', material.idmaterial);
         if (eligible) $row.addClass('ejecucion-material');
-        const $fields = eligible ? $row : $('<fieldset>', {disabled: true}).appendTo($row);
-        this.field($fields, 'cantidad_consumida', 'Cantidad consumida', material.cantidad_consumida, 'number');
-        this.field($fields, 'costo_unitario_real', 'Costo unitario real', material.costo_unitario_real, 'number');
-        if (eligible) this.optionalRow($row, ['cantidad_consumida', 'costo_unitario_real'], material.cantidad_consumida != null || material.costo_unitario_real != null);
+        const input = (name, label, value) => $('<input>', {name, type: 'number', min: 0, step: '0.01', class: 'form-control form-control-sm', 'aria-label': `${label}: ${material.descripcion}`}).val(value ?? '');
+        const amount = (quantity, cost) => quantity == null || cost == null ? null : Number(quantity) * Number(cost);
+        $row.append(
+            $('<td>').append($('<div>', {text: material.descripcion}), $('<div>', {class: 'small srv-tenue', text: activity})),
+            $('<td>', {text: material.unidad ?? '—'}),
+            $('<td>', {class: 'text-end', text: material.cantidad_estimada ?? '—'}),
+            $('<td>', {class: 'text-end'}).append(capture ? input('cantidad_consumida', 'Cantidad consumida', material.cantidad_consumida) : document.createTextNode(material.cantidad_consumida ?? '—')),
+            $('<td>', {class: 'text-end'}).append(capture ? input('costo_unitario_real', 'Costo unitario real', material.costo_unitario_real) : document.createTextNode(this.money(material.costo_unitario_real))),
+            $('<td>', {class: 'text-end', text: this.money(amount(material.cantidad_estimada, material.costo_unitario_estimado))}),
+            $('<td>', {class: 'text-end', text: this.money(amount(material.cantidad_consumida, material.costo_unitario_real))}));
+        if (capture) this.optionalRow($row, ['cantidad_consumida', 'costo_unitario_real'], material.cantidad_consumida != null || material.costo_unitario_real != null);
         $('#ejecucion-materiales').append($row);
     },
     /** Una fila sin capturar no se envía; al escribir en ella, o si ya tenía datos, exige lo obligatorio. */
@@ -415,28 +553,35 @@ const SrvOrdenShow = {
     scheduleText(plan) {
         return `Programada: ${this.dateTime(plan.inicio)} a ${this.dateTime(plan.fin)} · ${plan.tecnico ?? 'Sin técnico'} · ${plan.lugar ?? 'Sin lugar'}`;
     },
-    /** Programación y tiempos medidos. Si la API no los pudo leer, la sección se omite. */
+    /** Inicio y fin cortos: el día se escribe una vez si no cambia. */
+    range(start, end) {
+        const [a, b] = [this.dateTime(start), this.dateTime(end)].map(text => text.slice(0, 5) + text.slice(10));
+        return a.slice(0, 5) === b.slice(0, 5) ? `${a.slice(0, 5)}, ${a.slice(6)} a ${b.slice(6)}` : `${a} a ${b}`;
+    },
+    /** Tiempos medidos. Si la API no los pudo leer, la tabla se omite. */
     renderWorkshop($row, activity) {
         const segments = activity.tramos || [];
-        if (activity.programacion) $row.append($('<p>', {class: 'mb-2', text: this.scheduleText(activity.programacion)}));
         if (activity.programacion && !segments.length && !activity.fecha_inicio && this.data.estatus === 'en_proceso') {
-            $row.append($('<p>', {class: 'alert alert-warning py-2 mb-2', text: 'Si capturas aquí el inicio, el técnico ya no podrá registrar su avance en la bandeja.'}));
+            $row.append($('<p>', {class: 'alert alert-warning py-2 mt-3 mb-0', text: 'Si capturas aquí el inicio, el técnico ya no podrá registrar su avance en la bandeja.'}));
         }
-        if (!segments.length) return;
+        const $foot = $('<div>', {class: 'srv-item-pie'}).append(
+            $('<span>', {text: `Horas hombre ${this.hours(activity.horas_reales)} de ${this.hours(activity.horas_estimadas)} estimadas`}),
+            $('<span>', {class: 'srv-tenue', text: segments.length ? `Tiempo de la actividad: ${this.elapsed(segments)}` : 'Sin tramos registrados'}));
+        if (!segments.length) return $row.append($foot);
         const types = {trabajo: 'Trabajo', pausa: 'Pausa', en_proceso: 'En proceso'};
         const reviews = {por_revisar: 'Por revisar', revisado: 'Revisado', corregido: 'Corregido'};
         const $body = $('<tbody>');
         segments.forEach(item => {
             const reason = [item.motivo, item.motivo_detalle].filter(Boolean).join(': ');
             const $line = $('<tr>');
-            [item.ciclo, `${types[item.tipo] ?? item.tipo}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.horas ?? '—', reviews[item.revision] ?? '—', item.observaciones ?? '—']
+            [item.ciclo, `${types[item.tipo] ?? item.tipo}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.tipo === 'trabajo' ? (item.horas ?? '—') : 'No suma', reviews[item.revision] ?? '—', item.observaciones ?? '—']
                 .forEach(text => $line.append($('<td>', {text})));
+            $line.children().eq(1).addClass(item.tipo === 'trabajo' ? 'srv-tramo-trabajo' : item.tipo === 'en_proceso' ? 'srv-tramo-curso' : '');
             $body.append($line);
         });
         const $head = $('<tr>').append(['Ciclo', 'Tipo', 'Técnico', 'Inicio', 'Fin', 'Horas', 'Revisión', 'Observaciones'].map(text => $('<th>', {text})));
-        $row.append($('<p>', {class: 'mb-1 fw-bold', text: `Horas hombre: ${activity.horas_reales ?? 0} h · Tiempo de la actividad: ${this.elapsed(segments)}`}),
-            $('<p>', {class: 'form-text mt-0', text: 'Tiempos medidos en el taller. Para cambiarlos, corrige el tramo en la agenda.'}),
-            $('<div>', {class: 'table-responsive'}).append($('<table>', {class: 'table table-sm'}).append($('<thead>').append($head), $body)));
+        $row.append($('<div>', {class: 'table-responsive srv-tabla-marco mt-3'}).append($('<table>', {class: 'table table-sm srv-tabla'}).append($('<thead>').append($head), $body)),
+            $('<p>', {class: 'form-text mt-1 mb-0', text: 'Tiempos medidos en el taller. Para cambiarlos, corrige el tramo en la agenda.'}), $foot);
     },
     /** De Iniciar a Terminar, con pausas y esperas; cada ciclo se suma por separado. */
     elapsed(segments) {
@@ -445,14 +590,15 @@ const SrvOrdenShow = {
         const cycles = {};
         segments.forEach(item => (cycles[item.ciclo] ??= []).push(item));
         const total = Object.values(cycles).reduce((sum, items) => sum + Math.max(...items.map(item => time(item.fin))) - Math.min(...items.map(item => time(item.inicio))), 0);
-        return `${Math.round(total / 36000) / 100} h`;
+        const minutes = Math.round(total / 60000);
+        return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
     },
     renderInspections() {
         $('#ot-inspecciones, #ot-dictamenes').empty();
         const labels = {inicial: 'Inicial', calidad: 'Calidad', aprobada: 'Aprobada', rechazada: 'Rechazada'};
         (this.data.inspecciones || []).forEach(item => {
-            const $card = $('<div>', {class: 'border rounded p-3 mb-3'});
-            $card.append($('<h6>', {text: `${labels[item.tipo] ?? item.tipo} · Intento ${item.intento} · ${labels[item.resultado] ?? item.resultado ?? 'Sin resultado'}`}), $('<p>', {text: `${item.usuario ?? 'Sin usuario'} · ${item.created_at ?? ''}`}), $('<p>', {text: item.observaciones ?? ''}));
+            const $card = $('<div>', {class: 'srv-item'});
+            $card.append($('<h6>', {class: 'srv-item-titulo', text: `${labels[item.tipo] ?? item.tipo} · Intento ${item.intento} · ${labels[item.resultado] ?? item.resultado ?? 'Sin resultado'}`}), $('<p>', {class: 'srv-tenue', text: `${item.usuario ?? 'Sin usuario'} · ${this.dateTime(item.created_at)}`}), $('<p>', {text: item.observaciones ?? ''}));
             (item.respuestas || []).forEach(answer => $card.append($('<p>', {text: `${answer.etiqueta}: ${answer.valor}${answer.comentario ? ` · ${answer.comentario}` : ''}`})));
             const $files = $('<div>');
             (this.data.evidencias || []).filter(ev => Number(ev.idinspeccion) === Number(item.idinspeccion)).forEach(ev => $files.append(this.evidenceLink(ev), document.createTextNode(' ')));
@@ -462,8 +608,11 @@ const SrvOrdenShow = {
     },
     renderCosts() {
         const $body = $('#ot-costos').empty();
+        const $summary = $('#ot-costos-resumen').empty();
         [['mano_obra', 'Mano de obra'], ['materiales', 'Materiales'], ['total', 'Total']].forEach(([key, label]) => {
-            $body.append($('<tr>').append($('<th>', {scope: 'row', text: label}), $('<td>', {text: this.money(this.data.costos?.estimado?.[key])}), $('<td>', {text: this.money(this.data.costos?.real?.[key])})));
+            const [planned, real] = [this.money(this.data.costos?.estimado?.[key]), this.money(this.data.costos?.real?.[key])];
+            $body.append($('<tr>').append($('<th>', {scope: 'row', text: label}), $('<td>', {text: planned}), $('<td>', {text: real})));
+            $summary.append($('<tr>', {class: key === 'total' ? 'srv-total' : ''}).append($('<th>', {scope: 'row', class: 'fw-normal', text: label}), $('<td>', {text: `${planned} / ${real}`})));
         });
     },
     evidenceLink(ev) {
@@ -476,7 +625,9 @@ const SrvOrdenShow = {
     },
     actionButton(action, submit = false) {
         const [label, , permission] = this.actions[action];
-        const $button = $('<button>', {type: submit ? 'submit' : 'button', class: 'btn btn-outline-primary me-2 mb-2', text: label, 'data-permiso': `SRV_ORDENES|${permission}`});
+        // Solo el estilo depende de la acción; qué botones aparecen lo decide acciones_permitidas.
+        const style = ['cancelar', 'no_autorizar', 'rechazar_calidad', 'rechazar_adicional'].includes(action) ? 'srv-btn srv-btn-peligro' : action === 'solicitar_adicional' ? 'srv-btn' : 'srv-btn srv-btn-primario';
+        const $button = $('<button>', {type: submit ? 'submit' : 'button', class: `btn ${style}`, text: label, 'data-permiso': `SRV_ORDENES|${permission}`});
         if (!submit) $button.attr('data-ot-action', action);
         return $button;
     },

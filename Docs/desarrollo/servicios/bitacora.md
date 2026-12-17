@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 17:25 (America/Mexico_City) · B · Rediseño visual, bloque 1: detalle de la OT
+- Rama `feature/servicios-ui`. Solo presentación: sin cambios de backend, rutas, endpoints, permisos ni flujo.
+- Nuevo `Assets/css/modulos/servicios/servicios.css` (clases `srv-`, botón principal #1b74a8, texto tenue #5f666d), cargado con `<link>` desde la vista.
+- Cambian `Srv_ordenes/show.php`, sus siete parciales y `ordenes/show.js` (solo dibujo): ruta, chips, barra de avance, 4 indicadores, pestañas subrayadas, tarjetas de actividad con bloque "Capturar" en `en_proceso`, materiales en tabla y columna lateral.
+- Cambios visibles aprobados: adicional no ejecutable en solo lectura; "—" en vez de "Sin dato"; historial con etiquetas y fechas dd/mm/aaaa; tramos por revisar solo con `SRV_AGENDA` r y u (endpoint existente).
+- Verificación: `node --check`, `php -l`, siete suites en verde y 36 comprobaciones en Chromium (payloads, XSS, permisos, 1440/768/390 px).
+- Pendiente: captura "después" y comparación de la API (Cristian); pruebas manuales. Siguiente: bloque 2.
+
 ## 2026-12-17 16:05 (America/Mexico_City) · A y B · Se revierte D33 y se cancela D34
 - D33 (inspección inicial sin checklist) se aplicó y se revirtió el mismo día. La inspección vuelve a exigir el checklist completo y al menos una foto.
 - `show.js` y la documentación de D33 habían entrado en `b3cc6f1c` y `06c7bb7a`; se corrigen en el commit de la reversión. Servidor, vista y pruebas nunca tuvieron commit.
