@@ -38,6 +38,8 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D29 | Al iniciar la OT, una actividad programada conserva el técnico de la agenda |
 | D30 | Cancelar la OT cierra sus tramos abiertos |
 | D31 | En un reproceso las actividades vuelven a la bandeja; los tiempos y la programación del ciclo anterior se conservan |
+| D32 | En Ejecución, lo que no se captura no se envía: una actividad sin iniciar no exige inicio ni pasa a captura manual |
+| D33 | La inspección inicial ya no lleva checklist: bastan una foto y, si hace falta, observaciones. El nivel de combustible deja de capturarse. Cambia la sección 2.2 del requerimiento v1.0. Lo ya guardado se sigue mostrando |
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.

@@ -3,6 +3,7 @@
 Agenda por planta, lugares, revisión de tiempos y bandeja del técnico. Complementa `contrato-api.md`: formato de respuesta, autenticación y códigos son los mismos.
 
 - Agenda: `{base_url}/api/v1/service-schedule`. Bandeja: `{base_url}/api/v1/service-tasks`. Todas las rutas con `AuthMiddleware`.
+- Pantallas: `/srv_agenda` (calendario, sin programar, tramos por revisar y lugares) y `/srv_bandeja` (para celular).
 - Fecha y hora: `AAAA-MM-DD HH:MM:SS`, en hora de México. La hora real la pone siempre el servidor.
 - **503** `Falta habilitar la agenda del taller: srv_005`: faltan las tablas de esa migración (ver `habilitacion.md`). Queda en el log.
 
@@ -67,7 +68,7 @@ Agenda por planta, lugares, revisión de tiempos y bandeja del técnico. Complem
 
 - `incompleto`: hay más registros de los que se devuelven; conviene acortar el periodo.
 - `avisos`: la programación se guardó, pero termina después de la fecha compromiso.
-- **Empalme (#5 y #6):** 409 con `data.empalmes: [{"idprogramacion","folio","inicio","fin"}]`. Para aceptarlo se reenvía lo mismo con `empalmes_aceptados` (los `idprogramacion`) y `motivo_empalme`. `folio` es `null` si quien programa no tiene acceso a esa OT.
+- **Empalme (#5 y #6):** 409 con `errors.empalmes: [{"idprogramacion","folio","inicio","fin"}]`. Para aceptarlo se reenvía lo mismo con `empalmes_aceptados` (los `idprogramacion`) y `motivo_empalme`. `folio` es `null` si quien programa no tiene acceso a esa OT.
 - Corregir da 409 si el horario nuevo se cruza con otro trabajo del técnico, o si la OT está finalizada o cancelada.
 - Los lugares se limitan a la planta del usuario, salvo alcance total. El nombre es único por planta.
 

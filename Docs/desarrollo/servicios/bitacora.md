@@ -8,6 +8,21 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 15:40 (America/Mexico_City) · A y B · Inspección inicial sin checklist (D33)
+- **Cambio de comportamiento:** la inspección inicial solo exige una foto. La pantalla ya no muestra el checklist ni el combustible. Cambia la sección 2.2 del requerimiento.
+- Cambian `Srv_checklistEnum`, `StoreInspectionRequest`, `Srv_flujoService`, `tab_inspeccion.php`, `ordenes/show.js` y tres suites. Sin migración: `respuestas` guarda `[]`.
+- Las inspecciones anteriores se muestran igual. `GET checklists/inspeccion_inicial` se conserva, con los reactivos como opcionales.
+- Los casos 16 a 37 pasaron en las pruebas manuales de Cristian.
+- Verificación: siete suites y Chromium con API simulada. Pendiente: caso 38 y cierre del PR.
+
+## 2026-12-17 14:14 (America/Mexico_City) · B frontend · MVP3, bloques 4 y 5: agenda, bandeja y detalle de la OT
+- Nuevos: `Controllers/Srv_{agenda,bandeja}.php`, `Views/Srv_agenda/`, `Views/Srv_bandeja/` y `servicios/{agenda,bandeja}/index.js`. Menú: `nav_admin.php` (+14). `Routes/api.php` sin cambios.
+- **Cambio en Ejecución** (`ordenes/show.js`): ya no exige inicio en todas las actividades; lo que no se captura no se envía, tampoco los materiales vacíos. Con tramos solo se capturan costo y observaciones.
+- El detalle muestra programación, tramos y los dos tiempos. Al iniciar la OT, el técnico programado no se puede cambiar ahí.
+- Corrección del contrato: los empalmes del 409 vienen en `errors.empalmes`.
+- Verificación: php -l, node --check y 70 comprobaciones en Chromium con API simulada, fuera del repo.
+- Pendiente: pruebas manuales (casos 16 a 37), incluidas dos sesiones simultáneas.
+
 ## 2026-12-17 13:41 (America/Mexico_City) · A backend · MVP3, bloque 3: bandeja, tiempos e integración con la OT
 - **Cambio de comportamiento:** `iniciar` responde 422 si el técnico enviado difiere del programado en la agenda; sin técnico, toma el programado. Sin programación funciona igual que antes.
 - Además: enviar a calidad con un tramo abierto da 409, cancelar cierra los tramos ("OT cancelada") y los tiempos medidos no se capturan a mano (422).

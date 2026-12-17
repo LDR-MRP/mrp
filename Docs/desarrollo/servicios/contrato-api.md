@@ -54,6 +54,8 @@ Cada actividad trae además, del MVP3:
 - `programacion`: la vigente, o `null`. `{"idprogramacion","ciclo","tecnicoid","tecnico","idlugar","lugar","inicio","fin","terminada"}`.
 - `tramos`: `[{"idtramo","ciclo","tipo","motivo","motivo_detalle","tecnicoid","tecnico","revision","observaciones","inicio","fin","inicio_original","fin_original","horas"}]`; vacío si no se usó la bandeja.
 
+En la pantalla de Ejecución, una actividad o un material sin capturar no se envía en #16. Con tramos solo se envían costo, observaciones y el mismo `fecha_inicio`.
+
 Si alguna de las dos no se puede leer, la OT se devuelve sin esa clave y la falla queda en el log.
 
 VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado), supuesto P-02. Marca, modelo, año y color pueden ser `null` tanto en la consulta VIN como en `vehiculo`; no bloquean la apertura. `vin_modelo` guarda el modelo consultado al abrir la OT y puede ser `null`.
@@ -67,11 +69,11 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 | 3 | GET | `/catalogs` | — | `{"tipos_servicio":[{"valor":"pintura","etiqueta":"Pintura","disponible":true}],"estatus":[{"valor":"...","etiqueta":"..."}],"usuarios":[{"idusuario":9,"nombre":"Juan Pérez"}]}` (usuarios activos de la planta). Incluye tipos no disponibles, que sirven como filtro; el alta ofrece solo los disponibles | — |
 | 4 | GET | `/vin-lookup/{vin}` | — | `{"vin":"...","marca":"...","modelo":"...","anio":2026,"color":"...","ot_abiertas":[Resumen]}`; 404 si no existe en el WMS | — |
 | 5 | GET | `/by-vin/{vin}` | — | `{"vin":"...","vehiculo":{...},"ordenes":[Resumen]}` | — |
-| 6 | GET | `/checklists/{tipo}` | `tipo`: solo `inspeccion_inicial`. El checklist de calidad viene en `config_servicio` | `[{"clave":"carroceria","descripcion":"...","obligatorio":true,"opciones":["ok","con_observacion","no_aplica"]}]` | — |
+| 6 | GET | `/checklists/{tipo}` | `tipo`: solo `inspeccion_inicial`. El checklist de calidad viene en `config_servicio` | `[{"clave":"carroceria","descripcion":"...","obligatorio":false,"opciones":["ok","con_observacion","no_aplica"]}]` | — |
 | 7 | POST | `/` | `{"vin","tipo_servicio","responsableid"?,"ubicacion"?,"kilometraje"?,"descripcion_solicitud","fecha_compromiso"?}` | 201 `{"idorden","folio","estatus"}` | `registrada` |
 | 8 | GET | `/{id}` | — | Detalle | — |
 | 9 | PUT | `/{id}` | Mismos campos editables de #7 excepto `vin` y `tipo_servicio` | Detalle | sin cambio |
-| 10 | POST | `/{id}/inspection` | **multipart**: `respuestas` (JSON en texto), `observaciones`, `fotos[]` (mínimo 1) | `{"idinspeccion","estatus"}` | `inspeccionada` |
+| 10 | POST | `/{id}/inspection` | **multipart**: `fotos[]` (mínimo 1), `observaciones`?, `respuestas`? (JSON en texto; la pantalla ya no lo envía) | `{"idinspeccion","estatus"}` | `inspeccionada` |
 | 11 | PUT | `/{id}/scope` | `{"fecha_compromiso","actividades":[{"idactividad"?,"descripcion","horas_estimadas","costo_estimado","campos"?:[{"clave","valor"}],"materiales":[{"idmaterial"?,"descripcion","unidad","cantidad_estimada","costo_unitario_estimado"}]}],"materiales_generales":[...]}` (reemplaza el alcance original) | `{"total_estimado"}` | sin cambio |
 | 12 | POST | `/{id}/submit` | `{"comentario"?}` | `{"estatus"}` | `por_autorizar` |
 | 13 | POST | `/{id}/approve` | `{"comentario"?}` | `{"estatus"}` | `autorizada` |
@@ -102,7 +104,7 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 - Para #24, `store($id, $etapa, $files, $user, $idinspeccion = null, $tipoArchivo = 'foto')` acepta un bloque de `$_FILES` o una lista de archivos; devuelve `evidencias` (la salida pública de #24), `ids_evidencia` y `rutas` (solo uso interno). Para PDF se debe invocar con tipo `documento`; `pdi` requiere dictamen de calidad. `list($id, $user)` entrega #25 sin rutas internas. Validaciones del servicio de archivos lanzan `InvalidArgumentException` con errores JSON (422).
 
 ## Checklists
-- `inspeccion_inicial`, fijo en `Srv_checklistEnum` (opciones `ok`, `con_observacion`, `no_aplica`, más comentario): `carroceria`, `danos_visibles`, `pintura`, `cristales_faros_espejos`, `accesorios`, `fluidos`, `llaves`, `interior`. Además `combustible` con opciones `vacio`, `1/4`, `1/2`, `3/4`, `lleno`. Todos obligatorios.
+- `inspeccion_inicial`, fijo en `Srv_checklistEnum` (opciones `ok`, `con_observacion`, `no_aplica`, más comentario): `carroceria`, `danos_visibles`, `pintura`, `cristales_faros_espejos`, `accesorios`, `fluidos`, `llaves`, `interior`. Además `combustible` con opciones `vacio`, `1/4`, `1/2`, `3/4`, `lleno`. Ninguno es obligatorio y la pantalla ya no los pide (D33): se conservan para mostrar las inspecciones anteriores. Si se envían respuestas, se validan.
 - Calidad: el de `config_servicio`, con opciones `aprobado` y `rechazado`. Se configura por tipo en `contrato-catalogos.md`.
 - **Aprobar con cualquier reactivo en `rechazado` es 422**, sea obligatorio u opcional. Un opcional sin contestar no se envía.
 - `respuestas` se guarda como `[{"clave","valor","comentario"}]`; en calidad agrega `etiqueta`, tomada de la configuración y no del cliente. En los dictámenes anteriores se resuelve al leer. Una clave que no pertenece al checklist es 422.
