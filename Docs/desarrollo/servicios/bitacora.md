@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 12:55 (America/Mexico_City) · A backend · MVP3, bloque 2: agenda, lugares y revisión de tramos
+- Nuevos: `Services/Srv_{taller,reloj,agenda,lugares,tramos}Service.php`, `Models/Srv_{agenda,lugar,tramo}Model.php`, `Requests/Srv_agenda/` (7), `Controllers/Api/V1/Srv_agendaController.php` y `tests/servicios/test_agenda.php`.
+- Empalme solo de técnico. `GET_LOCK` por planta antes de la transacción, liberado en `finally` después del commit o rollback. Hora solo de `Srv_relojService`.
+- Nadie revisa, cierra ni corrige sus propios tramos (403). Cerrar un tramo ajeno deja la actividad en pausa. Una corrección no puede duplicar horas del técnico (409) ni tocar una OT finalizada o cancelada.
+- Verificación: php -l, `test_agenda` (438) y las cinco suites anteriores OK. `EXPLAIN` de 26 consultas y candado correctos en MySQL local.
+- Rutas aplicadas (15). Lugares con `SRV_CATALOGOS` (r ver, w crear, u editar, d inactivar), limitados a la planta. `log_audit.comentario` es TEXT: los motivos caben completos. Pendiente: probar dos sesiones simultáneas.
+- Para el bloque 3: al corregir un tramo hay que recalcular `horas_reales` de la actividad. Aún no se hace.
+
 ## 2026-12-17 12:20 (America/Mexico_City) · MVP3, bloque 1: migraciones del taller
 - `migrations/srv_005_agenda.sql` (lugares, programación, tramos y correcciones) y `srv_006_modulos_taller.sql` (`SRV_AGENDA`, `SRV_BANDEJA`). Rollback local de ambas, sin versionar.
 - Las horas las escribe PHP en hora de México: sin `CURRENT_TIMESTAMP` en las tablas nuevas.
