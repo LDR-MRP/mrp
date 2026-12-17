@@ -8,6 +8,11 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 09:57 (America/Mexico_City) · A backend · MVP2: mensaje del 409 sin configuración
+- `Services/Srv_flujoService.php`: el 409 del dictamen ya no menciona el script; dice "Esta orden no tiene checklist de calidad configurado. Contacta a Sistemas."
+- `test_evidencias` verifica el código 409, no el texto: sin cambios.
+- Verificación: php -l y las cinco pruebas OK. Sin commit.
+
 ## 2026-12-16 17:41 (America/Mexico_City) · MVP2: revisión previa al PR (checklist-precommit)
 - Alcance: `feature/servicios-catalogos` contra main (d2893c14), 8 commits más lo que está sin commit. Solo lectura, sin cambios de código.
 - Sin causas de rechazo: capas, ServiceResponse, transacciones, IDOR, SQL parametrizado, archivos y secretos revisados.

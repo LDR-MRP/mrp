@@ -336,8 +336,7 @@ class Srv_flujoService
     {
         $config = $this->camposService->configOf($orden);
         if (empty($config['checklist'])) {
-            throw new Exception('La orden no tiene checklist de calidad configurado. Pide a Sistemas completar '
-                . 'la configuración de las órdenes (script srv_003) e intenta de nuevo.', 409);
+            throw new Exception('Esta orden no tiene checklist de calidad configurado. Contacta a Sistemas.', 409);
         }
         return Srv_checklistEnum::qualityItems($config['checklist']);
     }
