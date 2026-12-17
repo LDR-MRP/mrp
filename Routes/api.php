@@ -12,6 +12,7 @@ use Controllers\Api\V1\SupplierController;
 use Controllers\Api\V1\RequisitionController;
 use Controllers\Api\V1\Srv_ordenesController;
 use Controllers\Api\V1\Srv_catalogosController;
+use Controllers\Api\V1\Srv_agendaController;
 use Controllers\Api\V1\PurchaseOrderController;
 use Controllers\Api\V1\SourcingController;
 use Controllers\Api\V1\SrmController;
@@ -270,4 +271,20 @@ Route::post('api/v1/service-catalogs/fields/{id}/status', [Srv_catalogosControll
 Route::post('api/v1/service-catalogs/types/{id}/checklist', [Srv_catalogosController::class, 'storeChecklistItem'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-catalogs/checklist/{id}', [Srv_catalogosController::class, 'updateChecklistItem'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-catalogs/checklist/{id}/status', [Srv_catalogosController::class, 'checklistStatus'])->middleware([AuthMiddleware::class]);
+// Servicios: agenda del taller
+Route::get('api/v1/service-schedule', [Srv_agendaController::class, 'index'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-schedule/pending', [Srv_agendaController::class, 'pending'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-schedule/catalogs', [Srv_agendaController::class, 'catalogs'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-schedule/activities/{id}/history', [Srv_agendaController::class, 'history'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-schedule/places', [Srv_agendaController::class, 'places'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/places', [Srv_agendaController::class, 'storePlace'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-schedule/places/{id}', [Srv_agendaController::class, 'updatePlace'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/places/{id}/status', [Srv_agendaController::class, 'placeStatus'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-schedule/segments/review', [Srv_agendaController::class, 'segments'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/segments/{id}/approve', [Srv_agendaController::class, 'approveSegment'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/segments/{id}/close', [Srv_agendaController::class, 'closeSegment'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/segments/{id}/correct', [Srv_agendaController::class, 'correctSegment'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule', [Srv_agendaController::class, 'store'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-schedule/{id}', [Srv_agendaController::class, 'update'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/{id}/remove', [Srv_agendaController::class, 'remove'])->middleware([AuthMiddleware::class]);
 ?>
