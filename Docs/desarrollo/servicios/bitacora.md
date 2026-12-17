@@ -8,6 +8,15 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 12:20 (America/Mexico_City) · MVP3, bloque 1: migraciones del taller
+- `migrations/srv_005_agenda.sql` (lugares, programación, tramos y correcciones) y `srv_006_modulos_taller.sql` (`SRV_AGENDA`, `SRV_BANDEJA`). Rollback local de ambas, sin versionar.
+- Las horas las escribe PHP en hora de México: sin `CURRENT_TIMESTAMP` en las tablas nuevas.
+- La base impide dos programaciones vigentes o dos tramos abiertos por actividad, y dos tramos de trabajo abiertos por técnico.
+- Verificación: solo revisión del texto. Sin ejecutar en MySQL; las corre Cristian. Sin commit (`git add -f`, `*.sql` está ignorado).
+- Acordado: `pausa` no suma horas hombre ni ocupa al técnico. Cerrar un tramo ajeno exige `SRV_AGENDA` u y motivo, y lo deja `por_revisar`; después se corrige.
+- P-13: las tablas nuevas guardan hora de México y las del MVP1 guardan `created_at` en UTC. Tenerlo en cuenta en reportes.
+- P-15 (pendiente): tarifa por hora para calcular la mano de obra real. Mientras tanto el costo se captura a mano; las horas salen de los tramos. Faltan también las constantes en Config.
+
 ## 2026-12-17 09:57 (America/Mexico_City) · A backend · MVP2: mensaje del 409 sin configuración
 - `Services/Srv_flujoService.php`: el 409 del dictamen ya no menciona el script; dice "Esta orden no tiene checklist de calidad configurado. Contacta a Sistemas."
 - `test_evidencias` verifica el código 409, no el texto: sin cambios.
