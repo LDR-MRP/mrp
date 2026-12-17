@@ -3,8 +3,6 @@ const SrvOrdenShow = {
     data: null,
     users: [],
     catalogsReady: false,
-    checklists: {},
-    checklistLoading: {},
     sequence: 0,
     actions: {
         inspeccionar: ['Registrar inspección', 'inspection', 'w'],
@@ -28,7 +26,6 @@ const SrvOrdenShow = {
         this.installSafeResponses();
         this.bind();
         this.load();
-        this.loadChecklist('inspeccion_inicial');
         this.loadCatalogs();
     },
     // Net.post no expone onError. Este filtro se limita a la API de esta pantalla.
@@ -105,16 +102,15 @@ const SrvOrdenShow = {
         $('#form-ejecucion').on('submit', e => {
             e.preventDefault();
             if (this.data?.estatus !== 'en_proceso') return;
-            const actividades = $('#ejecucion-actividades > .ejecucion-actividad').map((i, el) => ({...this.values($(el)), ...this.idField($(el), 'idactividad')})).get();
-            const materiales = $('#ejecucion-materiales > .ejecucion-material').map((i, el) => ({...this.values($(el)), ...this.idField($(el), 'idmaterial')})).get();
+            const actividades = this.executionRows($('#ejecucion-actividades > .ejecucion-actividad'), 'idactividad');
+            const materiales = this.executionRows($('#ejecucion-materiales > .ejecucion-material'), 'idmaterial');
+            if (!actividades.length && !materiales.length) return Sys_Core.UI.notify('No hay datos por guardar.', 'warning');
             this.save('execution', {actividades, materiales}, $('#guardar-ejecucion'), 'PUT');
         });
         $('#form-inspeccion').on('submit', e => {
             e.preventDefault();
-            if (!this.can('inspeccionar') || !this.checklists.inspeccion_inicial) return;
-            const payload = new FormData(e.currentTarget);
-            payload.set('respuestas', JSON.stringify(this.answers($('#checklist-inspeccion'))));
-            this.save('inspection', payload, $(e.currentTarget).find(':submit'));
+            if (!this.can('inspeccionar')) return;
+            this.save('inspection', new FormData(e.currentTarget), $(e.currentTarget).find(':submit'));
         });
         $('.form-comentario').on('submit', e => {
             e.preventDefault();
@@ -179,15 +175,6 @@ const SrvOrdenShow = {
     },
     itemLabel(clave) {
         return this.qualityItems().find(item => item.clave === clave)?.descripcion ?? clave;
-    },
-    loadChecklist(type) {
-        if (this.checklists[type] || this.checklistLoading[type]) return;
-        this.checklistLoading[type] = true;
-        Sys_Core.Net.get({url: `${this.api}/checklists/${type}`, onSuccess: res => {
-            this.checklists[type] = res.data;
-            this.renderChecklist($('#checklist-inspeccion'), type, res.data);
-            this.updateForms();
-        }, onComplete: () => { this.checklistLoading[type] = false; }});
     },
     // photos: pide foto en los reactivos rechazados que la requieran (solo al rechazar calidad).
     renderChecklist($container, prefix, items, photos = false) {
@@ -352,8 +339,12 @@ const SrvOrdenShow = {
         (this.data.actividades || []).filter(activity => activity.origen === 'original').forEach((activity, index) => {
             const id = `asignacion-${index}`;
             const $select = $('<select>', {id, class: 'form-select mb-3', required: true}).data('idactividad', activity.idactividad);
-            this.fillUsers($select, activity.tecnicoid);
+            this.fillUsers($select, activity.programacion?.tecnicoid ?? activity.tecnicoid);
             $container.append($('<label>', {for: id, class: 'form-label', text: activity.descripcion}), $select);
+            if (activity.programacion) {
+                // Programada: el técnico solo se cambia en la agenda.
+                $select.prop('disabled', true).removeClass('mb-3').after($('<p>', {class: 'form-text mb-3', text: `${this.scheduleText(activity.programacion)}. Para cambiar al técnico, reprográmala en la agenda del taller.`}));
+            }
         });
     },
     renderExecution(activity) {
@@ -361,12 +352,20 @@ const SrvOrdenShow = {
         const $row = $('<div>', {class: 'border rounded p-3 mb-3'}).data('idactividad', activity.idactividad);
         $row.append($('<h6>', {text: activity.descripcion}), $('<p>', {text: `Técnico: ${activity.tecnico ?? 'Sin asignar'} · Origen: ${activity.origen} · Autorización: ${activity.estatus_autorizacion ?? '—'}`}));
         if (eligible) $row.addClass('ejecucion-actividad');
+        this.renderWorkshop($row, activity);
         const $fields = eligible ? $row : $('<fieldset>', {disabled: true}).appendTo($row);
-        this.field($fields, 'fecha_inicio', 'Inicio', (activity.fecha_inicio || '').replace(' ', 'T'), 'datetime-local', eligible);
-        this.field($fields, 'fecha_fin', 'Fin', (activity.fecha_fin || '').replace(' ', 'T'), 'datetime-local');
-        this.field($fields, 'horas_reales', 'Horas reales', activity.horas_reales, 'number');
+        // Con tramos, los tiempos los mide el taller: solo se capturan costo y observaciones.
+        const measured = !!activity.tramos?.length;
+        if (measured) {
+            $row.data('medida', {fecha_inicio: activity.fecha_inicio});
+        } else {
+            this.field($fields, 'fecha_inicio', 'Inicio', (activity.fecha_inicio || '').replace(' ', 'T'), 'datetime-local');
+            this.field($fields, 'fecha_fin', 'Fin', (activity.fecha_fin || '').replace(' ', 'T'), 'datetime-local');
+            this.field($fields, 'horas_reales', 'Horas reales', activity.horas_reales, 'number');
+        }
         this.field($fields, 'costo_real', 'Costo real de mano de obra', activity.costo_real, 'number');
         this.field($fields, 'observaciones', 'Observaciones', activity.observaciones);
+        if (eligible && !measured) this.optionalRow($row, ['fecha_inicio'], !!activity.fecha_inicio);
         $('#ejecucion-actividades').append($row);
         (activity.materiales || []).forEach(material => this.executionMaterial(material, activity.descripcion, eligible));
     },
@@ -377,7 +376,62 @@ const SrvOrdenShow = {
         const $fields = eligible ? $row : $('<fieldset>', {disabled: true}).appendTo($row);
         this.field($fields, 'cantidad_consumida', 'Cantidad consumida', material.cantidad_consumida, 'number');
         this.field($fields, 'costo_unitario_real', 'Costo unitario real', material.costo_unitario_real, 'number');
+        if (eligible) this.optionalRow($row, ['cantidad_consumida', 'costo_unitario_real'], material.cantidad_consumida != null || material.costo_unitario_real != null);
         $('#ejecucion-materiales').append($row);
+    },
+    /** Una fila sin capturar no se envía; al escribir en ella, o si ya tenía datos, exige lo obligatorio. */
+    optionalRow($row, required, saved) {
+        const $inputs = $row.find('[name]');
+        const update = () => {
+            const used = saved || $inputs.get().some(el => el.value.trim() !== '');
+            $row.data('omitir', !used);
+            $inputs.filter((i, el) => required.includes(el.name)).prop('required', used);
+        };
+        $inputs.on('input change', update);
+        update();
+    },
+    executionRows($rows, key) {
+        return $rows.filter((i, el) => !$(el).data('omitir')).map((i, el) => ({...this.values($(el)), ...$(el).data('medida'), ...this.idField($(el), key)})).get();
+    },
+    // Fecha y hora tal como las guarda el servidor, en hora de México.
+    dateTime(value) {
+        const [date, time] = String(value ?? '').split(' ');
+        return time ? `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}` : '—';
+    },
+    scheduleText(plan) {
+        return `Programada: ${this.dateTime(plan.inicio)} a ${this.dateTime(plan.fin)} · ${plan.tecnico ?? 'Sin técnico'} · ${plan.lugar ?? 'Sin lugar'}`;
+    },
+    /** Programación y tiempos medidos. Si la API no los pudo leer, la sección se omite. */
+    renderWorkshop($row, activity) {
+        const segments = activity.tramos || [];
+        if (activity.programacion) $row.append($('<p>', {class: 'mb-2', text: this.scheduleText(activity.programacion)}));
+        if (activity.programacion && !segments.length && !activity.fecha_inicio && this.data.estatus === 'en_proceso') {
+            $row.append($('<p>', {class: 'alert alert-warning py-2 mb-2', text: 'Si capturas aquí el inicio, el técnico ya no podrá registrar su avance en la bandeja.'}));
+        }
+        if (!segments.length) return;
+        const types = {trabajo: 'Trabajo', pausa: 'Pausa', en_proceso: 'En proceso'};
+        const reviews = {por_revisar: 'Por revisar', revisado: 'Revisado', corregido: 'Corregido'};
+        const $body = $('<tbody>');
+        segments.forEach(item => {
+            const reason = [item.motivo, item.motivo_detalle].filter(Boolean).join(': ');
+            const $line = $('<tr>');
+            [item.ciclo, `${types[item.tipo] ?? item.tipo}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.horas ?? '—', reviews[item.revision] ?? '—', item.observaciones ?? '—']
+                .forEach(text => $line.append($('<td>', {text})));
+            $body.append($line);
+        });
+        const $head = $('<tr>').append(['Ciclo', 'Tipo', 'Técnico', 'Inicio', 'Fin', 'Horas', 'Revisión', 'Observaciones'].map(text => $('<th>', {text})));
+        $row.append($('<p>', {class: 'mb-1 fw-bold', text: `Horas hombre: ${activity.horas_reales ?? 0} h · Tiempo de la actividad: ${this.elapsed(segments)}`}),
+            $('<p>', {class: 'form-text mt-0', text: 'Tiempos medidos en el taller. Para cambiarlos, corrige el tramo en la agenda.'}),
+            $('<div>', {class: 'table-responsive'}).append($('<table>', {class: 'table table-sm'}).append($('<thead>').append($head), $body)));
+    },
+    /** De Iniciar a Terminar, con pausas y esperas; cada ciclo se suma por separado. */
+    elapsed(segments) {
+        if (segments.some(item => !item.fin)) return 'en curso';
+        const time = value => new Date(value.replace(' ', 'T')).getTime();
+        const cycles = {};
+        segments.forEach(item => (cycles[item.ciclo] ??= []).push(item));
+        const total = Object.values(cycles).reduce((sum, items) => sum + Math.max(...items.map(item => time(item.fin))) - Math.min(...items.map(item => time(item.inicio))), 0);
+        return `${Math.round(total / 36000) / 100} h`;
     },
     renderInspections() {
         $('#ot-inspecciones, #ot-dictamenes').empty();
@@ -438,7 +492,7 @@ const SrvOrdenShow = {
         $('#subir-evidencias').toggleClass('d-none', !evidence);
         $('#form-asignaciones').toggleClass('d-none', !this.can('iniciar'));
         $('#form-asignaciones > fieldset').prop('disabled', !this.can('iniciar') || !this.catalogsReady);
-        $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar') || !this.checklists.inspeccion_inicial);
+        $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar'));
         $('#form-calidad :submit').prop('disabled', !this.qualityItems().length);
     },
     openAction($button) {

@@ -1,0 +1,170 @@
+const SrvBandeja = {
+    api: `${Sys_Core.Config.baseUrl}/api/v1/service-tasks`,
+    sequence: 0,
+    sending: false,
+    current: null,
+    // [texto, ruta, color, pide datos]
+    actions: {
+        iniciar: ['Iniciar', 'start', 'success', false],
+        reanudar: ['Reanudar', 'resume', 'success', false],
+        pausar: ['Pausar', 'pause', 'warning', true],
+        en_proceso: ['En proceso', 'hold', 'info', true],
+        terminar: ['Terminar', 'finish', 'primary', true]
+    },
+    states: {
+        sin_iniciar: ['Sin iniciar', 'secondary'], trabajo: ['Trabajando', 'success'], pausa: ['En pausa', 'warning'],
+        en_proceso: ['En proceso', 'info'], terminada: ['Terminada', 'primary'], manual: ['Captura manual', 'secondary']
+    },
+    init() {
+        Sys_Core.Auth.validateSession();
+        this.installSafeResponses();
+        $('#bt-actualizar').on('click', () => this.load());
+        $('#srv-bandeja').on('click', '[data-avance]', e => this.act($(e.currentTarget)));
+        $('#avance-motivo').on('change', () => this.updateDetail());
+        $('#form-avance').on('submit', e => { e.preventDefault(); this.submit($(e.currentTarget)); });
+        // Al volver al teléfono, los tiempos y la agenda pudieron cambiar.
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && !this.sending) this.load(); });
+        this.load();
+    },
+    // Igual que en ordenes/show.js: los mensajes remotos se insertan como texto, nunca como HTML.
+    installSafeResponses() {
+        $.ajaxPrefilter(options => {
+            if (!options.url.startsWith(this.api)) return;
+            const success = options.success;
+            options.success = (res, status, xhr) => {
+                if (res.status !== 'success' && res.status !== true) {
+                    this.showError({status: res.code || 422, responseJSON: res});
+                    return;
+                }
+                if (success) success({...res, message: 'Avance registrado.'}, status, xhr);
+            };
+            options.error = xhr => {
+                if (xhr.status === 401) {
+                    Sys_Core.Net.handleError({status: 401, responseJSON: {message: 'La sesión ha expirado.'}});
+                    return;
+                }
+                this.showError(xhr);
+                if (options.type.toUpperCase() === 'GET') return;
+                // Sin conexión no se sabe si el avance se guardó: la recarga muestra el estado real.
+                if ([0, 404, 409].includes(xhr.status)) {
+                    bootstrap.Modal.getInstance(document.getElementById('modal-avance'))?.hide();
+                    this.load();
+                }
+            };
+            const complete = options.complete;
+            options.complete = (xhr, status) => {
+                if (options.type.toUpperCase() !== 'GET') this.sending = false;
+                if (complete) complete(xhr, status);
+            };
+        });
+    },
+    showError(xhr) {
+        const res = xhr.responseJSON || {};
+        const $body = $('<div>').append($('<p>', {text: res.message || (xhr.status === 0 ? 'Sin conexión. Revisa tu red y confirma si el avance se guardó.' : 'No se pudo completar la solicitud.')}));
+        const addErrors = (value, path) => {
+            if (value && typeof value === 'object') {
+                Object.entries(value).forEach(([key, item]) => addErrors(item, path ? `${path}.${key}` : key));
+            } else if (value != null) {
+                $body.append($('<p>', {class: 'mb-1', text: `${path}: ${value}`}));
+            }
+        };
+        addErrors(res.errors, '');
+        const title = {403: 'Acceso restringido', 409: 'No se puede continuar', 422: 'Datos inválidos'}[xhr.status] ?? 'Error de solicitud';
+        Sys_Core.UI.alert(title, $body[0], 'warning');
+    },
+    load() {
+        const sequence = ++this.sequence;
+        let loaded = false;
+        Sys_Core.Net.get({url: this.api, onSuccess: res => {
+            loaded = true;
+            if (sequence === this.sequence) this.render(res.data);
+        }, onComplete: () => {
+            if (!loaded && sequence === this.sequence) $('#bt-carga').text('No se pudieron cargar tus actividades. Presiona Actualizar para reintentar.');
+        }});
+    },
+    render(data) {
+        let total = 0;
+        ['hoy', 'proximas', 'sin_fecha'].forEach(group => {
+            const rows = data[group] || [];
+            total += rows.length;
+            $(`#bt-seccion-${group}`).toggleClass('d-none', !rows.length);
+            $(`#bt-${group}`).empty().append(rows.map(row => this.card(row)));
+        });
+        $('#bt-carga').text(total ? '' : 'No tienes actividades asignadas.');
+    },
+    dateTime(value) {
+        const [date, time] = String(value).split(' ');
+        return `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}`;
+    },
+    card(row) {
+        const [state, color] = this.states[row.estado] ?? [row.estado, 'secondary'];
+        const line = (text, style = '') => $('<p>', {class: `mb-1 ${style}`, text});
+        const $badges = $('<p>', {class: 'mb-2'}).append($('<span>', {class: `badge bg-${color} me-1`, text: state}));
+        if (row.atrasada) $badges.append($('<span>', {class: 'badge bg-danger me-1', text: 'Atrasada'}));
+        if (row.reproceso) $badges.append($('<span>', {class: 'badge bg-warning me-1', text: 'Reproceso'}));
+        if (row.origen === 'adicional') $badges.append($('<span>', {class: 'badge bg-info', text: 'Adicional'}));
+        const $body = $('<div>', {class: 'card-body'}).append($('<h5>', {class: 'mb-1', text: row.actividad}), $badges,
+            line(`${row.folio} · ${row.vin_modelo ?? 'Modelo sin dato'}`), line(`VIN ${row.vin}`, 'text-muted'));
+        if (row.programado_inicio) $body.append(line(`Programada: ${this.dateTime(row.programado_inicio)} a ${this.dateTime(row.programado_fin)}`));
+        if (row.lugar) $body.append(line(`Lugar: ${row.lugar}`));
+        if (row.motivo) $body.append(line(`Esperando: ${row.motivo}${row.motivo_detalle ? ` (${row.motivo_detalle})` : ''}`));
+        if (row.desde) $body.append(line(`${state} desde ${this.dateTime(row.desde)}`, 'fw-bold'));
+        $body.append(line(`Estimado: ${row.horas_estimadas} h · Trabajado: ${row.horas_hombre} h · Con pausas y esperas: ${row.horas_actividad} h`, 'text-muted'));
+        const actions = Sys_Core.Auth.hasPermissions(MODS.SRV_BANDEJA, 'u') ? row.acciones.filter(action => Object.hasOwn(this.actions, action)) : [];
+        const note = this.note(row);
+        if (note) $body.append(line(note, 'alert alert-warning py-2 mt-2'));
+        if (actions.length) {
+            $body.append($('<div>', {class: 'd-grid gap-2 mt-3'}).append(actions.map(action =>
+                $('<button>', {type: 'button', class: `btn btn-lg btn-${this.actions[action][2]}`, text: this.actions[action][0], 'data-avance': action}).data('row', row))));
+        }
+        return $('<div>', {class: 'card shadow-sm mb-3'}).append($body);
+    },
+    note(row) {
+        if (row.estado === 'manual') return 'Sus tiempos se capturan en la OT. Consulta al coordinador.';
+        if (row.estatus === 'autorizada') return 'La OT todavía no inicia. Pide al coordinador que la inicie.';
+        if (row.estatus === 'adicional_por_autorizar' && row.estado !== 'trabajo') return 'Hay un trabajo adicional por autorizar. Podrás continuar cuando se resuelva.';
+        return '';
+    },
+    act($button) {
+        if (this.sending) return;
+        const action = $button.attr('data-avance');
+        const row = $button.data('row');
+        this.current = {action, id: row.idactividad};
+        if (!this.actions[action][3]) return this.send({}, $button);
+        const waiting = action === 'en_proceso';
+        $('#form-avance')[0].reset();
+        $('#titulo-avance').text(this.actions[action][0]);
+        $('#avance-datos').text(`${row.folio} · ${row.actividad}`);
+        $('#avance-espera').prop('disabled', !waiting).toggleClass('d-none', !waiting);
+        $('#form-avance :submit').text(this.actions[action][0]);
+        this.updateDetail();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('modal-avance')).show();
+    },
+    updateDetail() {
+        const required = $('#avance-motivo').val() === 'otro';
+        $('#avance-detalle').prop('required', required);
+        $('#avance-detalle-obligatorio').toggleClass('d-none', !required);
+    },
+    submit($form) {
+        const payload = {observaciones: $('#avance-observaciones').val().trim()};
+        if (this.current.action === 'en_proceso') Object.assign(payload, {motivo: $('#avance-motivo').val(), motivo_detalle: $('#avance-detalle').val().trim()});
+        this.send(payload, $form.find(':submit'));
+    },
+    send(payload, $button) {
+        if (this.sending) return;
+        this.sending = true;
+        const {action, id} = this.current;
+        Sys_Core.Net.post({url: `${this.api}/${id}/${this.actions[action][1]}`, payload, $btn: $button, onDone: res => {
+            bootstrap.Modal.getInstance(document.getElementById('modal-avance'))?.hide();
+            const notices = res.data?.avisos || [];
+            if (notices.length) {
+                const $body = $('<div>');
+                notices.forEach(text => $body.append($('<p>', {text})));
+                Sys_Core.UI.alert('Avance registrado, con avisos', $body[0], 'info');
+            }
+            this.load();
+        }});
+    }
+};
+
+$(document).ready(() => SrvBandeja.init());
