@@ -1,6 +1,6 @@
 # Módulo de Servicios — OT por VIN
 
-Responsable: Cristian Leos · Requerimiento: "Órdenes de Servicio" v1.0 (10-dic-2026) · Estado: MVP2 (catálogos configurables) terminado en local, pendiente de staging (16-dic-2026)
+Responsable: Cristian Leos · Requerimiento: "Órdenes de Servicio" v1.0 (10-dic-2026) · Estado: MVP2 (catálogos configurables) integrado en `main`; MVP3 (operación del taller) en desarrollo (17-dic-2026)
 
 Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica o cualquier tipo dado de alta en Catálogos): apertura, inspección inicial, presupuesto, autorización, ejecución en taller, trabajo adicional, calidad con PDI, cierre o cancelación.
 
@@ -28,6 +28,16 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D19 | La OT congela su configuración al abrirse (`config_servicio`): los cambios de catálogo solo aplican a OT nuevas |
 | D20 | Los campos técnicos se capturan por actividad, también en los adicionales |
 | D21 | La foto de un reactivo se exige solo si sale `rechazado`; no se aprueba calidad con un reactivo rechazado |
+| D22 | Se programa por actividad y es opcional. El lugar es opcional y sin capacidad; solo se avisa el empalme del técnico, que se puede aceptar con motivo |
+| D23 | Técnicos: usuarios activos de la planta cuyo rol puede ver la bandeja (`SRV_BANDEJA` r) |
+| D24 | El técnico registra avance con botones y el servidor pone la hora: no captura horas ni ve costos |
+| D25 | Se miden dos tiempos: el de la actividad (con pausas y esperas) y las horas hombre (solo trabajo). `horas_reales` sale de las horas hombre |
+| D26 | Un técnico tiene un solo trabajo abierto a la vez. Durante un secado o curado puede tomar otro |
+| D27 | Un tramo no se edita: se corrige con motivo y se conserva la marca original. Lo revisa otra persona, nunca su técnico |
+| D28 | Una actividad se mide con tramos o se captura a mano en Ejecución, no ambas |
+| D29 | Al iniciar la OT, una actividad programada conserva el técnico de la agenda |
+| D30 | Cancelar la OT cierra sus tramos abiertos |
+| D31 | En un reproceso las actividades vuelven a la bandeja; los tiempos y la programación del ciclo anterior se conservan |
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.
@@ -37,7 +47,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 - La cancelación exige motivo (mínimo 10 caracteres) y queda en el historial.
 - Todo cambio de estatus queda en `srv_tra_historial` y en `log_audit`.
 
-## Tablas (scripts `migrations/srv_001_ddl.sql` y `srv_003_catalogos.sql`)
+## Tablas (scripts `srv_001_ddl.sql`, `srv_003_catalogos.sql` y `srv_005_agenda.sql` de `migrations/`)
 | Tabla | Uso |
 | --- | --- |
 | `srv_tra_ordenes` | Cabecera: folio, VIN, tipo, estatus, planta, solicitante (`usuarioid`), responsable, totales |
@@ -51,6 +61,10 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | `srv_cat_campos` | Campos técnicos de cada tipo |
 | `srv_cat_campo_opciones` | Opciones de los campos de tipo lista |
 | `srv_cat_checklist` | Reactivos de calidad de cada tipo |
+| `srv_cat_lugares` | Lugares del taller, por planta |
+| `srv_tra_programacion` | Bloques planeados por actividad; vigente e históricos |
+| `srv_tra_tramos` | Tiempo real: trabajo, pausa y en proceso |
+| `srv_tra_tramo_correcciones` | Correcciones de tramos, con valor anterior y nuevo |
 
 Convenciones: PK `id<entidad>` BIGINT, `estado` 0/1/2 sin borrado físico, `created_at/by`, `updated_at/by`, `utf8mb4_general_ci`. `created_by` también es quién inspecciona, sube o solicita.
 
@@ -58,13 +72,13 @@ Convenciones: PK `id<entidad>` BIGINT, `estado` 0/1/2 sin borrado físico, `crea
 I2 almacén de insumos · I3 WMS bidireccional · I4 operación del taller y correos · I5 autorización multinivel · I6 reportes · I7 clientes externos y cargos.
 
 ## Pendientes que afectan el código
-P-01 roles reales (hoy provisionales en `RoleEnum`) · P-04 formato del folio · P-07 nombres oficiales de estatus · P-09 PDI obligatorio.
+P-01 roles reales (hoy provisionales en `RoleEnum`) · P-04 formato del folio · P-07 nombres oficiales de estatus · P-09 PDI obligatorio · P-13 zona horaria: las tablas del taller guardan hora de México y las demás, `created_at` en UTC · P-15 tarifa por hora: mientras no exista, el costo real de mano de obra se captura a mano.
 
 Preguntas para Carlos (detalle en `habilitacion.md`): si staging se despliega automáticamente, quién corre las migraciones en cada ambiente y la zona horaria de MySQL y PHP en staging y producción.
 
 ## Documentos
 - Habilitar en un ambiente: `habilitacion.md`
-- API de las OT: `contrato-api.md` · API de catálogos y escenarios CAT: `contrato-catalogos.md`
+- API de las OT: `contrato-api.md` · API de catálogos y escenarios CAT: `contrato-catalogos.md` · API de agenda y bandeja: `contrato-taller.md`
 - Estatus, acciones y permisos: `estados.md` · Pruebas: `guion-pruebas.md`
 - Arquitectura: https://claude.ai/artifact/7VfTfXU8tedvEAiWA84cT6
 - Proceso y espejo técnico: https://miro.com/app/board/uXjVECgYCGk=/

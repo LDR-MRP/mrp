@@ -7,7 +7,7 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
 - Fechas `YYYY-MM-DD`, fecha-hora `YYYY-MM-DD HH:MM:SS`, montos numéricos con 2 decimales.
 - Respuesta de éxito (`ApiResponser`): `{"status":"success","code":200,"message":"...","data":{...}}`
 - Respuesta de error: `{"status":"error","code":422,"message":"Errores de validación","errors":{"campo":"mensaje"}}`
-- Códigos: 200, 201, 403 (sin permiso), 404 (no existe o fuera de alcance), 409 (transición no permitida), 422 (validación), 500.
+- Códigos: 200, 201, 403 (sin permiso), 404 (no existe o fuera de alcance), 409 (transición no permitida), 422 (validación), 500, 503 (falta `srv_005`; ver `contrato-taller.md`).
 
 **Orden de rutas en `Routes/api.php`:** primero las fijas (`kpis`, `catalogs`, `vin-lookup/{vin}`, `by-vin/{vin}`, `checklists/{tipo}`, `evidences/{evId}/file`) y después las que llevan `{id}`.
 
@@ -50,6 +50,12 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
 
 `config_servicio` es la copia congelada al abrir la OT (ver `contrato-catalogos.md`); el frontend dibuja con ella los campos y el checklist de calidad. Es `null` solo en OT abiertas con el código del MVP1 y sin migrar: se consultan, pero su dictamen responde 409. `campos` trae lo capturado en cada actividad, con la etiqueta y el valor de ese momento. `reactivo_clave` indica qué reactivo respalda la foto.
 
+Cada actividad trae además, del MVP3:
+- `programacion`: la vigente, o `null`. `{"idprogramacion","ciclo","tecnicoid","tecnico","idlugar","lugar","inicio","fin","terminada"}`.
+- `tramos`: `[{"idtramo","ciclo","tipo","motivo","motivo_detalle","tecnicoid","tecnico","revision","observaciones","inicio","fin","inicio_original","fin_original","horas"}]`; vacío si no se usó la bandeja.
+
+Si alguna de las dos no se puede leer, la OT se devuelve sin esa clave y la falla queda en el log.
+
 VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado), supuesto P-02. Marca, modelo, año y color pueden ser `null` tanto en la consulta VIN como en `vehiculo`; no bloquean la apertura. `vin_modelo` guarda el modelo consultado al abrir la OT y puede ser `null`.
 
 ## Endpoints (26)
@@ -70,12 +76,12 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 | 12 | POST | `/{id}/submit` | `{"comentario"?}` | `{"estatus"}` | `por_autorizar` |
 | 13 | POST | `/{id}/approve` | `{"comentario"?}` | `{"estatus"}` | `autorizada` |
 | 14 | POST | `/{id}/reject` | `{"comentario"}` (mín. 10) | `{"estatus"}` | `cancelada` |
-| 15 | POST | `/{id}/start` | `{"asignaciones":[{"idactividad","tecnicoid"}]}` | `{"estatus"}` | `en_proceso` |
-| 16 | PUT | `/{id}/execution` | `{"actividades":[{"idactividad","fecha_inicio","fecha_fin"?,"horas_reales"?,"costo_real"?,"observaciones"?}],"materiales":[{"idmaterial","cantidad_consumida","costo_unitario_real"}]}` | `{"costos":{...}}` | sin cambio |
+| 15 | POST | `/{id}/start` | `{"asignaciones":[{"idactividad","tecnicoid"}]}`. Una actividad programada conserva el técnico de la agenda: otro distinto da 422 | `{"estatus"}` | `en_proceso` |
+| 16 | PUT | `/{id}/execution` | `{"actividades":[{"idactividad","fecha_inicio","fecha_fin"?,"horas_reales"?,"costo_real"?,"observaciones"?}],"materiales":[{"idmaterial","cantidad_consumida","costo_unitario_real"}]}`. Con tramos, cambiar inicio, fin u horas da 422; costo y observaciones sí se guardan | `{"costos":{...}}` | sin cambio |
 | 17 | POST | `/{id}/extras` | `{"descripcion","horas_estimadas","costo_estimado","campos"?:[{"clave","valor"}],"materiales":[...],"comentario"?}` | `{"idactividad","estatus"}` | `adicional_por_autorizar` |
 | 18 | POST | `/{id}/extras/{extraId}/approve` | `{"comentario"?}` (`extraId` = `idactividad` del adicional) | `{"estatus","total_estimado"}` | `en_proceso` |
 | 19 | POST | `/{id}/extras/{extraId}/reject` | `{"comentario"}` (mín. 10) | `{"estatus"}` | `en_proceso` |
-| 20 | POST | `/{id}/send-to-quality` | `{"comentario"?}` | `{"estatus"}` | `en_calidad` |
+| 20 | POST | `/{id}/send-to-quality` | `{"comentario"?}`. Con un tramo abierto da 409 | `{"estatus"}` | `en_calidad` |
 | 21 | POST | `/{id}/quality` | **multipart**: `resultado` (`aprobada` o `rechazada`), `respuestas` (JSON), `observaciones` (obligatorias si rechaza), `pdi` (archivo; **obligatorio si aprueba**), `fotos[]`?, `foto_reactivo[clave]`? (una por reactivo; obligatoria si sale `rechazado` y requiere foto) | `{"idinspeccion","intento","estatus"}` | `liberada` o `en_proceso` |
 | 22 | POST | `/{id}/close` | `{"comentario"?}` | `{"estatus","total_real"}` | `finalizada` |
 | 23 | POST | `/{id}/cancel` | `{"comentario"}` (motivo, mín. 10) | `{"estatus"}` | `cancelada` |

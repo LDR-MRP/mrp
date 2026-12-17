@@ -8,6 +8,15 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 13:41 (America/Mexico_City) · A backend · MVP3, bloque 3: bandeja, tiempos e integración con la OT
+- **Cambio de comportamiento:** `iniciar` responde 422 si el técnico enviado difiere del programado en la agenda; sin técnico, toma el programado. Sin programación funciona igual que antes.
+- Además: enviar a calidad con un tramo abierto da 409, cancelar cierra los tramos ("OT cancelada") y los tiempos medidos no se capturan a mano (422).
+- Nuevos: `Srv_bandeja{Service,Model,Controller}`, `Srv_tiemposService`, `Requests/Srv_bandeja/` (2) y `test_bandeja.php`. Cambian flujo, órdenes, tramos, taller, dos modelos y `Routes/api.php` (+8, aplicado).
+- Sin `srv_005`, iniciar, enviar a calidad, cancelar y guardar ejecución dan 503 con mensaje claro y log CRITICAL; el detalle abre sin esas secciones.
+- Documentos: `contrato-taller.md` (nuevo), contrato de OT, estados, guion (casos 16 a 32), habilitación y D22 a D31.
+- Verificación: php -l y las siete suites OK, sin BD. Pendiente en MySQL: `EXPLAIN` del bloque 3, comparación antes/después y dos sesiones simultáneas.
+- Para bloques 4 y 5: la pantalla de Ejecución exige inicio en todas las actividades y vuelve "manuales" las no iniciadas. Corregir.
+
 ## 2026-12-17 12:55 (America/Mexico_City) · A backend · MVP3, bloque 2: agenda, lugares y revisión de tramos
 - Nuevos: `Services/Srv_{taller,reloj,agenda,lugares,tramos}Service.php`, `Models/Srv_{agenda,lugar,tramo}Model.php`, `Requests/Srv_agenda/` (7), `Controllers/Api/V1/Srv_agendaController.php` y `tests/servicios/test_agenda.php`.
 - Empalme solo de técnico. `GET_LOCK` por planta antes de la transacción, liberado en `finally` después del commit o rollback. Hora solo de `Srv_relojService`.
