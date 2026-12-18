@@ -26,17 +26,22 @@
         <div id="cat-aviso" class="alert alert-warning d-none" role="status"></div>
         <ul class="nav srv-tabs srv-tabs-interna mb-3" role="tablist">
             <li class="nav-item" role="presentation"><button class="nav-link active" id="cat-tab-campos" data-bs-toggle="tab" data-bs-target="#cat-panel-campos" type="button" role="tab" aria-controls="cat-panel-campos" aria-selected="true">Campos técnicos</button></li>
-            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-tab-checklist" data-bs-toggle="tab" data-bs-target="#cat-panel-checklist" type="button" role="tab" aria-controls="cat-panel-checklist" aria-selected="false">Checklist de calidad</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-tab-checklist-inicial" data-bs-toggle="tab" data-bs-target="#cat-panel-checklist-inicial" type="button" role="tab" aria-controls="cat-panel-checklist-inicial" aria-selected="false">Checklist de inspección inicial</button></li>
+            <li class="nav-item" role="presentation"><button class="nav-link" id="cat-tab-checklist" data-bs-toggle="tab" data-bs-target="#cat-panel-checklist" type="button" role="tab" aria-controls="cat-panel-checklist" aria-selected="false">Checklist de inspección final</button></li>
         </ul>
         <div class="tab-content">
             <div class="tab-pane fade show active" id="cat-panel-campos" role="tabpanel" aria-labelledby="cat-tab-campos">
                 <button type="button" class="btn srv-btn mb-3 cat-nuevo-hijo" data-nuevo="campo" data-permiso="SRV_CATALOGOS|w">Nuevo campo</button>
                 <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla"><thead><tr><th>Orden</th><th>Etiqueta</th><th>Tipo de dato</th><th>Obligatorio</th><th>Opciones</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="cat-campos"></tbody></table></div>
             </div>
-            <div class="tab-pane fade" id="cat-panel-checklist" role="tabpanel" aria-labelledby="cat-tab-checklist">
-                <button type="button" class="btn srv-btn mb-3 cat-nuevo-hijo" data-nuevo="reactivo" data-permiso="SRV_CATALOGOS|w">Nuevo reactivo</button>
-                <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla"><thead><tr><th>Orden</th><th>Reactivo</th><th>Obligatorio</th><th>Foto si se rechaza</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="cat-checklist"></tbody></table></div>
+            <?php foreach (['reactivo_inicial' => ['checklist-inicial', 'checklist_inicial', 'Respuestas: OK o Con observación. Con observación exige de 1 a 3 fotos del reactivo.'],
+                'reactivo' => ['checklist', 'checklist', 'Respuestas: Aprobado o Rechazado. Rechazado exige de 1 a 3 fotos del reactivo.']] as $seccion => [$panel, $lista, $ayuda]): ?>
+            <div class="tab-pane fade" id="cat-panel-<?= $panel; ?>" role="tabpanel" aria-labelledby="cat-tab-<?= $panel; ?>">
+                <p class="srv-tenue mb-2"><?= $ayuda; ?> Máximo 15 reactivos activos.</p>
+                <button type="button" class="btn srv-btn mb-3 cat-nuevo-hijo" data-nuevo="<?= $seccion; ?>" data-permiso="SRV_CATALOGOS|w">Nuevo reactivo</button>
+                <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla"><thead><tr><th>Orden</th><th>Reactivo</th><th>Obligatorio</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="cat-<?= $lista; ?>"></tbody></table></div>
             </div>
+            <?php endforeach; ?>
         </div>
     </div></div></div>
 </div>

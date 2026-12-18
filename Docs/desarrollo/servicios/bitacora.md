@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 20:04 (America/Mexico_City) · B · Checklists configurables, bloque 4: pantalla de Catálogos
+- Pestañas "Checklist de inspección inicial" y "Checklist de inspección final" con las mismas acciones; un solo modal de reactivo (título según checklist), sin la casilla ni la columna de foto.
+- El alta envía `checklist: inicial|calidad` según la pestaña; la edición no lo envía. Chips "Falta checklist de inspección inicial/final" según `checklists_faltantes`; "Disponible" solo con los dos.
+- El aviso nombra el checklist que falta y conserva el consejo de capturar al final el obligatorio: con él el tipo queda disponible y una OT abierta en ese momento congela los checklists como estén.
+- Archivos: `Views/Srv_catalogos/index.php`, `partials/modales.php`, `catalogos/index.js`. Sin cambios de CSS ni backend.
+- Verificado: `node --check`, `php -l`, las siete suites en `mrp-app`; navegador `t_cat3.js` 23/23 a 390 y 1440 px (sin HTML del usuario ni desborde).
+- Pendiente: bloque 5 (Nueva OT y detalle de la OT; el navegador debe impedir más de 20 archivos o 100 MB) y bloque 6.
+
 ## 2026-12-17 19:57 (America/Mexico_City) · A · Checklists configurables, bloque 3: backend de la OT
 - `configFor()` congela `config_servicio` versión 2 con `checklist` y `checklist_inicial` (sin `requiere_foto`); 422 "Falta configurar el Checklist de inspección …".
 - Inspección inicial: la validación pasa del Request al flujo. Versión 2: checklist congelado, solo `ok`/`con_observacion`, respuestas con etiqueta. Versión 1: 9 puntos sin cambios y sin fotos por reactivo (antes se ignoraban; ahora 422).

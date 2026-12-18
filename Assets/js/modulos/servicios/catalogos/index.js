@@ -7,11 +7,15 @@ const SrvCatalogos = {
     typesSequence: 0,
     detailSequence: 0,
     // path: segmento de la API; pk: llave en el detalle; text: campo que identifica el registro.
+    // Los dos checklists comparten modal (form) y ruta; checklist es el valor que se envía al crear.
     sections: {
         tipo: {path: 'types', pk: 'idtipo_servicio', text: 'nombre', title: 'tipo de servicio'},
         campo: {path: 'fields', pk: 'idcampo', text: 'etiqueta', title: 'campo técnico', list: 'campos'},
-        reactivo: {path: 'checklist', pk: 'idreactivo', text: 'descripcion', title: 'reactivo', list: 'checklist'}
+        reactivo_inicial: {path: 'checklist', pk: 'idreactivo', text: 'descripcion', title: 'reactivo de inspección inicial', list: 'checklist_inicial', form: 'reactivo', checklist: 'inicial'},
+        reactivo: {path: 'checklist', pk: 'idreactivo', text: 'descripcion', title: 'reactivo de inspección final', list: 'checklist', form: 'reactivo', checklist: 'calidad'}
     },
+    // Nombre visible de cada valor de checklists_faltantes.
+    checklistNames: {inicial: 'checklist de inspección inicial', calidad: 'checklist de inspección final'},
     init() {
         Sys_Core.Auth.validateSession();
         this.installSafeResponses();
@@ -95,17 +99,23 @@ const SrvCatalogos = {
     can(permission) {
         return Sys_Core.Auth.hasPermissions(MODS.SRV_CATALOGOS, permission);
     },
+    /** Chips de estado del tipo: uno por checklist que falta. */
     badge(type) {
-        const [text, chip] = !type.activo ? ['Inactivo', ''] : type.disponible ? ['Disponible', 'srv-chip-hecho'] : ['Falta checklist', 'srv-chip-curso'];
-        return $('<span>', {class: `srv-chip ${chip}`, text});
+        const chip = (text, tone = '') => $('<span>', {class: `srv-chip ${tone}`, text});
+        if (!type.activo) return [chip('Inactivo')];
+        if (type.disponible) return [chip('Disponible', 'srv-chip-hecho')];
+        const missing = (type.checklists_faltantes || []).filter(key => this.checklistNames[key]);
+        return missing.length ? missing.map(key => chip(`Falta ${this.checklistNames[key]}`, 'srv-chip-curso'))
+            : [chip('No disponible', 'srv-chip-curso')];
     },
     renderTypes() {
         const $list = $('#cat-tipos').empty();
         this.types.forEach(type => {
             const current = type.idtipo_servicio === this.selected;
             $list.append($('<button>', {type: 'button', class: `list-group-item list-group-item-action${current ? ' active' : ''}`, 'data-tipo': type.idtipo_servicio, 'aria-current': current ? 'true' : null}).append(
-                $('<span>', {class: 'd-flex justify-content-between align-items-start gap-2'}).append($('<span>', {class: 'fw-semibold srv-tipo-nombre', text: type.nombre}), this.badge(type)),
-                $('<small>', {class: 'srv-tenue', text: `Campos: ${type.campos_activos} · Reactivos: ${type.reactivos_activos}`})
+                $('<span>', {class: 'd-flex flex-wrap justify-content-between align-items-start gap-2'}).append($('<span>', {class: 'fw-semibold srv-tipo-nombre', text: type.nombre}),
+                    $('<span>', {class: 'd-flex flex-wrap gap-1'}).append(this.badge(type))),
+                $('<small>', {class: 'srv-tenue', text: `Campos: ${type.campos_activos} · Inspección inicial: ${type.reactivos_inicial_activos ?? 0} · Inspección final: ${type.reactivos_activos}`})
             ));
         });
     },
@@ -116,17 +126,23 @@ const SrvCatalogos = {
         $('#cat-datos').text(`Clave: ${d.clave} · Orden: ${d.orden}`);
         $('#cat-descripcion').text(d.descripcion ?? '');
         $('#cat-acciones').empty().append(this.buttons('tipo', d));
-        const notice = !d.activo ? 'Tipo inactivo: no se ofrece al abrir una OT. Reactívalo para modificar sus campos y su checklist.'
-            : !d.disponible ? 'Falta un reactivo obligatorio: todavía no se puede elegir al abrir una OT. Captura al final el reactivo obligatorio; con él, el tipo queda disponible.' : '';
+        const missing = (d.checklists_faltantes || []).map(key => this.checklistNames[key]).filter(Boolean);
+        const notice = !d.activo ? 'Tipo inactivo: no se ofrece al abrir una OT. Reactívalo para modificar sus campos y sus checklists.'
+            : !d.disponible ? `Falta un reactivo obligatorio activo en el ${missing.join(' y en el ') || 'checklist'}: todavía no se puede elegir al abrir una OT. `
+                // Con el último obligatorio el tipo queda disponible, y una OT abierta en ese momento congela los checklists como estén.
+                + (missing.length > 1 ? 'Captura al final los reactivos obligatorios que faltan: con el último, el tipo queda disponible'
+                    : 'Captura al final el reactivo obligatorio: con él, el tipo queda disponible')
+                + ' y una OT abierta desde ese momento congela los checklists como estén.' : '';
         $('#cat-aviso').text(notice).toggleClass('d-none', !notice);
         $('.cat-nuevo-hijo').toggleClass('d-none', !d.activo);
         const yes = value => value ? 'Sí' : 'No';
         this.renderRows('campo', 7, row => [row.orden, row.etiqueta, row.tipo_dato_label, yes(row.obligatorio),
             row.opciones.filter(option => option.activo).map(option => option.etiqueta).join(', ') || '—']);
-        this.renderRows('reactivo', 6, row => [row.orden, row.descripcion, yes(row.obligatorio), yes(row.requiere_foto)]);
+        this.renderRows('reactivo_inicial', 5, row => [row.orden, row.descripcion, yes(row.obligatorio)]);
+        this.renderRows('reactivo', 5, row => [row.orden, row.descripcion, yes(row.obligatorio)]);
     },
     renderRows(section, columns, cells) {
-        const rows = this.detail[this.sections[section].list];
+        const rows = this.detail[this.sections[section].list] || [];
         const $body = $(`#cat-${this.sections[section].list}`).empty();
         rows.forEach(row => {
             const $row = $('<tr>', {class: row.activo ? '' : 'srv-fila-inactiva'});
@@ -149,7 +165,8 @@ const SrvCatalogos = {
         return $buttons;
     },
     openForm(section, row = null) {
-        const $form = $(`.form-catalogo[data-seccion="${section}"]`);
+        const form = this.sections[section].form || section;
+        const $form = $(`.form-catalogo[data-seccion="${form}"]`);
         this.editing = {section, id: row ? row[this.sections[section].pk] : null, typeId: this.selected};
         $form[0].reset();
         $form.find('[name]').each((i, el) => {
@@ -164,7 +181,7 @@ const SrvCatalogos = {
             (row?.opciones || []).forEach(option => this.optionRow(option));
             this.updateOptions();
         }
-        bootstrap.Modal.getOrCreateInstance(document.getElementById(`modal-${section}`)).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById(`modal-${form}`)).show();
     },
     updateOptions() {
         const list = $('#campo-tipo-dato').val() === 'lista';
@@ -216,10 +233,12 @@ const SrvCatalogos = {
         const {section, id, typeId} = this.editing;
         const payload = this.values($form);
         if (payload.opciones && !payload.opciones.length) return Sys_Core.UI.notify('Agrega al menos una opción.', 'warning');
-        const path = this.sections[section].path;
+        const {path, checklist, form = section} = this.sections[section];
+        // El checklist se elige al crear; la edición no lo envía (el servidor no permite cambiarlo).
+        if (checklist && !id) payload.checklist = checklist;
         const url = id ? `${path}/${id}` : section === 'tipo' ? path : `types/${typeId}/${path}`;
         Sys_Core.Net.post({url: `${this.api}/${url}`, payload, method: id ? 'PUT' : 'POST', $btn: $form.find(':submit'), onDone: res => {
-            bootstrap.Modal.getInstance(document.getElementById(`modal-${section}`))?.hide();
+            bootstrap.Modal.getInstance(document.getElementById(`modal-${form}`))?.hide();
             this.saved(res.data);
         }});
     },
