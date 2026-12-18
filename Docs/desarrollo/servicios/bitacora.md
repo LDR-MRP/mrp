@@ -8,6 +8,15 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 20:23 (America/Mexico_City) · B · Checklists configurables, bloque 5: Nueva OT y detalle de la OT
+- Nueva OT: solo tipos disponibles; sin ninguno, aviso `#tipos-aviso` (pide configurar los dos checklists en Catálogos) y Guardar deshabilitado.
+- Inspección v2: checklist congelado con título "Checklist de inspección inicial", OK / Con observación; v1 sigue con los 9 puntos de la API. Dictamen: "Checklist de inspección final"; Rechazado pide fotos en todo reactivo (también v1), sin `requiere_foto`.
+- Fotos `foto_reactivo[clave][]` de 1 a 3 solo en la respuesta negativa; antes de enviar, máximo 20 archivos y 100 MB (generales, por reactivo y PDI) con alerta en texto. Etapa, pestaña y botones siguen en "Calidad".
+- Detalle guardado: etiqueta, valor con etiqueta (también v1: ok → OK, aprobado por Cristian) y fotos por reactivo.
+- Archivos: `ordenes/create.js`, `ordenes/show.js`, `Views/Srv_ordenes/create.php`, `partials/tab_inspeccion.php`, `partials/modales.php`.
+- Verificado: `node --check`, `php -l` (3 vistas), siete suites en `mrp-app`; navegador a 390 y 1440 px: v2 29/29, v1 9/9, Nueva OT 4/4 y 4/4, regresión `Srv_ordenes2` 29/29, `t_create` 7/7, `p_orden` 7/7.
+- Pendiente: bloque 6 (docs D34+, `habilitacion.md`, `comparar.php`, comparación de API, `/checklist-precommit`).
+
 ## 2026-12-17 20:04 (America/Mexico_City) · B · Checklists configurables, bloque 4: pantalla de Catálogos
 - Pestañas "Checklist de inspección inicial" y "Checklist de inspección final" con las mismas acciones; un solo modal de reactivo (título según checklist), sin la casilla ni la columna de foto.
 - El alta envía `checklist: inicial|calidad` según la pestaña; la edición no lo envía. Chips "Falta checklist de inspección inicial/final" según `checklists_faltantes`; "Disponible" solo con los dos.

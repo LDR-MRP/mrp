@@ -29,7 +29,7 @@
             <div id="checklist-calidad"></div>
             <label for="calidad-observaciones" class="form-label">Observaciones (obligatorias si rechaza)</label><textarea id="calidad-observaciones" name="observaciones" class="form-control mb-3"></textarea>
             <label for="calidad-pdi" class="form-label">PDI (obligatorio si aprueba)</label><input id="calidad-pdi" type="file" name="pdi" class="form-control mb-3">
-            <label for="calidad-fotos" class="form-label">Fotos</label><input id="calidad-fotos" type="file" name="fotos[]" accept="image/*" multiple class="form-control">
+            <label for="calidad-fotos" class="form-label">Fotos generales</label><input id="calidad-fotos" type="file" name="fotos[]" accept="image/*" multiple class="form-control">
         </div>
         <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|u">Guardar dictamen</button></div>
     </form>

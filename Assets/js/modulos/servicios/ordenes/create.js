@@ -16,9 +16,12 @@ const SrvOrdenesCreate = {
         $('#buscar-vin').on('click', () => this.lookup());
         $('#formOrden').on('submit', e => { e.preventDefault(); this.save(); });
         Sys_Core.Net.get({url: `${this.api}/catalogs`, onSuccess: res => {
-            (res.data.tipos_servicio || []).filter(item => item.disponible).forEach(item => $('#tipo_servicio').append($('<option>', {value: item.valor, text: item.etiqueta})));
+            const types = (res.data.tipos_servicio || []).filter(item => item.disponible);
+            types.forEach(item => $('#tipo_servicio').append($('<option>', {value: item.valor, text: item.etiqueta})));
             (res.data.usuarios || []).forEach(item => $('#responsableid').append($('<option>', {value: item.idusuario, text: item.nombre})));
-            this.catalogsReady = true;
+            // Un tipo solo está disponible con los dos checklists configurados (D8); sin tipos no se puede abrir la OT.
+            $('#tipos-aviso').text(types.length ? '' : 'No hay tipos de servicio disponibles. En Catálogos, cada tipo necesita al menos un reactivo obligatorio activo en el Checklist de inspección inicial y en el Checklist de inspección final. Pide a quien administra Catálogos que los configure.').toggleClass('d-none', types.length > 0);
+            this.catalogsReady = types.length > 0;
             this.updateSave();
         }});
     },

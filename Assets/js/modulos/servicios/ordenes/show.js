@@ -5,6 +5,11 @@ const SrvOrdenShow = {
     catalogsReady: false,
     checklists: {},
     checklistLoading: {},
+    // Límites del envío (inspección o dictamen): PHP descarta sin avisar lo que pase de max_file_uploads o post_max_size.
+    maxFiles: 20,
+    maxBytes: 100 * 1024 * 1024,
+    maxItemPhotos: 3,
+    optionLabels: {ok: 'OK', con_observacion: 'Con observación', no_aplica: 'No aplica', aprobado: 'Aprobado', rechazado: 'Rechazado'},
     sequence: 0,
     actions: {
         inspeccionar: ['Registrar inspección', 'inspection', 'w'],
@@ -32,7 +37,6 @@ const SrvOrdenShow = {
         this.installSafeResponses();
         this.bind();
         this.load();
-        this.loadChecklist('inspeccion_inicial');
         this.loadCatalogs();
         this.loadReview();
     },
@@ -123,6 +127,7 @@ const SrvOrdenShow = {
         $('#form-inspeccion').on('submit', e => {
             e.preventDefault();
             if (!this.can('inspeccionar') || !this.checklists.inspeccion_inicial) return;
+            if (!this.filesReady($(e.currentTarget), true)) return;
             const payload = new FormData(e.currentTarget);
             payload.set('respuestas', JSON.stringify(this.answers($('#checklist-inspeccion'))));
             this.save('inspection', payload, $(e.currentTarget).find(':submit'));
@@ -145,9 +150,14 @@ const SrvOrdenShow = {
             if (!this.can(approved ? 'aprobar_calidad' : 'rechazar_calidad') || !this.qualityItems().length) return;
             if (approved && !$('#calidad-pdi')[0].files.length) return Sys_Core.UI.notify('Adjunta el PDI para aprobar.', 'warning');
             if (!approved && !$('#calidad-observaciones').val().trim()) return Sys_Core.UI.notify('Escribe las observaciones del rechazo.', 'warning');
+            if (!this.filesReady($(e.currentTarget))) return;
             const payload = new FormData(e.currentTarget);
             payload.set('respuestas', JSON.stringify(this.answers($('#checklist-calidad'))));
             this.save('quality', payload, $(e.currentTarget).find(':submit'));
+        });
+        // Con fotos por reactivo, las fotos generales dejan de ser obligatorias: basta una foto en total.
+        $('#checklist-inspeccion').on('change', 'select, input[type=file]', () => {
+            $('#inspeccion-fotos').prop('required', !$('#checklist-inspeccion .srv-foto-reactivo:enabled').toArray().some(el => el.files.length));
         });
         $('#form-evidencias').on('submit', e => {
             e.preventDefault();
@@ -188,8 +198,23 @@ const SrvOrdenShow = {
     qualityItems() {
         return (this.data?.config_servicio?.checklist || []).map(item => ({...item, opciones: ['aprobado', 'rechazado']}));
     },
-    itemLabel(clave) {
-        return this.qualityItems().find(item => item.clave === clave)?.descripcion ?? clave;
+    // Checklist de inspección inicial congelado (OT de versión 2); null en las OT de versión 1.
+    initialItems() {
+        const checklist = this.data?.config_servicio?.checklist_inicial;
+        return Number(this.data?.config_servicio?.version) === 2 && Array.isArray(checklist)
+            ? checklist.map(item => ({...item, opciones: ['ok', 'con_observacion']})) : null;
+    },
+    itemLabel(clave, etapa = 'calidad') {
+        const items = etapa === 'inspeccion' ? this.initialItems() || this.checklists.inspeccion_inicial || [] : this.qualityItems();
+        return items.find(item => item.clave === clave)?.descripcion ?? clave;
+    },
+    // Las OT de versión 2 usan su checklist congelado; las de versión 1, los 9 puntos de la API.
+    setupInspection() {
+        if (this.checklists.inspeccion_inicial) return;
+        const items = this.initialItems();
+        if (!items) return this.loadChecklist('inspeccion_inicial');
+        this.checklists.inspeccion_inicial = items;
+        this.renderChecklist($('#checklist-inspeccion'), 'inspeccion_inicial', items, {negative: 'con_observacion', title: 'Checklist de inspección inicial'});
     },
     loadChecklist(type) {
         if (this.checklists[type] || this.checklistLoading[type]) return;
@@ -200,33 +225,51 @@ const SrvOrdenShow = {
             this.updateForms();
         }, onComplete: () => { this.checklistLoading[type] = false; }});
     },
-    // photos: pide foto en los reactivos rechazados que la requieran (solo al rechazar calidad).
-    renderChecklist($container, prefix, items, photos = false) {
+    // negative: respuesta que exige de 1 a 3 fotos del reactivo; con ella las opciones llevan etiqueta.
+    renderChecklist($container, prefix, items, {negative = null, title = null} = {}) {
         $container.empty();
+        if (title) $container.append($('<h6>', {class: 'srv-item-titulo', text: title}));
         (items || []).forEach((item, index) => {
             const $row = $('<div>', {class: 'checklist-item mb-3'}).data('clave', item.clave);
             const id = `${prefix}-${index}`;
             $row.append($('<label>', {for: id, class: 'form-label', text: item.descripcion}));
             const $select = $('<select>', {id, class: 'form-select mb-2', required: !!item.obligatorio}).append($('<option>', {value: '', text: 'Seleccionar'}));
-            (item.opciones || []).forEach(option => $select.append($('<option>', {value: option, text: option})));
+            (item.opciones || []).forEach(option => $select.append($('<option>', {value: option, text: negative ? this.optionLabels[option] ?? option : option})));
             const $comment = $('<input>', {type: 'text', class: 'form-control', placeholder: 'Comentario', 'aria-label': `Comentario: ${item.descripcion}`});
             // Un reactivo opcional sin contestar no se envía: si lleva comentario, pide también la respuesta.
             $comment.on('input', () => $select.prop('required', !!item.obligatorio || $comment.val().trim() !== ''));
             $row.append($select, $comment);
-            if (photos && item.requiere_foto) {
+            if (negative) {
                 // Deshabilitado, FormData lo omite.
-                const $photo = $('<input>', {type: 'file', name: `foto_reactivo[${item.clave}]`, accept: 'image/*', required: true, disabled: true, class: 'form-control'});
-                const $label = $('<label>', {class: 'form-label d-none mt-2 w-100', text: `Foto de ${item.descripcion} (obligatoria si se rechaza)`}).append($photo);
+                const $photo = $('<input>', {type: 'file', name: `foto_reactivo[${item.clave}][]`, accept: 'image/*', multiple: true, required: true, disabled: true, class: 'form-control srv-foto-reactivo'}).data('descripcion', item.descripcion);
+                const $label = $('<label>', {class: 'form-label d-none mt-2 w-100', text: `Fotos de ${item.descripcion} (de 1 a ${this.maxItemPhotos})`}).append($photo);
                 $select.on('change', () => {
-                    const rejected = $select.val() === 'rechazado';
-                    $label.toggleClass('d-none', !rejected);
-                    $photo.prop('disabled', !rejected);
-                    if (!rejected) $photo.val('');
+                    const shown = $select.val() === negative;
+                    $label.toggleClass('d-none', !shown);
+                    $photo.prop('disabled', !shown);
+                    if (!shown) $photo.val('');
                 });
                 $row.append($label);
             }
             $container.append($row);
         });
+    },
+    warn(message) {
+        Sys_Core.UI.alert('Revisa los archivos', $('<p>', {text: message})[0], 'warning');
+    },
+    // Fotos por reactivo, al menos una foto (inspección), y límite de archivos y tamaño del envío.
+    filesReady($form, needsPhoto = false) {
+        for (const el of $form.find('.srv-foto-reactivo:enabled').toArray()) {
+            const name = $(el).data('descripcion');
+            if (!el.files.length) return this.warn(`Adjunta al menos una foto de: ${name}.`), false;
+            if (el.files.length > this.maxItemPhotos) return this.warn(`Máximo ${this.maxItemPhotos} fotos por reactivo: ${name} tiene ${el.files.length}.`), false;
+        }
+        const files = $form.find('input[type=file]:enabled').toArray().flatMap(el => Array.from(el.files));
+        if (needsPhoto && !files.length) return this.warn('Se requiere al menos una foto.'), false;
+        if (files.length > this.maxFiles) return this.warn(`Máximo ${this.maxFiles} archivos por envío, contando fotos generales, fotos por reactivo y PDI. Seleccionaste ${files.length}.`), false;
+        const bytes = files.reduce((sum, file) => sum + file.size, 0);
+        if (bytes > this.maxBytes) return this.warn(`Los archivos suman ${(bytes / 1048576).toFixed(1)} MB y el máximo por envío es 100 MB, contando fotos generales, fotos por reactivo y PDI.`), false;
+        return true;
     },
     answers($container) {
         return $container.children('.checklist-item').map((i, el) => ({clave: $(el).data('clave'), valor: $(el).find('select').val(), comentario: $(el).find('input[type=text]').val().trim()})).get().filter(answer => answer.valor !== '');
@@ -259,6 +302,7 @@ const SrvOrdenShow = {
         $('#ejecucion-total-estimado').text(this.money(d.costos?.estimado?.materiales));
         $('#ejecucion-total-real').text(this.money(d.costos?.real?.materiales));
         this.renderAssignments();
+        this.setupInspection();
         this.renderInspections();
         this.renderCosts();
         this.renderEvidences();
@@ -599,9 +643,15 @@ const SrvOrdenShow = {
         (this.data.inspecciones || []).forEach(item => {
             const $card = $('<div>', {class: 'srv-item'});
             $card.append($('<h6>', {class: 'srv-item-titulo', text: `${labels[item.tipo] ?? item.tipo} · Intento ${item.intento} · ${labels[item.resultado] ?? item.resultado ?? 'Sin resultado'}`}), $('<p>', {class: 'srv-tenue', text: `${item.usuario ?? 'Sin usuario'} · ${this.dateTime(item.created_at)}`}), $('<p>', {text: item.observaciones ?? ''}));
-            (item.respuestas || []).forEach(answer => $card.append($('<p>', {text: `${answer.etiqueta}: ${answer.valor}${answer.comentario ? ` · ${answer.comentario}` : ''}`})));
+            const evidences = (this.data.evidencias || []).filter(ev => Number(ev.idinspeccion) === Number(item.idinspeccion));
+            (item.respuestas || []).forEach(answer => {
+                const $answer = $('<p>', {text: `${answer.etiqueta}: ${this.optionLabels[answer.valor] ?? answer.valor}${answer.comentario ? ` · ${answer.comentario}` : ''}`});
+                const photos = evidences.filter(ev => ev.reactivo_clave === answer.clave);
+                if (photos.length) photos.forEach(ev => $answer.append(document.createTextNode(' · '), this.evidenceLink(ev, false)));
+                $card.append($answer);
+            });
             const $files = $('<div>');
-            (this.data.evidencias || []).filter(ev => Number(ev.idinspeccion) === Number(item.idinspeccion)).forEach(ev => $files.append(this.evidenceLink(ev), document.createTextNode(' ')));
+            evidences.filter(ev => !(item.respuestas || []).some(answer => answer.clave === ev.reactivo_clave)).forEach(ev => $files.append(this.evidenceLink(ev), document.createTextNode(' ')));
             $card.append($files);
             $(item.tipo === 'inicial' ? '#ot-inspecciones' : '#ot-dictamenes').append($card);
         });
@@ -615,8 +665,8 @@ const SrvOrdenShow = {
             $summary.append($('<tr>', {class: key === 'total' ? 'srv-total' : ''}).append($('<th>', {scope: 'row', class: 'fw-normal', text: label}), $('<td>', {text: `${planned} / ${real}`})));
         });
     },
-    evidenceLink(ev) {
-        return $('<a>', {href: `${this.api}/evidences/${encodeURIComponent(ev.idevidencia)}/file`, target: '_blank', rel: 'noopener noreferrer', text: `${ev.nombre_original ?? 'Abrir evidencia'}${ev.reactivo_clave ? ` (${this.itemLabel(ev.reactivo_clave)})` : ''}`});
+    evidenceLink(ev, item = true) {
+        return $('<a>', {href: `${this.api}/evidences/${encodeURIComponent(ev.idevidencia)}/file`, target: '_blank', rel: 'noopener noreferrer', text: `${ev.nombre_original ?? 'Abrir evidencia'}${item && ev.reactivo_clave ? ` (${this.itemLabel(ev.reactivo_clave, ev.etapa)})` : ''}`});
     },
     renderEvidences() {
         const $container = $('#ot-evidencias').empty();
@@ -673,9 +723,9 @@ const SrvOrdenShow = {
         if (['aprobar_calidad', 'rechazar_calidad'].includes(action)) {
             $('#form-calidad')[0].reset();
             const approved = action === 'aprobar_calidad';
-            this.renderChecklist($('#checklist-calidad'), 'calidad', this.qualityItems(), !approved);
+            this.renderChecklist($('#checklist-calidad'), 'calidad', this.qualityItems(), {negative: 'rechazado', title: 'Checklist de inspección final'});
             if (!this.qualityItems().length) {
-                $('#checklist-calidad').append($('<p>', {class: 'text-warning', text: 'La orden no tiene checklist de calidad configurado. Pide a Sistemas completar su configuración.'}));
+                $('#checklist-calidad').append($('<p>', {class: 'text-warning', text: 'La orden no tiene Checklist de inspección final configurado. Pide a Sistemas completar su configuración.'}));
             }
             $('#calidad-valor').val(approved ? 'aprobada' : 'rechazada');
             $('#calidad-resultado').text(this.actions[action][0]);
@@ -707,6 +757,8 @@ const SrvOrdenShow = {
         Sys_Core.Net.post({url: `${this.api}/${this.id}${endpoint ? `/${endpoint}` : ''}`, payload, method, $btn: $button, onDone: () => {
             document.querySelectorAll('#srv-orden-detalle .modal').forEach(el => bootstrap.Modal.getInstance(el)?.hide());
             $('#form-inspeccion, #form-evidencias, #form-calidad').each((i, el) => el.reset());
+            $('#form-inspeccion .srv-foto-reactivo').prop('disabled', true).parent().addClass('d-none');
+            $('#inspeccion-fotos').prop('required', true);
             this.load();
         }});
     }

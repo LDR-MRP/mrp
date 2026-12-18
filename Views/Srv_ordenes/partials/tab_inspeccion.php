@@ -18,7 +18,7 @@
         <div id="checklist-inspeccion"></div>
         <label class="form-label" for="inspeccion-observaciones">Observaciones</label>
         <textarea id="inspeccion-observaciones" name="observaciones" class="form-control mb-3" rows="3"></textarea>
-        <label class="form-label" for="inspeccion-fotos">Fotos (mínimo una)</label>
+        <label class="form-label" for="inspeccion-fotos">Fotos generales (mínimo una foto en total, contando las de cada reactivo)</label>
         <input id="inspeccion-fotos" name="fotos[]" type="file" accept="image/*" multiple required class="form-control mb-3">
         <div id="accion-inspeccionar"></div>
     </fieldset>
