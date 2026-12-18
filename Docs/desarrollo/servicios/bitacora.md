@@ -8,6 +8,13 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 19:45 (America/Mexico_City) · A · Checklists configurables, bloques 1 y 2: migración y backend de catálogos
+- Bloque 1: `srv_007_checklist_inicial.sql` (columna `checklist` inicial/calidad; llaves únicas por checklist; sin reactivos iniciales) y rollback local. Cristian la corrió dos veces, idéntica (commit 3dddb20d).
+- Bloque 2: `Srv_catalogoModel` (sección `REACTIVO_INICIAL` en la misma tabla, filtro fijo por checklist, `checklistOf`), `Srv_catalogosService`, `ReactivoRequest(bool $create)` y el controlador de catálogos.
+- Reglas: disponible solo con un reactivo obligatorio activo en cada checklist; último obligatorio por checklist; máximo 15 activos por checklist (409); `requiere_foto` se descarta y ya no se devuelve. API: `checklist` al crear; `checklist_inicial`, `reactivos_inicial_activos` y `checklists_faltantes`.
+- Verificado: `php -l` y las siete suites en `mrp-app` (catálogos 335 comprobaciones), sin avisos; mutaciones de disponibilidad, tope, último obligatorio y filtro detectadas.
+- Pendiente: bloque 3 (`configFor` v2 con inspección inicial; hoy aún abre OT sin ella y congela `requiere_foto ?? false`), pantallas, documentación y `comparar.php`.
+
 ## 2026-12-17 17:58 (America/Mexico_City) · B · Rediseño visual, bloque 5: cierre
 - Nueva `guia-visual.md` (colores, tipografía, chips, botones, tarjetas, tablas, pestañas, avance, indicadores y cómo cargar `servicios.css`). README: sección Interfaz y estado.
 - El rediseño (bloques 1 a 5) es solo de presentación: sin cambios de contrato, estatus, acciones, rutas, permisos ni base de datos; sin migraciones ni constantes nuevas; sin tocar archivos compartidos.

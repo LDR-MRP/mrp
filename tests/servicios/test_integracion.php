@@ -195,7 +195,8 @@ try {
     $pdo = new IntegracionPDO();
     $catalogo = new CatalogoFake($pdo);
     $tipo = fn(int $id, string $clave, int $estado, int $obligatorios): array => ['idtipo_servicio' => $id, 'clave' => $clave,
-        'nombre' => ucfirst($clave), 'estado' => $estado, 'orden' => $id, 'reactivos_obligatorios' => $obligatorios];
+        'nombre' => ucfirst($clave), 'estado' => $estado, 'orden' => $id, 'reactivos_obligatorios' => $obligatorios,
+        'reactivos_inicial_obligatorios' => $obligatorios];
     $catalogo->tipos = ['mecanica' => $tipo(1, 'mecanica', 2, 1), 'herreria' => $tipo(2, 'herreria', 2, 0), 'viejo' => $tipo(3, 'viejo', 1, 1)];
     $campo = fn(int $id, string $clave, string $etiqueta, string $dato, int $oblig): array => ['idcampo' => $id, 'clave' => $clave,
         'etiqueta' => $etiqueta, 'tipo_dato' => $dato, 'obligatorio' => $oblig, 'orden' => $id, 'estado' => 2];
