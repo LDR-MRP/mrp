@@ -7,11 +7,22 @@ class StoreInspectionRequest extends BaseOrdenRequest
 
     public function rules(): void
     {
-        $answers = $this->answers();
-        foreach (\Srv_checklistEnum::validate(\Srv_checklistEnum::INSPECCION_INICIAL->value, $answers) as $field => $message) {
-            $this->addError($field, $message);
+        if ($this->bodyTooLarge()) {
+            return;
+        }
+        // El servicio valida el checklist concreto de la OT bloqueada: el congelado (versión 2)
+        // o los 9 puntos fijos (versión 1).
+        foreach ($this->answers() as $i => $row) {
+            $this->text($row, 'clave', 'respuestas.' . $i . '.clave', true);
+            $this->text($row, 'valor', 'respuestas.' . $i . '.valor', true);
+            $this->text($row, 'comentario', 'respuestas.' . $i . '.comentario');
         }
         $this->text($this->data, 'observaciones', 'observaciones');
-        $this->uploads('fotos', true);
+        $max = \Srv_evidenciasService::MAX_ARCHIVOS_ENVIO;
+        $count = $this->uploads('fotos', false, $max) + $this->uploads('foto_reactivo', false, $max);
+        if ($count === 0) {
+            $this->addError('fotos', 'Se requiere al menos una foto.');
+        }
+        $this->sendLimits($count);
     }
 }

@@ -203,15 +203,21 @@ class Srv_catalogosService
             $this->invalid(['tipo_servicio' => 'Tipo de servicio no válido o inactivo.']);
         }
         $id = (int)$type['idtipo_servicio'];
-        $checklist = array_map(static fn(array $r): array => [
-            'clave' => $r['clave'], 'descripcion' => $r['descripcion'],
-            'obligatorio' => (bool)$r['obligatorio'], 'requiere_foto' => (bool)($r['requiere_foto'] ?? false),
-        ], $this->model->children(Srv_catalogoModel::REACTIVO, $id, true, true));
-        if (!in_array(true, array_column($checklist, 'obligatorio'), true)) {
-            $this->invalid(['tipo_servicio' => 'El tipo de servicio no tiene checklist de calidad configurado.']);
+        $checklists = [];
+        $missing = [];
+        foreach ([Srv_catalogoModel::REACTIVO_INICIAL, Srv_catalogoModel::REACTIVO] as $section) {
+            $checklists[$section] = array_map(static fn(array $r): array => [
+                'clave' => $r['clave'], 'descripcion' => $r['descripcion'], 'obligatorio' => (bool)$r['obligatorio'],
+            ], $this->model->children($section, $id, true, true));
+            if (!in_array(true, array_column($checklists[$section], 'obligatorio'), true)) {
+                $missing[] = 'el ' . ucfirst(self::CHECKLIST_NOMBRES[$section]);
+            }
+        }
+        if ($missing) {
+            $this->invalid(['tipo_servicio' => 'Falta configurar ' . implode(' y ', $missing) . ' de este tipo de servicio.']);
         }
         return [
-            'version' => 1, 'clave' => $type['clave'], 'nombre' => $type['nombre'],
+            'version' => 2, 'clave' => $type['clave'], 'nombre' => $type['nombre'],
             'campos' => array_map(fn(array $f): array => [
                 'idcampo' => (int)$f['idcampo'], 'clave' => $f['clave'], 'etiqueta' => $f['etiqueta'],
                 'tipo_dato' => $f['tipo_dato'], 'obligatorio' => (bool)$f['obligatorio'],
@@ -219,7 +225,8 @@ class Srv_catalogosService
                     'idopcion' => (int)$o['idopcion'], 'etiqueta' => $o['etiqueta'],
                 ], $this->model->children(Srv_catalogoModel::OPCION, (int)$f['idcampo'], true, true)),
             ], $this->model->children(Srv_catalogoModel::CAMPO, $id, true, true)),
-            'checklist' => $checklist,
+            'checklist' => $checklists[Srv_catalogoModel::REACTIVO],
+            'checklist_inicial' => $checklists[Srv_catalogoModel::REACTIVO_INICIAL],
         ];
     }
 

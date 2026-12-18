@@ -19,10 +19,17 @@ const CONFIG_PINTURA = '{"version":1,"clave":"pintura","nombre":"Pintura","campo
     . '{"clave":"acabado","descripcion":"Acabado","obligatorio":true,"requiere_foto":true},'
     . '{"clave":"limpieza","descripcion":"Limpieza","obligatorio":false,"requiere_foto":true}]}';
 
+// Configuración de versión 2 (srv_007): los dos checklists congelados, sin requiere_foto.
+const CONFIG_V2 = '{"version":2,"clave":"pintura","nombre":"Pintura","campos":[],'
+    . '"checklist":[{"clave":"color","descripcion":"Color","obligatorio":true}],'
+    . '"checklist_inicial":[{"clave":"carroceria","descripcion":"Carrocería","obligatorio":true},'
+    . '{"clave":"llantas","descripcion":"Llantas","obligatorio":false}]}';
+
 class EvidenciasPDO extends PDO
 {
     public array $orders = [1 => ['idorden' => 1, 'plantaid' => 1, 'estatus' => 'registrada', 'tipo_servicio' => 'pintura',
-        'config_servicio' => CONFIG_PINTURA]];
+        'config_servicio' => CONFIG_PINTURA],
+        2 => ['idorden' => 2, 'plantaid' => 1, 'estatus' => 'registrada', 'tipo_servicio' => 'pintura', 'config_servicio' => CONFIG_V2]];
     public array $inspections = [];
     public array $evidences = [];
     public array $history = [];
@@ -282,6 +289,8 @@ try {
     foreach (['name', 'tmp_name', 'error', 'size', 'type'] as $key) { $multi[$key] = [$photo[$key]]; }
     $success = $service->inspect(1, $user, $payload, ['fotos' => $multi]);
     $assert($success->success && $success->data['estatus'] === 'inspeccionada', 'inspección integrada con $_FILES múltiple');
+    $assert(json_decode($db->inspections[$success->data['idinspeccion']]['respuestas'], true) === $payload['respuestas'],
+        'versión 1: la inspección de 9 puntos se guarda igual que antes');
     $assert($db->begins === $begins + 1 && count($db->history) === 1 && count($db->audit) === 1, 'una transacción con historial y auditoría');
     $last = end($db->evidences);
     $assert($last['idinspeccion'] === $success->data['idinspeccion'], 'foto ligada a inspección');
@@ -292,8 +301,9 @@ try {
     $before = count($diskFiles());
     $missing = $service->qualityVerdict(1, $qualityUser, $quality, ['fotos' => [$upload($png)]]);
     $assert($missing->code === 422 && count($diskFiles()) === $before, 'sin PDI revierte también fotos');
-    $limit = $service->qualityVerdict(1, $qualityUser, $quality, ['fotos' => array_fill(0, 10, $temp), 'pdi' => $temp]);
-    $assert($limit->code === 422 && isset($limit->data->{'pdi.0'}), 'límite conjunto fotos más PDI');
+    $limit = $service->qualityVerdict(1, $qualityUser, $quality, ['fotos' => array_fill(0, 20, $temp), 'pdi' => $temp]);
+    $assert($limit->code === 422 && isset($limit->data->{'pdi.0'}) && str_contains($limit->data->{'pdi.0'}, 'Máximo 20 archivos'),
+        'límite conjunto de 20: fotos más PDI');
     $pdi = $upload("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n", 'PDI.pdf');
     $success = $service->qualityVerdict(1, $qualityUser, $quality, ['pdi' => $pdi, 'fotos' => [$upload($png)]]);
     $assert($success->success && $success->data['estatus'] === 'liberada', 'dictamen con permiso u sin exigir w');
@@ -305,8 +315,13 @@ try {
     $malformed = $service->qualityVerdict(1, $qualityUser, $quality, ['pdi' => 'inválido']);
     $assert($malformed->code === 422 && isset($malformed->data->{'pdi.0'}), 'carga mal formada devuelve 422 indexado');
     $reject = ['resultado' => 'rechazada', 'respuestas' => $verdict('rechazado', 'aprobado'), 'observaciones' => 'Requiere corregir acabado'];
+    // Versión 1: el reactivo rechazado exige foto aunque su requiere_foto congelado sea false.
     $rejected = $service->qualityVerdict(1, $qualityUser, $reject, []);
-    $assert($rejected->success && $rejected->data['estatus'] === 'en_proceso', 'rechazo sin archivos permitido');
+    $assert($rejected->code === 422 && isset($rejected->data->{'foto_reactivo.color'}) && $db->orders[1]['estatus'] === 'en_calidad',
+        'versión 1: rechazado sin foto aunque requiere_foto sea false');
+    $colorPhoto = array_map(static fn(mixed $v): array => ['color' => $v], $upload($png));
+    $rejected = $service->qualityVerdict(1, $qualityUser, $reject, ['foto_reactivo' => $colorPhoto]);
+    $assert($rejected->success && $rejected->data['estatus'] === 'en_proceso', 'rechazo sin PDI ni fotos generales permitido');
 
     // Campos de archivo vacíos del navegador: no son una carga, pero la inspección sigue exigiendo foto.
     $empty = ['name' => [''], 'tmp_name' => [''], 'error' => [UPLOAD_ERR_NO_FILE], 'size' => [0], 'type' => ['']];
@@ -348,11 +363,97 @@ try {
     $fails(422, $reject, ['foto_reactivo' => $item('color')], 'foto_reactivo.acabado', 'CAT-11 foto de otro reactivo');
     $fails(422, $reject, ['foto_reactivo' => $item('ajeno')], 'foto_reactivo.ajeno', 'CAT-11 reactivo ajeno');
     $fails(422, $reject, ['foto_reactivo' => $item(str_repeat('x', 61))], 'foto_reactivo', 'CAT-11 clave demasiado larga');
-    $fails(422, $reject, ['foto_reactivo' => $item('acabado', '<?php')], 'foto_reactivo.acabado', 'CAT-11 archivo que no es imagen');
-    $r = $service->qualityVerdict(1, $qualityUser, $reject, ['foto_reactivo' => $item('acabado')]);
+    $fails(422, $reject, ['foto_reactivo' => $item('acabado', '<?php')], 'foto_reactivo.acabado.0', 'CAT-11 archivo que no es imagen');
+
+    // foto_reactivo[clave][]: de 1 a 3 fotos por reactivo rechazado, solo en reactivos rechazados.
+    $photos = function (array $counts) use ($upload, $png): array {
+        $files = [];
+        foreach ($counts as $clave => $n) {
+            for ($i = 0; $i < $n; $i++) {
+                foreach ($upload($png) as $key => $value) { $files[$key][$clave][$i] = $value; }
+            }
+        }
+        return $files;
+    };
+    $fails(422, $reject, ['foto_reactivo' => $photos(['color' => 1, 'acabado' => 4])], 'foto_reactivo.acabado', 'Máximo 3 fotos por reactivo');
+    $mixed = array_replace($reject, ['respuestas' => $verdict('rechazado', 'aprobado')]);
+    $fails(422, $mixed, ['foto_reactivo' => $photos(['color' => 1, 'acabado' => 1])], 'foto_reactivo.acabado', 'Solo se adjuntan fotos a reactivos marcados como Rechazado');
+    $fails(422, $quality, ['pdi' => $pdiFile(), 'foto_reactivo' => $photos(['color' => 1])], 'foto_reactivo.color', 'foto en un dictamen aprobado');
+    $r = $service->qualityVerdict(1, $qualityUser, $reject, ['foto_reactivo' => $photos(['color' => 1, 'acabado' => 3])]);
     $last = end($db->evidences);
+    $byItem = array_count_values(array_column(array_filter($db->evidences, fn(array $e): bool =>
+        $e['idinspeccion'] === $r->data['idinspeccion']), 'reactivo_clave'));
     $assert($r->success && $r->data['estatus'] === 'en_proceso' && $last['reactivo_clave'] === 'acabado'
-        && $last['idinspeccion'] === $r->data['idinspeccion'], 'CAT-11 foto ligada al reactivo y al dictamen');
+        && $last['idinspeccion'] === $r->data['idinspeccion'] && $byItem === ['color' => 1, 'acabado' => 3],
+        'CAT-11 fotos ligadas al reactivo y al dictamen');
+
+    // 100 MB por envío: el undécimo archivo de 10 MB ya no cabe.
+    $db->orders[1]['estatus'] = 'en_calidad';
+    $heavy = [];
+    for ($i = 0; $i < 11; $i++) {
+        $heavy[] = $upload($png);
+        $handle = fopen(end($heavy)['tmp_name'], 'ab');
+        ftruncate($handle, 10 * 1024 * 1024);
+        fclose($handle);
+    }
+    $fails(422, $reject, ['fotos' => $heavy, 'foto_reactivo' => $photos(['color' => 1, 'acabado' => 1])], 'fotos.10', '100 MB');
+    foreach ($heavy as $file) { unlink($file['tmp_name']); }
+
+    // Inspección inicial de versión 1: 9 puntos sin fotos por reactivo.
+    $db->orders[1]['estatus'] = 'registrada';
+    $legacy = $service->inspect(1, $user, $payload, ['fotos' => [$upload($png)], 'foto_reactivo' => $photos(['carroceria' => 1])]);
+    $assert($legacy->code === 422 && isset($legacy->data->{'foto_reactivo.carroceria'})
+        && str_contains($legacy->data->{'foto_reactivo.carroceria'}, 'no admite'), 'versión 1: sin fotos por reactivo');
+    // Regresión: la validación de los 9 puntos pasó del Request al flujo; mismas claves y mensajes que el enum.
+    $legacyFails = function (array $answers, array $expected, string $reason) use ($service, $user, $payload, $upload, $png, $db, $diskFiles, $assert): void {
+        $before = [$db->orders, $db->inspections, $db->evidences, count($db->history), count($diskFiles())];
+        $r = $service->inspect(1, $user, ['respuestas' => $answers] + $payload, ['fotos' => [$upload($png)]]);
+        $assert($r->code === 422 && (array)$r->data === $expected, $reason . ': ' . json_encode($r->data, JSON_UNESCAPED_UNICODE));
+        $assert((array)$r->data === Srv_checklistEnum::validate('inspeccion_inicial', $answers), $reason . ': distinto al enum');
+        $assert([$db->orders, $db->inspections, $db->evidences, count($db->history), count($diskFiles())] === $before, $reason . ': sin rastro');
+    };
+    $nine = $payload['respuestas'];
+    $legacyFails(array_slice($nine, 0, 8), ['combustible' => 'La respuesta es obligatoria.'], 'versión 1: punto faltante');
+    $legacyFails([], array_fill_keys(array_column($nine, 'clave'), 'La respuesta es obligatoria.'), 'versión 1: sin respuestas');
+    $invalidValue = $nine;
+    $invalidValue[8]['valor'] = 'medio';
+    $invalidValue[0]['valor'] = 'con_observacion_x';
+    $legacyFails($invalidValue, ['carroceria' => 'El valor no es una opción válida.', 'combustible' => 'El valor no es una opción válida.'],
+        'versión 1: valor inválido');
+    $legacyFails([...$nine, $nine[0]], ['carroceria' => 'La clave está repetida.'], 'versión 1: clave repetida');
+
+    // Inspección inicial de versión 2: checklist congelado, OK o Con observación, fotos del reactivo.
+    $inspects = function (int $code, array $answers, array $files, string $field, string $reason) use ($service, $user, $db, $diskFiles, $assert): ServiceResponse {
+        $before = [$db->orders, $db->inspections, $db->evidences, count($db->history), count($diskFiles())];
+        $r = $service->inspect(2, $user, ['respuestas' => $answers, 'observaciones' => ''], $files);
+        $assert($r->code === $code && ($field === '' || isset($r->data->{$field})), $reason . ' (' . $r->code . ' ' . json_encode($r->data) . ')');
+        $assert($field === '' || str_contains($r->data->{$field}, $reason), 'causa del rechazo: ' . $reason);
+        $assert($code < 400 || [$db->orders, $db->inspections, $db->evidences, count($db->history), count($diskFiles())] === $before, $reason . ': sin rastro');
+        return $r;
+    };
+    $ok = [['clave' => 'carroceria', 'valor' => 'ok']];
+    $observed = [['clave' => 'carroceria', 'valor' => 'con_observacion', 'comentario' => 'Rayón']];
+    $general = fn(): array => ['fotos' => [$upload($png)]];
+    $inspects(422, [['clave' => 'carroceria', 'valor' => 'no_aplica']], $general(), 'carroceria', 'opción válida');
+    $inspects(422, $answers('inspeccion_inicial'), $general(), 'combustible', 'no pertenece al checklist');
+    $inspects(422, [['clave' => 'llantas', 'valor' => 'ok']], $general(), 'carroceria', 'obligatoria');
+    $inspects(422, $observed, $general(), 'foto_reactivo.carroceria', 'Adjunta al menos una foto de: Carrocería');
+    $inspects(422, $observed, ['foto_reactivo' => $photos(['carroceria' => 4])], 'foto_reactivo.carroceria', 'Máximo 3 fotos por reactivo');
+    $inspects(422, $ok, $general() + ['foto_reactivo' => $photos(['carroceria' => 1])], 'foto_reactivo.carroceria', 'marcados como Con observación');
+    $inspects(422, $observed, ['foto_reactivo' => $photos(['carroceria' => 1, 'llantas' => 1])], 'foto_reactivo.llantas', 'marcados como Con observación');
+    $inspects(422, $observed, ['foto_reactivo' => $photos(['carroceria' => 1, 'ajeno' => 1])], 'foto_reactivo.ajeno', 'no pertenece al checklist');
+    $inspects(422, $ok, [], 'archivos.0', 'al menos un archivo');
+    $r = $inspects(200, [...$observed, ['clave' => 'llantas', 'valor' => 'ok', 'etiqueta' => 'Falsa']],
+        ['foto_reactivo' => $photos(['carroceria' => 3])], '', 'inspección con fotos del reactivo');
+    $saved = json_decode($db->inspections[$r->data['idinspeccion']]['respuestas'], true);
+    $assert($r->data['estatus'] === 'inspeccionada' && $saved === [
+        ['clave' => 'carroceria', 'etiqueta' => 'Carrocería', 'valor' => 'con_observacion', 'comentario' => 'Rayón'],
+        ['clave' => 'llantas', 'etiqueta' => 'Llantas', 'valor' => 'ok']], 'versión 2: respuestas con la etiqueta de la OT');
+    $own = array_filter($db->evidences, fn(array $e): bool => $e['idinspeccion'] === $r->data['idinspeccion']);
+    $assert(count($own) === 3 && array_unique(array_column($own, 'reactivo_clave')) === ['carroceria']
+        && array_unique(array_column($own, 'etapa')) === ['inspeccion'], 'versión 2: fotos del reactivo en la inspección');
+    $db->orders[2]['estatus'] = 'registrada';
+    $inspects(200, $ok, $general(), '', 'inspección sin observaciones');
 
     // OT abierta con el código anterior: 409 hasta completar su configuración.
     $db->orders[1] = array_replace($db->orders[1], ['estatus' => 'en_calidad', 'config_servicio' => null]);

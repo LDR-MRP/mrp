@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 19:57 (America/Mexico_City) · A · Checklists configurables, bloque 3: backend de la OT
+- `configFor()` congela `config_servicio` versión 2 con `checklist` y `checklist_inicial` (sin `requiere_foto`); 422 "Falta configurar el Checklist de inspección …".
+- Inspección inicial: la validación pasa del Request al flujo. Versión 2: checklist congelado, solo `ok`/`con_observacion`, respuestas con etiqueta. Versión 1: 9 puntos sin cambios y sin fotos por reactivo (antes se ignoraban; ahora 422).
+- Fotos por reactivo (`foto_reactivo[clave][]`): de 1 a 3 en cada respuesta negativa (Con observación o Rechazado, también en dictámenes de versión 1); 422 en las demás o con clave ajena. Envío: 20 archivos y 100 MB (Request y servicio), aviso si PHP descarta el cuerpo.
+- Archivos: `Srv_checklistEnum`, `Srv_catalogosService`, `Srv_ordenesService`, `Srv_flujoService`, `Srv_evidenciasService`, `BaseOrdenRequest`, `StoreInspectionRequest`, `QualityVerdictRequest` y cuatro suites.
+- Verificado: `php -l` y las siete suites en `mrp-app` sin avisos (evidencias 136, integración 161); regresión de versión 1 con puntos faltantes, valor inválido y clave repetida; 12 mutaciones detectadas.
+- Bloque 5: el navegador debe impedir enviar más de 20 archivos o más de 100 MB; PHP descarta los archivos sobrantes sin avisar (max_file_uploads = 20).
+
 ## 2026-12-17 19:45 (America/Mexico_City) · A · Checklists configurables, bloques 1 y 2: migración y backend de catálogos
 - Bloque 1: `srv_007_checklist_inicial.sql` (columna `checklist` inicial/calidad; llaves únicas por checklist; sin reactivos iniciales) y rollback local. Cristian la corrió dos veces, idéntica (commit 3dddb20d).
 - Bloque 2: `Srv_catalogoModel` (sección `REACTIVO_INICIAL` en la misma tabla, filtro fijo por checklist, `checklistOf`), `Srv_catalogosService`, `ReactivoRequest(bool $create)` y el controlador de catálogos.

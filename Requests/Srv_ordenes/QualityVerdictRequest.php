@@ -7,6 +7,9 @@ class QualityVerdictRequest extends BaseOrdenRequest
 
     public function rules(): void
     {
+        if ($this->bodyTooLarge()) {
+            return;
+        }
         $result = $this->input('resultado');
         if (!in_array($result, ['aprobada', 'rechazada'], true)) {
             $this->addError('resultado', 'Debe ser aprobada o rechazada.');
@@ -24,10 +27,9 @@ class QualityVerdictRequest extends BaseOrdenRequest
         if (isset($_FILES['pdi']['error']) && is_array($_FILES['pdi']['error'])) {
             $this->addError('pdi', 'Debe ser un único archivo.');
         }
-        $count += $this->uploads('fotos');
-        $count += $this->uploads('foto_reactivo');
-        if ($count > 10) {
-            $this->addError('fotos', 'Máximo 10 archivos por petición, incluyendo el PDI y las fotos por reactivo.');
-        }
+        $max = \Srv_evidenciasService::MAX_ARCHIVOS_ENVIO;
+        $count += $this->uploads('fotos', false, $max);
+        $count += $this->uploads('foto_reactivo', false, $max);
+        $this->sendLimits($count);
     }
 }

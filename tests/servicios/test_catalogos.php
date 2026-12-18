@@ -243,7 +243,8 @@ try {
     $type = $expect(201, fn() => $service->storeType(['nombre' => 'Herrería'], $admin), 'CAT-01 tipo')->data;
     $tid = $type['idtipo_servicio'];
     verify($type['clave'] === 'herreria' && $type['activo'] && !$type['disponible'], 'CAT-02: tipo incompleto disponible.');
-    verify(is_string($config('herreria')), 'CAT-02: se pudo abrir una OT sin checklist.');
+    verify($config('herreria') === 'Falta configurar el Checklist de inspección inicial y el Checklist de inspección final de este tipo de servicio.',
+        'CAT-02: se pudo abrir una OT sin checklists.');
     verify($type['checklists_faltantes'] === ['inicial', 'calidad'], 'CAT-02: faltantes de un tipo nuevo.');
     $item = ['descripcion' => 'Soldadura uniforme', 'obligatorio' => true];
     $expect(201, fn() => $service->storeChecklistItem($tid, ['obligatorio' => false, 'descripcion' => 'Opcional'], $admin), 'CAT-02');
@@ -252,6 +253,8 @@ try {
     verify(!$type['disponible'] && $type['checklists_faltantes'] === ['inicial'] && $type['checklist_inicial'] === []
         && $type['checklist'][1]['clave'] === 'soldadura_uniforme', 'CHK: disponible sin inspección inicial.');
     verify(!array_key_exists('requiere_foto', $type['checklist'][1]), 'CHK: el detalle aún devuelve requiere_foto.');
+    verify($config('herreria') === 'Falta configurar el Checklist de inspección inicial de este tipo de servicio.',
+        'CHK: se pudo abrir una OT sin inspección inicial.');
     $list = $service->index($admin)->data;
     verify(!$list[0]['disponible'] && $list[0]['checklists_faltantes'] === ['inicial'] && $list[0]['reactivos_inicial_activos'] === 0
         && !$service->typeOptions()[0]['disponible'], 'CHK: el listado ofrece un tipo sin inspección inicial.');
@@ -410,7 +413,9 @@ try {
     // CAT-07 y CAT-08: la configuración entregada es una copia; lo inactivo deja de ofrecerse.
     $frozen = $config('herreria');
     verify(array_column($frozen['campos'][0]['opciones'], 'etiqueta') === ['Soldada', 'Atornillada']
-        && $frozen['checklist'] === [['clave' => 'soldadura_uniforme', 'descripcion' => 'Soldadura uniforme', 'obligatorio' => true, 'requiere_foto' => false]],
+        && $frozen['version'] === 2
+        && $frozen['checklist'] === [['clave' => 'soldadura_uniforme', 'descripcion' => 'Soldadura uniforme', 'obligatorio' => true]]
+        && $frozen['checklist_inicial'] === [['clave' => 'soldadura_uniforme', 'descripcion' => 'Soldadura pareja', 'obligatorio' => true]],
         'CAT-07: configuración incorrecta.');
     $copy = json_encode($frozen);
     $data = $expect(200, fn() => $service->updateField($fid, ['etiqueta' => 'Unión', 'opciones' => [

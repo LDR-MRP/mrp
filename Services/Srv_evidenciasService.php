@@ -5,6 +5,10 @@ class Srv_evidenciasService
     use Loggable;
 
     private const MAX_BYTES = 10 * 1024 * 1024;
+    /** Por envío de inspección o dictamen: fotos generales, fotos por reactivo y PDI. */
+    public const MAX_ARCHIVOS_ENVIO = 20;
+    /** Igual a post_max_size (100M): por encima, PHP descarta el envío completo. */
+    public const MAX_BYTES_ENVIO = 100 * 1024 * 1024;
     private const EXTENSIONS = [
         'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf',
     ];
@@ -98,17 +102,12 @@ class Srv_evidenciasService
                 && ($files['pdi']['error'] ?? null) !== UPLOAD_ERR_NO_FILE) {
                 $entries = array_merge($entries, $this->entries($files['pdi'], 'pdi', 'pdi'));
             }
-            // foto_reactivo[clave]: el Workflow comprueba que la clave sea del checklist de la OT.
-            if ($etapa === 'calidad' && isset($files['foto_reactivo'])) {
-                foreach ($this->entries($files['foto_reactivo'], 'foto', 'foto_reactivo') as $entry) {
-                    if (strlen($entry['indice']) > 60) {
-                        $this->invalid(['foto_reactivo' => 'El reactivo no pertenece al checklist.']);
-                    }
-                    $entries[] = $entry + ['reactivo' => $entry['indice']];
-                }
+            // foto_reactivo[clave][]: el Workflow comprueba la clave, la respuesta y la cantidad.
+            if (isset($files['foto_reactivo'])) {
+                $entries = array_merge($entries, $this->itemEntries($files['foto_reactivo']));
             }
             // Rechazar calidad puede no incluir archivos; el Workflow exige el PDI al aprobar.
-            $validated = $this->validateFiles($entries, $etapa === 'calidad');
+            $validated = $this->validateFiles($entries, $etapa === 'calidad', self::MAX_ARCHIVOS_ENVIO);
             return $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas);
         };
     }
@@ -210,15 +209,43 @@ class Srv_evidenciasService
         return $entries;
     }
 
-    private function validateFiles(array $entries, bool $allowEmpty = false): array
+    /**
+     * foto_reactivo[clave] (un archivo) o foto_reactivo[clave][] (varios), con la forma de $_FILES.
+     * Cada entrada lleva su clave; el campo de error es foto_reactivo.<clave>.<índice>.
+     */
+    private function itemEntries(mixed $files): array
     {
-        if (count($entries) > 10) {
-            $this->invalid([$entries[10]['field'] => 'Máximo 10 archivos por petición.']);
+        if (!is_array($files) || !is_array($files['tmp_name'] ?? null)) {
+            $this->invalid(['foto_reactivo' => 'La carga HTTP del archivo no es válida.']);
+        }
+        $entries = [];
+        foreach (array_keys($files['tmp_name']) as $clave) {
+            $clave = (string)$clave;
+            if (strlen($clave) > 60) {
+                $this->invalid(['foto_reactivo' => 'El reactivo no pertenece al checklist.']);
+            }
+            $group = [];
+            foreach (['tmp_name', 'name', 'error', 'size'] as $key) {
+                $group[$key] = is_array($files[$key] ?? null) ? ($files[$key][$clave] ?? null) : null;
+            }
+            foreach ($this->entries($group, 'foto', 'foto_reactivo.' . $clave) as $entry) {
+                $entries[] = $entry + ['reactivo' => $clave];
+            }
+        }
+        return $entries;
+    }
+
+    private function validateFiles(array $entries, bool $allowEmpty = false, int $max = 10): array
+    {
+        if (count($entries) > $max) {
+            $this->invalid([$entries[$max]['field'] => $max === 10 ? 'Máximo 10 archivos por petición.'
+                : "Máximo {$max} archivos por envío, contando fotos generales, fotos por reactivo y PDI."]);
         }
         if (!$entries && !$allowEmpty) {
             $this->invalid(['archivos.0' => 'Se requiere al menos un archivo.']);
         }
         $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $total = 0;
         foreach ($entries as &$entry) {
             $file = $entry['file'];
             $field = $entry['field'];
@@ -240,6 +267,10 @@ class Srv_evidenciasService
             $entry['mime'] = $mime;
             $entry['tamano'] = $size;
             $entry['nombre_original'] = $this->safeName($file['name']);
+            $total += $size;
+            if ($total > self::MAX_BYTES_ENVIO) {
+                $this->invalid([$field => 'Los archivos suman más de 100 MB, el máximo por envío.']);
+            }
         }
         unset($entry);
         return $entries;

@@ -73,10 +73,10 @@ class Srv_vinService
 foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService'] as $file) {
+foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService'] as $file) {
     require_once $project . '/Services/' . $file . '.php';
 }
-foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest'] as $file) {
+foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest'] as $file) {
     require_once $project . '/Requests/Srv_ordenes/' . $file . '.php';
 }
 
@@ -194,10 +194,11 @@ function requestErrors(object $request): array
 try {
     $pdo = new IntegracionPDO();
     $catalogo = new CatalogoFake($pdo);
-    $tipo = fn(int $id, string $clave, int $estado, int $obligatorios): array => ['idtipo_servicio' => $id, 'clave' => $clave,
-        'nombre' => ucfirst($clave), 'estado' => $estado, 'orden' => $id, 'reactivos_obligatorios' => $obligatorios,
-        'reactivos_inicial_obligatorios' => $obligatorios];
-    $catalogo->tipos = ['mecanica' => $tipo(1, 'mecanica', 2, 1), 'herreria' => $tipo(2, 'herreria', 2, 0), 'viejo' => $tipo(3, 'viejo', 1, 1)];
+    $tipo = fn(int $id, string $clave, int $estado, int $obligatorios, ?int $iniciales = null): array => ['idtipo_servicio' => $id,
+        'clave' => $clave, 'nombre' => ucfirst($clave), 'estado' => $estado, 'orden' => $id, 'reactivos_obligatorios' => $obligatorios,
+        'reactivos_inicial_obligatorios' => $iniciales ?? $obligatorios];
+    $catalogo->tipos = ['mecanica' => $tipo(1, 'mecanica', 2, 1), 'herreria' => $tipo(2, 'herreria', 2, 0), 'viejo' => $tipo(3, 'viejo', 1, 1),
+        'solo_final' => $tipo(4, 'solo_final', 2, 1, 0)];
     $campo = fn(int $id, string $clave, string $etiqueta, string $dato, int $oblig): array => ['idcampo' => $id, 'clave' => $clave,
         'etiqueta' => $etiqueta, 'tipo_dato' => $dato, 'obligatorio' => $oblig, 'orden' => $id, 'estado' => 2];
     $catalogo->hijos = [
@@ -205,7 +206,10 @@ try {
             $campo(3, 'presion', 'Presión', 'numero', 0)]],
         'opcion' => [1 => [['idopcion' => 7, 'etiqueta' => 'Motor', 'estado' => 2], ['idopcion' => 8, 'etiqueta' => 'Frenos', 'estado' => 2],
             ['idopcion' => 9, 'etiqueta' => 'Retirada', 'estado' => 1]]],
-        'reactivo' => [1 => [['clave' => 'pruebas', 'descripcion' => 'Pruebas', 'obligatorio' => 1, 'requiere_foto' => 0, 'estado' => 2]]],
+        'reactivo' => [1 => [['clave' => 'pruebas', 'descripcion' => 'Pruebas', 'obligatorio' => 1, 'requiere_foto' => 0, 'estado' => 2]],
+            4 => [['clave' => 'pruebas', 'descripcion' => 'Pruebas', 'obligatorio' => 1, 'requiere_foto' => 0, 'estado' => 2]]],
+        'reactivo_inicial' => [1 => [['clave' => 'llantas', 'descripcion' => 'Llantas', 'obligatorio' => 1, 'estado' => 2],
+            ['clave' => 'tapetes', 'descripcion' => 'Tapetes', 'obligatorio' => 0, 'estado' => 1]]],
     ];
     $policy = new Srv_permisosService();
     $orden = new OrdenFake($pdo);
@@ -233,11 +237,17 @@ try {
     foreach (['herreria' => 'sin checklist', 'viejo' => 'inactivo', 'nada' => 'inexistente', '' => 'vacío'] as $clave => $reason) {
         $expect(422, fn() => $service->store(['tipo_servicio' => $clave] + $header, $user), "Apertura {$reason}", 'tipo_servicio');
     }
+    $r = $expect(422, fn() => $service->store(['tipo_servicio' => 'solo_final'] + $header, $user), 'Apertura sin inspección inicial', 'tipo_servicio');
+    verify($r->data->tipo_servicio === 'Falta configurar el Checklist de inspección inicial de este tipo de servicio.', 'Mensaje sin el checklist que falta.');
     $id = $expect(201, fn() => $service->store(['tipo_servicio' => 'mecanica'] + $header, $user), 'Apertura')->data['idorden'];
     $frozen = $pdo->t['ordenes'][$id]['config_servicio'];
+    $config = json_decode($frozen, true);
+    verify($config['version'] === 2 && $config['checklist_inicial'] === [['clave' => 'llantas', 'descripcion' => 'Llantas', 'obligatorio' => true]]
+        && $config['checklist'] === [['clave' => 'pruebas', 'descripcion' => 'Pruebas', 'obligatorio' => true]],
+        'No congeló los dos checklists (versión 2, sin inactivos ni requiere_foto).');
     verify(array_column(json_decode($frozen, true)['campos'][0]['opciones'], 'etiqueta') === ['Motor', 'Frenos'], 'Congeló opciones inactivas.');
     $types = $expect(200, fn() => $service->catalogs($user), 'Catálogos de la OT')->data['tipos_servicio'];
-    verify(array_column($types, 'disponible', 'valor') === ['mecanica' => true, 'herreria' => false, 'viejo' => false], 'Tipos incorrectos.');
+    verify(array_column($types, 'disponible', 'valor') === ['mecanica' => true, 'herreria' => false, 'viejo' => false, 'solo_final' => false], 'Tipos incorrectos.');
 
     // CAT-07 y CAT-08: cambia todo el catálogo; la OT sigue con lo suyo.
     $catalogo->tipos['mecanica']['estado'] = 1;
@@ -306,6 +316,12 @@ try {
         $expect(200, fn() => $flow->requestExtra($old, $user, $extra), "CAT-12 adicional ({$label})");
     }
 
+    // Inspección inicial de versión 2 sin etiqueta guardada: se resuelve con el checklist congelado.
+    $pdo->t['inspecciones'][] = ['idinspeccion' => count($pdo->t['inspecciones']) + 1, 'idorden' => $id, 'tipo' => 'inicial', 'intento' => 0,
+        'resultado' => null, 'respuestas' => json_encode([['clave' => 'llantas', 'valor' => 'con_observacion']]), 'estado' => 2];
+    $initial = array_values(array_filter($service->show($id, $user)->data['inspecciones'], fn(array $i): bool => $i['tipo'] === 'inicial'));
+    verify($initial[0]['respuestas'][0]['etiqueta'] === 'Llantas', 'Etiqueta de la inspección inicial de versión 2.');
+
     // Requests: solo estructura; el contenido depende de la OT.
     $_POST = $scope([$c('sistema', 7), $c('x', null)]);
     $request = new Requests\Srv_ordenes\StoreScopeRequest();
@@ -319,12 +335,40 @@ try {
     verify(requestErrors(new Requests\Srv_ordenes\StoreOrdenRequest()) === [], 'El Request rechaza un tipo del catálogo.');
     $_POST = ['tipo_servicio' => "x' OR 1"] + $header;
     verify(isset(requestErrors(new Requests\Srv_ordenes\StoreOrdenRequest())['tipo_servicio']), 'El Request acepta un tipo mal formado.');
-    $file = fn(int $n): array => ['name' => array_fill(0, $n, 'a'), 'error' => array_fill(0, $n, 0), 'size' => array_fill(0, $n, 5)];
+    $file = fn(int $n, int $size = 5): array => ['name' => array_fill(0, $n, 'a'), 'error' => array_fill(0, $n, 0), 'size' => array_fill(0, $n, $size)];
+    // foto_reactivo[clave][]: el arreglo de $_FILES llega anidado por clave.
+    $nested = fn(int $n): array => array_map(fn(array $v): array => ['color' => $v], $file($n));
+    $verdictRequest = fn(): array => requestErrors(new Requests\Srv_ordenes\QualityVerdictRequest());
     $_POST = ['resultado' => 'rechazada', 'observaciones' => 'Corregir acabado', 'respuestas' => '[]'];
-    $_FILES = ['fotos' => $file(6), 'foto_reactivo' => $file(5)];
-    verify(isset(requestErrors(new Requests\Srv_ordenes\QualityVerdictRequest())['fotos']), 'Las fotos por reactivo no cuentan para el máximo.');
-    $_FILES = ['fotos' => $file(5), 'foto_reactivo' => $file(5)];
-    verify(requestErrors(new Requests\Srv_ordenes\QualityVerdictRequest()) === [], 'Rechaza diez archivos.');
+    $_FILES = ['fotos' => $file(11), 'foto_reactivo' => $nested(10)];
+    verify(isset($verdictRequest()['archivos']), 'Las fotos por reactivo no cuentan para el máximo de 20.');
+    $_FILES = ['fotos' => $file(10), 'foto_reactivo' => $nested(10)];
+    verify($verdictRequest() === [], 'Rechaza 20 archivos.');
+    $_FILES = ['fotos' => $file(10, 10 * 1024 * 1024), 'foto_reactivo' => $nested(1)];
+    verify(isset($verdictRequest()['archivos']) && str_contains($verdictRequest()['archivos'], '100 MB'), 'Acepta más de 100 MB por envío.');
+    $_FILES = ['foto_reactivo' => $nested(1)];
+    $_FILES['foto_reactivo']['size']['color'][0] = 10 * 1024 * 1024 + 1;
+    verify(array_keys($verdictRequest()) === ['foto_reactivo.color.0'], 'No valida el tamaño de una foto anidada.');
+    $_SERVER['CONTENT_LENGTH'] = (string)(100 * 1024 * 1024 + 1);
+    $_POST = [];
+    $_FILES = [];
+    verify(array_keys($verdictRequest()) === ['archivos'] && str_contains($verdictRequest()['archivos'], 'descartó'),
+        'Un envío descartado por PHP no se explica.');
+    $inspectionRequest = fn(): array => requestErrors(new Requests\Srv_ordenes\StoreInspectionRequest());
+    verify(array_keys($inspectionRequest()) === ['archivos'], 'La inspección no explica un envío descartado.');
+    unset($_SERVER['CONTENT_LENGTH']);
+    // Inspección inicial: estructura; el checklist (9 puntos o congelado) lo valida el servicio.
+    $_POST = ['respuestas' => json_encode([['clave' => 'llantas', 'valor' => 'con_observacion', 'comentario' => 'Rayón']])];
+    verify(array_keys($inspectionRequest()) === ['fotos'], 'La inspección no exige al menos una foto.');
+    $_FILES = ['foto_reactivo' => $nested(1)];
+    verify($inspectionRequest() === [], 'La foto del reactivo no cuenta como foto de la inspección.');
+    $_FILES = ['fotos' => $file(20), 'foto_reactivo' => $nested(1)];
+    verify(isset($inspectionRequest()['archivos']), 'La inspección acepta más de 20 archivos.');
+    $_POST = ['respuestas' => json_encode([['clave' => 'llantas'], ['valor' => 'ok']])];
+    $_FILES = ['fotos' => $file(1)];
+    verify(array_keys($inspectionRequest()) === ['respuestas.0.valor', 'respuestas.1.clave'], 'Estructura de la inspección sin validar.');
+    $_POST = [];
+    $_FILES = [];
 
     // SQL de los modelos reales: marcadores completos y condiciones clave. No se ejecuta.
     Mysql::$queries = [];

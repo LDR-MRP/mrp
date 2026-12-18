@@ -127,6 +127,15 @@ try {
     }
     verify(isset(Srv_checklistEnum::validate('desconocido', [])['tipo']), 'Aceptó un checklist desconocido.');
     verify(Srv_checklistEnum::tryFrom('calidad_pintura') === null, 'El checklist de calidad ya no vive en código.');
+    // Inspección inicial configurable (versión 2): solo OK o Con observación.
+    $initial = Srv_checklistEnum::initialItems([['clave' => 'llantas', 'descripcion' => 'Llantas', 'obligatorio' => true]]);
+    verify($initial[0]['opciones'] === ['ok', 'con_observacion'] && $initial[0]['descripcion'] === 'Llantas', 'Opciones de la inspección inicial.');
+    verify(Srv_checklistEnum::validateItems($initial, [['clave' => 'llantas', 'valor' => 'con_observacion']]) === [], 'Rechazó Con observación.');
+    foreach (['no_aplica', 'lleno', 'rechazado'] as $value) {
+        verify(isset(Srv_checklistEnum::validateItems($initial, [['clave' => 'llantas', 'valor' => $value]])['llantas']), "Aceptó {$value} en la inspección inicial.");
+    }
+    verify(Srv_checklistEnum::NEGATIVAS === ['con_observacion' => 'Con observación', 'rechazado' => 'Rechazado']
+        && Srv_checklistEnum::MAX_FOTOS_REACTIVO === 3, 'Respuestas negativas o máximo de fotos por reactivo.');
     $quality = Srv_checklistEnum::qualityItems([
         ['clave' => 'color', 'descripcion' => 'Color', 'obligatorio' => true, 'requiere_foto' => false],
         ['clave' => 'brillo', 'descripcion' => 'Brillo', 'obligatorio' => false, 'requiere_foto' => false],
