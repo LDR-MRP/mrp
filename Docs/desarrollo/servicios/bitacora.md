@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 17:58 (America/Mexico_City) · B · Rediseño visual, bloque 5: cierre
+- Nueva `guia-visual.md` (colores, tipografía, chips, botones, tarjetas, tablas, pestañas, avance, indicadores y cómo cargar `servicios.css`). README: sección Interfaz y estado.
+- El rediseño (bloques 1 a 5) es solo de presentación: sin cambios de contrato, estatus, acciones, rutas, permisos ni base de datos; sin migraciones ni constantes nuevas; sin tocar archivos compartidos.
+- Las capturas de la API antes y después de cada bloque salieron idénticas; pruebas manuales aprobadas por Cristian en cada bloque.
+- `/checklist-precommit` sobre la rama contra `main` y texto del PR en `~/projects/srv-ui-comparacion/pr-ui.md` (fuera del repo).
+- Corregido el hallazgo medio: `loadReview()` en `ordenes/show.js` usa `silent: true`; si falla, el indicador queda en "—" sin mostrar el mensaje remoto como HTML. Bajos aceptados.
+- Pendiente: commit de la documentación, PR y revisión del Tech Lead.
+
 ## 2026-12-17 17:50 (America/Mexico_City) · B · Rediseño visual, bloque 4: catálogos de servicio
 - Solo presentación: sin cambios de backend, endpoints, payloads ni de la carga, `values()`, `save()` o `toggle()`.
 - Cambian `Srv_catalogos/index.php`, `partials/modales.php`, `catalogos/index.js` y `servicios.css` (solo se agregan reglas).

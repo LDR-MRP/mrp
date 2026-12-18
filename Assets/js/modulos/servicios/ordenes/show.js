@@ -328,7 +328,7 @@ const SrvOrdenShow = {
         const allowed = typeof MODS !== 'undefined' && ['r', 'u'].every(permission => Sys_Core.Auth.hasPermissions(MODS.SRV_AGENDA, permission));
         $('#ot-ind-tramos').toggleClass('d-none', !allowed);
         if (!allowed) return;
-        Sys_Core.Net.get({url: `${Sys_Core.Config.baseUrl}/api/v1/service-schedule/segments/review`, onSuccess: res => {
+        Sys_Core.Net.get({url: `${Sys_Core.Config.baseUrl}/api/v1/service-schedule/segments/review`, silent: true, onSuccess: res => {
             const total = (res.data || []).filter(row => Number(row.idorden) === this.id).length;
             $('#ot-tramos').text(total).toggleClass('srv-aviso-peligro', total > 0);
         }});
