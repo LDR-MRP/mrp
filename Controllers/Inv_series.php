@@ -4,7 +4,9 @@ class Inv_series extends Controllers
     public function __construct()
     {
         parent::__construct();
-        session_start();
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
         //session_regenerate_id(true);
         if (empty($_SESSION['login'])) {
             header('Location: ' . base_url() . '/login');
@@ -565,12 +567,11 @@ class Inv_series extends Controllers
                     MAX(mv.modelo) AS modelo_vin,
                     MAX(i.descripcion) AS producto,
                     COUNT(*) AS total,
-                    SUM(va.id_asociacion IS NOT NULL) AS asociados,
+                    SUM(s.numero_motor IS NOT NULL AND s.numero_motor <> '') AS asociados,
                     MAX(s.fecha) AS fecha
              FROM wms_numeros_series s
              INNER JOIN wms_inventario i ON i.idinventario = s.inventarioid
              LEFT JOIN cat_modelos_vin mv ON mv.id_cat_modelo_vin = s.id_cat_modelo_vin
-             LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
              WHERE s.estado != 0
              GROUP BY s.referencia
              ORDER BY MAX(s.fecha) DESC"
@@ -606,14 +607,14 @@ class Inv_series extends Controllers
                 $params = $refs;
             }
             if ($soloPendientes) {
-                $where .= " AND va.id_asociacion IS NULL";
+                $where .= " AND (s.numero_motor IS NULL OR s.numero_motor = '')";
             }
             $pendientes = $this->model->select_all(
                 "SELECT s.numero_serie, s.referencia, i.descripcion AS producto,
-                        va.numero_motor, va.vin_origen, va.color
+                        s.numero_motor, s.vin_origen, vcol.nombre AS color
                  FROM wms_numeros_series s
                  INNER JOIN wms_inventario i ON i.idinventario = s.inventarioid
-                 LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
+                 LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = s.idcolor
                  WHERE $where
                  ORDER BY s.referencia, RIGHT(s.numero_serie, 6), s.numero_serie",
                 $params
@@ -637,7 +638,7 @@ class Inv_series extends Controllers
             '2. VIN: número VIN generado en el sistema (17 caracteres). Debe existir en Generar VIN.',
             '3. NUMERO_MOTOR: número de motor de la unidad (hasta 30 caracteres; letras, números, espacio, guion, diagonal y punto).',
             '4. VIN_ORIGEN: VIN del fabricante (17 caracteres, sin las letras I, O ni Q).',
-            '5. COLOR: color de la unidad (opcional, ej. Blanco, Negro, Rojo). Si lo dejas vacío se conserva el color que ya tenga.',
+            '5. COLOR: color de la unidad (opcional). Debe existir en el catálogo de colores de unidad (ej. Blanco, Negro, Rojo). Si lo dejas vacío se conserva el color que ya tenga.',
             '6. Un número de motor y un VIN de origen solo pueden estar asociados a un VIN generado.',
             '7. Si el VIN ya tenía asociación y los datos son distintos, se ACTUALIZA y el cambio queda en el historial.',
             '8. Las filas con NUMERO_MOTOR y VIN_ORIGEN vacíos se ignoran. Los VIN que ya tenían asociación vienen llenos: si no los cambias, se quedan igual.',

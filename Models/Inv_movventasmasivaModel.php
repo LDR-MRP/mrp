@@ -13,6 +13,10 @@
  *  - Devolver/cancelar deja la facturación en 0. Si ya hubo salida, además
  *    se registra la entrada "Devol. de venta".
  *
+ * wms_numeros_series.estatus_comercial (1 = Disponible, 2 = Facturado) refleja
+ * si el VIN tiene facturación vigente: lo pone en 2 registrarFacturacion() y
+ * lo regresa a 1 cancelarFacturacion().
+ *
  * El layout trae los VINs (1 Disponible, 2 Tatuado) de los almacenes
  * marcados como facturables (wms_almacenes.facturable = 1) y todos los VINs
  * con facturación vigente.
@@ -32,8 +36,8 @@ class Inv_movventasmasivaModel extends Mysql
                        ON f.id_numeros_serie = ns.id_numeros_serie AND f.estatus IN (1, 2)
                 LEFT JOIN wms_movimientos_inventario mv ON mv.idmovinventario = f.idmov_venta";
 
-    /** Estatus que ve el usuario: Facturado si tiene facturación vigente; si no, el físico. */
-    private const ESTADO_SQL = "CASE WHEN f.idfacturacion IS NOT NULL OR ns.estado = '3' THEN '3' ELSE ns.estado END";
+    /** Estatus que ve el usuario: Facturado si su estatus comercial es 2; si no, el físico. */
+    private const ESTADO_SQL = "CASE WHEN ns.estatus_comercial = 2 THEN '3' ELSE ns.estado END";
 
     /** Histórico del layout: VINs de almacenes facturables + VINs con facturación vigente. */
     public function selectVinesLayout(): array
@@ -45,15 +49,14 @@ class Inv_movventasmasivaModel extends Mysql
                        i.descripcion,
                        COALESCE(a.descripcion, '') AS almacen,
                        " . self::PLANTA_SQL . " AS planta,
-                       COALESCE(va.numero_motor, '') AS numero_motor,
+                       COALESCE(ns.numero_motor, '') AS numero_motor,
                        COALESCE(f.distribuidor, '') AS distribuidor,
                        COALESCE(f.factura, '') AS factura,
                        COALESCE(DATE_FORMAT(f.fecha_factura, '%Y-%m-%d'), '') AS fecha_venta
                 FROM wms_numeros_series ns
                 INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
                 LEFT JOIN wms_almacenes a  ON a.idalmacen = ns.almacenid
-                LEFT JOIN mrp_planta pl    ON pl.idplanta = a.plantaid
-                LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie"
+                LEFT JOIN mrp_planta pl    ON pl.idplanta = a.plantaid"
                 . self::JOIN_FACT . "
                 WHERE i.tipo_elemento = 'P'
                   AND (f.idfacturacion IS NOT NULL
@@ -83,7 +86,7 @@ class Inv_movventasmasivaModel extends Mysql
                         i.tipo_elemento,
                         COALESCE(a.descripcion, '') AS almacen,
                         COALESCE(a.facturable, 0) AS almacen_facturable,
-                        COALESCE(va.numero_motor, '') AS numero_motor,
+                        COALESCE(ns.numero_motor, '') AS numero_motor,
                         f.idfacturacion,
                         COALESCE(f.distribuidor, '') AS distribuidor,
                         COALESCE(f.factura, '') AS factura,
@@ -93,8 +96,7 @@ class Inv_movventasmasivaModel extends Mysql
                           WHERE sc.idmovinventario = f.idmov_venta) AS vines_en_venta
                  FROM wms_numeros_series ns
                  INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
-                 LEFT JOIN wms_almacenes a  ON a.idalmacen = ns.almacenid
-                 LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie"
+                 LEFT JOIN wms_almacenes a  ON a.idalmacen = ns.almacenid"
                  . self::JOIN_FACT . "
                  WHERE ns.estado <> '0'
                    AND ns.numero_serie IN ($ph)",
@@ -174,12 +176,16 @@ class Inv_movventasmasivaModel extends Mysql
         $pdo->beginTransaction();
         try {
             $vin = $this->select(
-                "SELECT id_numeros_serie, numero_serie, estado FROM wms_numeros_series WHERE id_numeros_serie = ? FOR UPDATE",
+                "SELECT id_numeros_serie, numero_serie, estado, estatus_comercial FROM wms_numeros_series WHERE id_numeros_serie = ? FOR UPDATE",
                 [(int) $bd['id_numeros_serie']]
             );
             if (!$vin || !in_array((string) $vin['estado'], ['1', '2'], true)) {
                 $pdo->rollBack();
                 return 'El VIN ya no está Disponible ni Tatuado (pudo cambiar desde que se descargó el layout)';
+            }
+            if ((int) $vin['estatus_comercial'] === 2) {
+                $pdo->rollBack();
+                return 'El VIN ya está facturado (estatus comercial Facturado)';
             }
             $vigente = $this->select(
                 "SELECT idfacturacion, factura FROM wms_vin_facturacion
@@ -223,6 +229,10 @@ class Inv_movventasmasivaModel extends Mysql
                  VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), 1, 'MASIVO', ?)",
                 [(int) $vin['id_numeros_serie'], $vin['numero_serie'], $idClienteResuelto, $idPedidoVin, $idPedidoDetVin,
                  mb_substr($distribuidor, 0, 200), mb_substr($factura, 0, 50), $usuarioid]
+            );
+            $this->update(
+                "UPDATE wms_numeros_series SET estatus_comercial = 2 WHERE id_numeros_serie = ?",
+                [(int) $vin['id_numeros_serie']]
             );
 
             (new Inv_vin_historialModel())->registrar([
@@ -335,6 +345,10 @@ class Inv_movventasmasivaModel extends Mysql
         if ($n !== 1) {
             throw new \RuntimeException('La facturación del VIN ya no está vigente');
         }
+        $this->update(
+            "UPDATE wms_numeros_series SET estatus_comercial = 1 WHERE id_numeros_serie = ?",
+            [(int) $bd['id_numeros_serie']]
+        );
         (new Inv_vin_historialModel())->registrar([
             'id_numeros_serie' => $bd['id_numeros_serie'],
             'numero_serie' => $bd['numero_serie'],
@@ -361,7 +375,7 @@ class Inv_movventasmasivaModel extends Mysql
                i.cve_articulo,
                i.descripcion,
                i.ultimo_costo,
-               COALESCE(va.numero_motor, '') AS numero_motor,
+               COALESCE(ns.numero_motor, '') AS numero_motor,
                f.idfacturacion,
                f.estatus AS estatus_fact,
                f.idmov_venta,
@@ -377,7 +391,6 @@ class Inv_movventasmasivaModel extends Mysql
         FROM wms_vin_facturacion f
         INNER JOIN wms_numeros_series ns ON ns.id_numeros_serie = f.id_numeros_serie
         INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
-        LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie
         LEFT JOIN wms_movimientos_inventario m ON m.idmovinventario = f.idmov_venta
         LEFT JOIN wms_almacenes a ON a.idalmacen = COALESCE(f.almacenid_salida, ns.almacenid)
         LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
@@ -434,12 +447,10 @@ class Inv_movventasmasivaModel extends Mysql
     public function selectResumen(): array
     {
         $row = $this->select(
-            "SELECT SUM(ns.estado = '1' AND f.idfacturacion IS NULL) AS disponibles,
-                    SUM(ns.estado = '2' AND f.idfacturacion IS NULL) AS tatuadas
+            "SELECT SUM(ns.estado = '1' AND ns.estatus_comercial = 1) AS disponibles,
+                    SUM(ns.estado = '2' AND ns.estatus_comercial = 1) AS tatuadas
              FROM wms_numeros_series ns
              INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
-             LEFT JOIN wms_vin_facturacion f
-                    ON f.id_numeros_serie = ns.id_numeros_serie AND f.estatus IN (1, 2)
              WHERE ns.estado IN ('1', '2')
                AND i.tipo_elemento = 'P'"
         ) ?: [];

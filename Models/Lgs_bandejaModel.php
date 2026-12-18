@@ -877,7 +877,7 @@ class Lgs_bandejaModel extends Mysql {
         if ($this->tableExists('wms_numeros_series') && $this->tableExists('wms_inventario')) {
             $hasFact     = $this->tableExists('wms_vin_facturacion');
             $hasCobranza = $hasFact && $this->tableExists('vta_cobranza_unidades');
-            $hasAsoc     = $this->tableExists('wms_vin_asociaciones');
+            $hasAsoc     = true; // motor y color viven en wms_numeros_series (antes wms_vin_asociaciones)
             $hasAnio     = $this->tableExists('cat_anio_vin');
             $hasAlmacen  = $this->tableExists('wms_almacenes');
             $hasPlanta   = $this->tableExists('mrp_planta');
@@ -917,7 +917,7 @@ class Lgs_bandejaModel extends Mysql {
             $joinAlmacen = $hasAlmacen ? "LEFT JOIN wms_almacenes a ON a.idalmacen = ns.almacenid" : "";
             $joinPlanta  = ($hasAlmacen && $hasPlanta) ? "LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid" : "";
             $joinAnio    = $hasAnio ? "LEFT JOIN cat_anio_vin an ON an.codigo = SUBSTRING(ns.numero_serie, 10, 1) COLLATE utf8mb4_general_ci" : "";
-            $joinAsoc    = $hasAsoc ? "LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie" : "";
+            $joinAsoc    = $hasAsoc ? "LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = ns.idcolor" : "";
 
             $joinSub = "";
             $modeloExpr = "COALESCE(NULLIF(TRIM(i.descripcion), ''), 'Unidad PT')";
@@ -983,11 +983,11 @@ class Lgs_bandejaModel extends Mysql {
                             ns.id_numeros_serie,
                             ns.numero_serie AS vin,
                             COALESCE(NULLIF(TRIM(ns.referencia), ''), RIGHT(ns.numero_serie, 6)) AS num_serie,
-                            " . ($hasAsoc ? "COALESCE(va.numero_motor, '')" : "''") . " AS numero_motor,
+                            " . ($hasAsoc ? "COALESCE(ns.numero_motor, '')" : "''") . " AS numero_motor,
                             COALESCE(i.cve_articulo, '') AS sku,
                             {$modeloExpr} AS modelo,
                             {$subExpr} AS sublinea,
-                            " . ($hasAsoc ? "COALESCE(NULLIF(TRIM(va.color), ''), 'Sin color')" : "'Sin color'") . " AS color,
+                            " . ($hasAsoc ? "COALESCE(NULLIF(TRIM(vcol.nombre), ''), 'Sin color')" : "'Sin color'") . " AS color,
                             " . ($hasAnio ? "COALESCE(an.anio, '')" : "''") . " AS anio,
                             {$idPlantaExpr} AS id_planta,
                             {$plantaClaveExpr} AS planta_clave,

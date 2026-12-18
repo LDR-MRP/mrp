@@ -61,7 +61,7 @@ class Inv_unidadesModel extends Mysql
         $disponibles = $conDisponibles ? " OR (ns.estado = '1' AND a.idalmacen IS NOT NULL)" : '';
         $sql = "SELECT ns.id_numeros_serie,
                        ns.numero_serie,
-                       NULLIF(TRIM(va.color), '') AS color,
+                       NULLIF(TRIM(vcol.nombre), '') AS color,
                        ns.inventarioid,
                        i.cve_articulo,
                        i.descripcion,
@@ -76,15 +76,15 @@ class Inv_unidadesModel extends Mysql
                        ns.estado,
                        an.anio,
                        ns.referencia,
-                       va.numero_motor,
-                       va.vin_origen,
+                       ns.numero_motor,
+                       ns.vin_origen,
                        DATE_FORMAT(ns.fecha, '%Y-%m-%d') AS fecha
                 FROM wms_numeros_series ns
                 INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
                 LEFT JOIN wms_almacenes a  ON a.idalmacen = ns.almacenid
                 LEFT JOIN mrp_planta pl    ON pl.idplanta = a.plantaid
                 LEFT JOIN cat_anio_vin an  ON an.codigo = SUBSTRING(ns.numero_serie, 10, 1) COLLATE utf8mb4_general_ci
-                LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie
+                LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = ns.idcolor
                 LEFT JOIN (SELECT id_inventario, MIN(id_sublineaproducto) AS idsub
                            FROM ing_modelo_configuracion
                            WHERE deleted_at IS NULL AND id_inventario IS NOT NULL
@@ -283,7 +283,7 @@ class Inv_unidadesModel extends Mysql
                        i.cve_articulo,
                        i.descripcion,
                        an.anio,
-                       NULLIF(TRIM(va.color), '') AS color,
+                       NULLIF(TRIM(vcol.nombre), '') AS color,
                        COALESCE(sl.cve_sublinea_producto, 'SIN SUBLINEA') AS sublinea,
                        COALESCE(cs.descripcion, CASE WHEN f.idfacturacion IS NOT NULL THEN 'Ventas' END) AS tipo_salida,
                        COALESCE(CASE WHEN TRIM(f.distribuidor) LIKE '=%' THEN NULL ELSE NULLIF(TRIM(f.distribuidor), '') END,
@@ -301,7 +301,7 @@ class Inv_unidadesModel extends Mysql
                        FROM wms_numeros_series ns
                        INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
                        LEFT JOIN cat_anio_vin an ON an.codigo = SUBSTRING(ns.numero_serie, 10, 1) COLLATE utf8mb4_general_ci
-                       LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie
+                       LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = ns.idcolor
                        LEFT JOIN (SELECT id_inventario, MIN(id_sublineaproducto) AS idsub
                            FROM ing_modelo_configuracion
                            WHERE deleted_at IS NULL AND id_inventario IS NOT NULL

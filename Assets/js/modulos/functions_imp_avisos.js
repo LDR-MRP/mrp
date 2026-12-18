@@ -101,13 +101,23 @@
 
   /* ---------------- Listado ---------------- */
   function cargar() {
-    return getJSON(base_url + "/Imp_contenedores/getAvisos")
-      .then((data) => {
-        AV.lista = Array.isArray(data) ? data : [];
+    return fetch(base_url + "/Imp_contenedores/getAvisos")
+      .then((r) => r.text())
+      .then((txt) => {
+        let data;
+        try {
+          data = JSON.parse(txt);
+        } catch (e) {
+          throw new Error(txt.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 400) || "Respuesta vacía del servidor");
+        }
+        if (!Array.isArray(data)) throw new Error((data && data.msg) || "Respuesta inesperada del servidor");
+        AV.lista = data;
         render();
       })
-      .catch(() => {
-        $("avTabla").innerHTML = `<tr><td colspan="9" class="text-center text-danger py-4">No se pudieron cargar los avisos de llegada. ¿Ya se corrió la migración de avisos?</td></tr>`;
+      .catch((err) => {
+        console.error("getAvisos:", err);
+        $("avTabla").innerHTML = `<tr><td colspan="9" class="text-center text-danger py-4">
+          No se pudieron cargar los avisos de llegada.<div class="small text-muted mt-1">${h(err.message || err)}</div></td></tr>`;
       });
   }
 

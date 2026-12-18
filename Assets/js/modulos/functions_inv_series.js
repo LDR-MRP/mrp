@@ -702,7 +702,7 @@ document.addEventListener("DOMContentLoaded", function () {
   /* ================================================================
    * ASOCIACIÓN: número de motor + VIN de origen
    * Flujo con lector: VIN [Enter] → motor [Enter] → VIN origen [Enter] → color [Enter] = guardar
-   * (el color es opcional: Enter con el color vacío también guarda)
+   * (el color es opcional y se elige del catálogo de colores de unidad; Enter en el color guarda)
    * ============================================================== */
   const asoc = {
     modal: byId("modalAsociarVin") ? new bootstrap.Modal(byId("modalAsociarVin")) : null,
@@ -780,8 +780,8 @@ document.addEventListener("DOMContentLoaded", function () {
         asoc.id.value = d.id_numeros_serie;
         asoc.motor.value = d.numero_motor || "";
         asoc.origen.value = esImportada ? d.numero_serie : d.vin_origen || "";
-        asoc.color.value = d.color || "";
-        const estadoAsoc = d.id_asociacion
+        asocSetColor(d.color || "");
+        const estadoAsoc = d.numero_motor
           ? `<span class="badge bg-success-subtle text-success">Ya asociado · se editará</span>`
           : `<span class="badge bg-warning-subtle text-warning">Sin asociar</span>`;
         asoc.info.innerHTML = `
@@ -801,7 +801,7 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   }
 
-  // Sugerencias de color: los ya capturados (evita "Blanco" / "Blanca" / "BLANCO")
+  // Color: select con el catálogo de colores de unidad (wms_colores_unidad, activos)
   let coloresCargados = false;
   function cargarColores() {
     if (coloresCargados) return;
@@ -809,9 +809,22 @@ document.addEventListener("DOMContentLoaded", function () {
     fetch(base_url + "/Inv_series/getColores")
       .then((r) => r.json())
       .then((lista) => {
-        byId("asocColores").innerHTML = (lista || []).map((c) => `<option value="${escapeHtml(c)}">`).join("");
+        const actual = asoc.color.value;
+        asoc.color.innerHTML = '<option value="">Sin color</option>' +
+          (lista || []).map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+        asocSetColor(actual);
       })
       .catch(() => (coloresCargados = false));
+  }
+
+  // Selecciona el color; si el VIN trae uno que ya no está activo en el catálogo, se muestra igual
+  function asocSetColor(nombre) {
+    if (nombre && ![...asoc.color.options].some((o) => o.value === nombre)) {
+      const op = new Option(nombre + " (inactivo)", nombre);
+      op.dataset.inactivo = "1"; // al guardar se manda vacío = conservar el que ya tiene
+      asoc.color.add(op);
+    }
+    asoc.color.value = nombre || "";
   }
 
   function abrirAsociar(vin) {
@@ -860,7 +873,7 @@ document.addEventListener("DOMContentLoaded", function () {
       asocValidar();
     });
     asoc.origen.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); asoc.color.focus(); asoc.color.select(); }
+      if (e.key === "Enter") { e.preventDefault(); asoc.color.focus(); }
     });
     asoc.color.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); if (!asoc.guardar.disabled) asoc.guardar.click(); }
@@ -873,7 +886,8 @@ document.addEventListener("DOMContentLoaded", function () {
       fd.append("id_numeros_serie", asoc.id.value);
       fd.append("numero_motor", asoc.motor.value);
       fd.append("vin_origen", asoc.origen.value);
-      fd.append("color", asoc.color.value);
+      const opColor = asoc.color.selectedOptions[0];
+      fd.append("color", opColor && opColor.dataset.inactivo ? "" : asoc.color.value);
 
       const btn = this;
       const txt = btn.innerHTML;

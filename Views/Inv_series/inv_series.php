@@ -559,8 +559,9 @@
                             <span class="asoc-num">4</span>
                             <div class="flex-grow-1">
                                 <label class="form-label" for="asoc_color">Color <span class="text-muted fw-normal fs-12">(opcional)</span></label>
-                                <input type="text" class="form-control" id="asoc_color" maxlength="30" list="asocColores" placeholder="Ej. Blanco" disabled>
-                                <datalist id="asocColores"></datalist>
+                                <select class="form-select" id="asoc_color" disabled>
+                                    <option value="">Sin color</option>
+                                </select>
                             </div>
                         </div>
                     </div>

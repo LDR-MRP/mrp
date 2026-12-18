@@ -1452,7 +1452,7 @@ public function selectBitacoraPedido(int $idpedido): array
         $whereSearch = '';
         $busq = trim($busqueda);
         if ($busq !== '') {
-            $whereSearch = " AND (ns.numero_serie LIKE ? OR va.numero_motor LIKE ? OR a.descripcion LIKE ?) ";
+            $whereSearch = " AND (ns.numero_serie LIKE ? OR ns.numero_motor LIKE ? OR a.descripcion LIKE ?) ";
             $like = '%' . $busq . '%';
             $params[] = $like;
             $params[] = $like;
@@ -1471,7 +1471,7 @@ public function selectBitacoraPedido(int $idpedido): array
                 a.cve_almacen,
                 a.descripcion AS almacen,
                 COALESCE(pl.nombre_planta, '') AS planta,
-                COALESCE(va.numero_motor, '') AS numero_motor,
+                COALESCE(ns.numero_motor, '') AS numero_motor,
                 COALESCE(f.factura, '') AS factura,
                 COALESCE(f.distribuidor, '') AS distribuidor,
                 c.estatus_pago
@@ -1479,7 +1479,6 @@ public function selectBitacoraPedido(int $idpedido): array
             INNER JOIN wms_almacenes a ON a.idalmacen = ns.almacenid
             INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
             LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
-            LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie
             LEFT JOIN wms_vin_facturacion f ON f.id_numeros_serie = ns.id_numeros_serie AND f.estatus IN (1, 2)
             LEFT JOIN vta_cobranza_unidades c ON c.id_numeros_serie = ns.id_numeros_serie
                 AND (c.idfacturacion = f.idfacturacion OR f.idfacturacion IS NULL)

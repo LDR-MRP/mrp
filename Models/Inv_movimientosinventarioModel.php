@@ -213,10 +213,10 @@ class Inv_movimientosinventarioModel extends Mysql
         return $this->select_all("
         SELECT ns.id_numeros_serie,
                ns.numero_serie,
-               NULLIF(TRIM(va.color), '') AS color,
-               va.numero_motor
+               NULLIF(TRIM(vcol.nombre), '') AS color,
+               ns.numero_motor
         FROM wms_numeros_series ns
-        LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie
+        LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = ns.idcolor
         WHERE ns.inventarioid = ?
           AND ns.almacenid = ?
           AND ns.estado IN ('1', '2')

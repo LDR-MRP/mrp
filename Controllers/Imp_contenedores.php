@@ -20,7 +20,9 @@ class Imp_contenedores extends Controllers
     public function __construct()
     {
         parent::__construct();
-        session_start();
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
         if (empty($_SESSION['login'])) {
             header('Location: ' . base_url() . '/login');
             die();
@@ -249,9 +251,9 @@ class Imp_contenedores extends Controllers
             $this->responder(false, "Primero registra la apertura del contenedor (etapa 1).");
         }
         // VIN origen (módulo de VIN, no campo abierto; fuera los tatuados) y producto de la pieza
-        $idAsoc = intval($_POST['id_asociacion'] ?? 0);
-        $mismoVin = intval($cont['id_asociacion'] ?? 0) === $idAsoc && $idAsoc > 0;
-        $asoc = $this->model->getVinOrigen($idAsoc, !$mismoVin);
+        $idSerie = intval($_POST['id_numeros_serie'] ?? 0);
+        $mismoVin = intval($cont['id_numeros_serie'] ?? 0) === $idSerie && $idSerie > 0;
+        $asoc = $this->model->getVinOrigen($idSerie, !$mismoVin);
         if (empty($asoc)) {
             $this->responder(false, "Selecciona el VIN origen de la lista. Debe estar asociado en el módulo de VIN y no estar tatuado.");
         }
@@ -282,7 +284,7 @@ class Imp_contenedores extends Controllers
         $pdo = $this->model->getConexion();
         try {
             $pdo->beginTransaction();
-            $this->model->updateVinContenedor($id, $vin, intval($asoc['id_asociacion']));
+            $this->model->updateVinContenedor($id, $vin, intval($asoc['id_numeros_serie']));
             $this->model->upsertComponente($id, $componente, $producto['idinventario'], $producto['cve_articulo'], $vin);
             $det = $this->model->getComponente($id, $componente);
             if (empty($det)) throw new RuntimeException("No se pudo registrar la pieza.");
@@ -482,7 +484,12 @@ class Imp_contenedores extends Controllers
     public function getAvisos()
     {
         $this->requierePermiso('r');
-        $this->json($this->model->selectAvisos());
+        try {
+            $this->json($this->model->selectAvisos());
+        } catch (Throwable $e) {
+            error_log("Imp_contenedores::getAvisos " . $e->getMessage());
+            $this->json(['status' => false, 'msg' => 'Error de base de datos: ' . $e->getMessage()]);
+        }
     }
 
     public function getAviso($id)
