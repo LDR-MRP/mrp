@@ -1,6 +1,6 @@
 # Módulo de Servicios — OT por VIN
 
-Responsable: Cristian Leos · Requerimiento: "Órdenes de Servicio" v1.0 (10-dic-2026) · Estado: MVP2 (catálogos configurables) integrado en `main`; MVP3 (operación del taller) en desarrollo (17-dic-2026)
+Responsable: Cristian Leos · Requerimiento: "Órdenes de Servicio" v1.0 (10-dic-2026) · Estado: MVP1 a MVP3 integrados en `main`; rediseño visual en `feature/servicios-ui` (17-dic-2026)
 
 Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica o cualquier tipo dado de alta en Catálogos): apertura, inspección inicial, presupuesto, autorización, ejecución en taller, trabajo adicional, calidad con PDI, cierre o cancelación.
 
@@ -49,6 +49,10 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 - La cancelación exige motivo (mínimo 10 caracteres) y queda en el historial.
 - Todo cambio de estatus queda en `srv_tra_historial` y en `log_audit`.
 
+## Interfaz
+- Rediseño visual (17-dic-2026, rama `feature/servicios-ui`): solo presentación. No cambia el contrato de la API, los estatus ni las acciones, las rutas, los permisos ni la base de datos; no hay migraciones ni constantes nuevas.
+- Estilos en `Assets/css/modulos/servicios/servicios.css`, cargado desde cada vista del módulo; los archivos compartidos de la plantilla no se tocan. Clases y colores en `guia-visual.md`.
+
 ## Tablas (scripts `srv_001_ddl.sql`, `srv_003_catalogos.sql` y `srv_005_agenda.sql` de `migrations/`)
 | Tabla | Uso |
 | --- | --- |
@@ -81,7 +85,7 @@ Preguntas para Carlos (detalle en `habilitacion.md`): si staging se despliega au
 ## Documentos
 - Habilitar en un ambiente: `habilitacion.md`
 - API de las OT: `contrato-api.md` · API de catálogos y escenarios CAT: `contrato-catalogos.md` · API de agenda y bandeja: `contrato-taller.md`
-- Estatus, acciones y permisos: `estados.md` · Pruebas: `guion-pruebas.md`
+- Estatus, acciones y permisos: `estados.md` · Pruebas: `guion-pruebas.md` · Estilos: `guia-visual.md`
 - Arquitectura: https://claude.ai/artifact/7VfTfXU8tedvEAiWA84cT6
 - Proceso y espejo técnico: https://miro.com/app/board/uXjVECgYCGk=/
 - Plan y backlog: https://docs.google.com/spreadsheets/d/1FXr1YZjqiYfdjhZuW7_MFeXGCKxKR7qudnCKbdxYMAM/edit

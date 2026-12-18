@@ -8,6 +8,46 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-17 17:58 (America/Mexico_City) · B · Rediseño visual, bloque 5: cierre
+- Nueva `guia-visual.md` (colores, tipografía, chips, botones, tarjetas, tablas, pestañas, avance, indicadores y cómo cargar `servicios.css`). README: sección Interfaz y estado.
+- El rediseño (bloques 1 a 5) es solo de presentación: sin cambios de contrato, estatus, acciones, rutas, permisos ni base de datos; sin migraciones ni constantes nuevas; sin tocar archivos compartidos.
+- Las capturas de la API antes y después de cada bloque salieron idénticas; pruebas manuales aprobadas por Cristian en cada bloque.
+- `/checklist-precommit` sobre la rama contra `main` y texto del PR en `~/projects/srv-ui-comparacion/pr-ui.md` (fuera del repo).
+- Corregido el hallazgo medio: `loadReview()` en `ordenes/show.js` usa `silent: true`; si falla, el indicador queda en "—" sin mostrar el mensaje remoto como HTML. Bajos aceptados.
+- Pendiente: commit de la documentación, PR y revisión del Tech Lead.
+
+## 2026-12-17 17:50 (America/Mexico_City) · B · Rediseño visual, bloque 4: catálogos de servicio
+- Solo presentación: sin cambios de backend, endpoints, payloads ni de la carga, `values()`, `save()` o `toggle()`.
+- Cambian `Srv_catalogos/index.php`, `partials/modales.php`, `catalogos/index.js` y `servicios.css` (solo se agregan reglas).
+- Barra con ruta, tarjetas `srv-card`, pestañas con subrayado, tablas `srv-tabla`, chips (Disponible, Falta checklist, Inactivo, Activo) y botones `srv-`; modal de campo con opciones en `srv-item`.
+- Cambios visibles aprobados: tipo seleccionado en azul claro (conserva `active` y `aria-current`); Reactivar secundario; encabezados `h2`/`h3`.
+- Verificación: `node --check`, `php -l`, siete suites en verde; nueva prueba de catálogos en Chromium (12/12 antes del cambio, 13/13 después, a 390 y 1440 px) y bloques 1 a 3 sin cambios.
+- Pendiente: captura "después", comparación y pruebas manuales. Siguiente: bloque 5 (cierre).
+
+## 2026-12-17 17:44 (America/Mexico_City) · B · Rediseño visual, bloque 3: agenda del taller y bandeja del técnico
+- Solo presentación: sin cambios de backend, endpoints, payloads ni de la lógica de FullCalendar.
+- Cambian `Srv_agenda/index.php`, `partials/modales.php`, `Srv_bandeja/index.php`, `agenda/index.js`, `bandeja/index.js` y `servicios.css`.
+- Agenda: barra con ruta, pestañas con subrayado, eventos en colores suaves (programada, empalme, terminada; misma regla), leyenda, tarjetas y chips `srv-`. Los botones del calendario conservan el estilo de la plantilla (usa `!important`); solo se ajusta su tamaño.
+- Bandeja: tarjetas `srv-card`, chips como en el detalle, botones de 48 px; Pausar y En proceso con contorno; Terminar en verde (#0a6b5d sobre #e3f4f1, 5.6:1) y separado 16 px. Sin ruta para ahorrar espacio.
+- Verificación: `node --check`, `php -l`, siete suites en verde; Chromium a 390 y 1440 px: agenda 33, bandeja 23, y bloques 1 y 2 sin cambios (55).
+- Pendiente: captura "después", comparación y pruebas manuales. Siguiente: bloque 4 (catálogos).
+
+## 2026-12-17 17:36 (America/Mexico_City) · B · Rediseño visual, bloque 2: bandeja de OT, consulta por VIN y Nueva OT
+- Solo presentación: sin cambios de backend, rutas, endpoints, permisos, consultas ni payloads.
+- Cambian `Srv_ordenes/index.php`, `create.php`, `vin.php`, `ordenes/index.js`, `create.js`, `vin.js` y `servicios.css`: barra de título con ruta, indicadores con sus iconos, filtros y tablas `srv-`, chips de tipo y estatus, VIN en monoespaciada y tarjetas `srv-card`.
+- Cambios visibles aprobados: aviso de vencimiento en la bandeja (no en finalizadas ni canceladas); último elemento de la ruta sin enlace; "—" en vez de "Sin dato"; aviso de OT abiertas con `srv-aviso-curso` por contraste.
+- Los chips de la bandeja se arman con `.text()` y se pasan a DataTables como HTML ya escapado.
+- Verificación: `node --check`, `php -l`, siete suites en verde y 55 comprobaciones en Chromium (filtros, Limpiar, payload de Nueva OT, XSS, detalle del bloque 1).
+- `capturar.sh` (fuera del repo) agrega `service-orders/catalogs` y `by-vin/{vin}`. Pendiente: captura "después", comparación y pruebas manuales (Responsive de DataTables solo carga por CDN). Siguiente: bloque 3.
+
+## 2026-12-17 17:25 (America/Mexico_City) · B · Rediseño visual, bloque 1: detalle de la OT
+- Rama `feature/servicios-ui`. Solo presentación: sin cambios de backend, rutas, endpoints, permisos ni flujo.
+- Nuevo `Assets/css/modulos/servicios/servicios.css` (clases `srv-`, botón principal #1b74a8, texto tenue #5f666d), cargado con `<link>` desde la vista.
+- Cambian `Srv_ordenes/show.php`, sus siete parciales y `ordenes/show.js` (solo dibujo): ruta, chips, barra de avance, 4 indicadores, pestañas subrayadas, tarjetas de actividad con bloque "Capturar" en `en_proceso`, materiales en tabla y columna lateral.
+- Cambios visibles aprobados: adicional no ejecutable en solo lectura; "—" en vez de "Sin dato"; historial con etiquetas y fechas dd/mm/aaaa; tramos por revisar solo con `SRV_AGENDA` r y u (endpoint existente).
+- Verificación: `node --check`, `php -l`, siete suites en verde y 36 comprobaciones en Chromium (payloads, XSS, permisos, 1440/768/390 px).
+- Pendiente: captura "después" y comparación de la API (Cristian); pruebas manuales. Siguiente: bloque 2.
+
 ## 2026-12-17 16:05 (America/Mexico_City) · A y B · Se revierte D33 y se cancela D34
 - D33 (inspección inicial sin checklist) se aplicó y se revirtió el mismo día. La inspección vuelve a exigir el checklist completo y al menos una foto.
 - `show.js` y la documentación de D33 habían entrado en `b3cc6f1c` y `06c7bb7a`; se corrigen en el commit de la reversión. Servidor, vista y pruebas nunca tuvieron commit.

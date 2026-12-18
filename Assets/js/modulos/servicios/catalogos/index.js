@@ -96,16 +96,16 @@ const SrvCatalogos = {
         return Sys_Core.Auth.hasPermissions(MODS.SRV_CATALOGOS, permission);
     },
     badge(type) {
-        const [text, color] = !type.activo ? ['Inactivo', 'secondary'] : type.disponible ? ['Disponible', 'success'] : ['Falta checklist', 'warning'];
-        return $('<span>', {class: `badge bg-${color}`, text});
+        const [text, chip] = !type.activo ? ['Inactivo', ''] : type.disponible ? ['Disponible', 'srv-chip-hecho'] : ['Falta checklist', 'srv-chip-curso'];
+        return $('<span>', {class: `srv-chip ${chip}`, text});
     },
     renderTypes() {
         const $list = $('#cat-tipos').empty();
         this.types.forEach(type => {
             const current = type.idtipo_servicio === this.selected;
             $list.append($('<button>', {type: 'button', class: `list-group-item list-group-item-action${current ? ' active' : ''}`, 'data-tipo': type.idtipo_servicio, 'aria-current': current ? 'true' : null}).append(
-                $('<span>', {class: 'd-flex justify-content-between gap-2'}).append($('<span>', {class: 'fw-bold', text: type.nombre}), this.badge(type)),
-                $('<small>', {text: `Campos: ${type.campos_activos} · Reactivos: ${type.reactivos_activos}`})
+                $('<span>', {class: 'd-flex justify-content-between align-items-start gap-2'}).append($('<span>', {class: 'fw-semibold srv-tipo-nombre', text: type.nombre}), this.badge(type)),
+                $('<small>', {class: 'srv-tenue', text: `Campos: ${type.campos_activos} · Reactivos: ${type.reactivos_activos}`})
             ));
         });
     },
@@ -129,22 +129,22 @@ const SrvCatalogos = {
         const rows = this.detail[this.sections[section].list];
         const $body = $(`#cat-${this.sections[section].list}`).empty();
         rows.forEach(row => {
-            const $row = $('<tr>', {class: row.activo ? '' : 'text-muted bg-light'});
+            const $row = $('<tr>', {class: row.activo ? '' : 'srv-fila-inactiva'});
             cells(row).forEach(text => $row.append($('<td>', {text})));
-            $row.append($('<td>').append($('<span>', {class: `badge bg-${row.activo ? 'success' : 'secondary'}`, text: row.activo ? 'Activo' : 'Inactivo'})),
+            $row.append($('<td>').append($('<span>', {class: `srv-chip ${row.activo ? 'srv-chip-hecho' : ''}`, text: row.activo ? 'Activo' : 'Inactivo'})),
                 $('<td>').append(this.detail.activo ? this.buttons(section, row) : '—'));
             $body.append($row);
         });
-        if (!rows.length) $body.append($('<tr>').append($('<td>', {colspan: columns, class: 'text-muted', text: 'Sin registros.'})));
+        if (!rows.length) $body.append($('<tr>').append($('<td>', {colspan: columns, class: 'srv-tenue', text: 'Sin registros.'})));
     },
     /** Botones según el permiso del usuario; el servidor vuelve a validarlo. */
     buttons(section, row) {
         const $buttons = [];
         if (row.activo && this.can('u')) {
-            $buttons.push($('<button>', {type: 'button', class: 'btn btn-sm btn-outline-primary me-1', text: 'Editar', 'data-editar': section}).data('row', row));
+            $buttons.push($('<button>', {type: 'button', class: 'btn btn-sm srv-btn me-1 mb-1', text: 'Editar', 'data-editar': section}).data('row', row));
         }
         if (this.can('d')) {
-            $buttons.push($('<button>', {type: 'button', class: `btn btn-sm btn-outline-${row.activo ? 'danger' : 'success'}`, text: row.activo ? 'Inactivar' : 'Reactivar', 'data-estado': section}).data('row', row));
+            $buttons.push($('<button>', {type: 'button', class: `btn btn-sm srv-btn mb-1${row.activo ? ' srv-btn-peligro' : ''}`, text: row.activo ? 'Inactivar' : 'Reactivar', 'data-estado': section}).data('row', row));
         }
         return $buttons;
     },
@@ -175,11 +175,11 @@ const SrvCatalogos = {
     },
     optionRow(option) {
         const active = option.activo !== false;
-        const button = (action, text, label, color) => $('<button>', {type: 'button', class: `btn btn-outline-${color}`, text, 'aria-label': label, title: label, 'data-opcion': action});
+        const button = (action, text, label, style = '') => $('<button>', {type: 'button', class: `btn srv-btn ${style}`, text, 'aria-label': label, title: label, 'data-opcion': action});
         const $row = $('<div>', {class: 'opcion input-group mb-2'}).data({id: option.idopcion ?? null});
         $row.append($('<input>', {type: 'text', class: 'form-control', maxlength: 150, required: active, disabled: !active, 'aria-label': 'Opción'}).val(option.etiqueta ?? ''));
-        if (active) $row.append(button('subir', '↑', 'Subir', 'secondary'), button('bajar', '↓', 'Bajar', 'secondary'), button('quitar', 'Quitar', 'Quitar opción', 'danger'));
-        else $row.append(button('reactivar', 'Reactivar', 'Reactivar opción', 'success'));
+        if (active) $row.append(button('subir', '↑', 'Subir'), button('bajar', '↓', 'Bajar'), button('quitar', 'Quitar', 'Quitar opción', 'srv-btn-peligro'));
+        else $row.append(button('reactivar', 'Reactivar', 'Reactivar opción'));
         return $row.appendTo(active ? '#opciones-activas' : '#opciones-inactivas');
     },
     optionAction($button) {

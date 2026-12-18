@@ -1,39 +1,95 @@
 <?php headerAdmin($data); ?>
-<div class="main-content bg-light"><div class="page-content"><div class="container-fluid">
+<link rel="stylesheet" href="<?= base_url(); ?>/Assets/css/modulos/servicios/servicios.css">
+<div class="main-content srv-modulo"><div class="page-content"><div class="container-fluid">
 <section id="srv-orden-detalle" data-idorden="<?= (int) $data['idorden']; ?>" aria-busy="true">
-    <div class="card border-0 shadow-sm mb-4"><div class="card-body">
+    <div class="srv-titulo d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h4>Detalle de la orden de servicio</h4>
+        <nav aria-label="Ruta"><ol class="breadcrumb">
+            <li class="breadcrumb-item">Servicios</li>
+            <li class="breadcrumb-item"><a href="<?= base_url(); ?>/srv_ordenes">Órdenes de servicio</a></li>
+            <li class="breadcrumb-item active" aria-current="page" id="ot-ruta">Detalle</li>
+        </ol></nav>
+    </div>
+    <div class="srv-card"><div class="srv-card-body">
         <div class="d-flex flex-wrap justify-content-between gap-3">
-            <h4 id="ot-folio">Detalle de OT</h4><a href="<?= base_url(); ?>/srv_ordenes">Órdenes de servicio</a>
+            <div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <h2 class="srv-folio" id="ot-folio">Detalle de OT</h2>
+                    <span id="ot-estatus" class="srv-chip"></span><span id="ot-tipo" class="srv-chip srv-chip-info"></span>
+                </div>
+                <div class="srv-meta">
+                    <span>VIN <span id="ot-vin" class="srv-mono"></span></span><span id="ot-vehiculo"></span><span id="ot-ubicacion"></span>
+                </div>
+                <p id="ot-carga" class="srv-carga" role="status" aria-live="polite">Cargando detalle…</p>
+            </div>
+            <div id="ot-acciones" class="srv-acciones d-flex flex-wrap align-items-start gap-2"></div>
         </div>
-        <p id="ot-carga" role="status" aria-live="polite">Cargando detalle…</p>
-        <dl class="row mb-0">
-            <dt class="col-sm-2">VIN</dt><dd class="col-sm-4" id="ot-vin"></dd>
-            <dt class="col-sm-2">Estatus</dt><dd class="col-sm-4" id="ot-estatus"></dd>
-            <dt class="col-sm-2">Tipo</dt><dd class="col-sm-4" id="ot-tipo"></dd>
-            <dt class="col-sm-2">Vehículo</dt><dd class="col-sm-4" id="ot-vehiculo"></dd>
-            <dt class="col-sm-2">Solicitante</dt><dd class="col-sm-4" id="ot-solicitante"></dd>
-            <dt class="col-sm-2">Responsable</dt><dd class="col-sm-4" id="ot-responsable"></dd>
-            <dt class="col-sm-2">Ubicación</dt><dd class="col-sm-4" id="ot-ubicacion"></dd>
-            <dt class="col-sm-2">Kilometraje</dt><dd class="col-sm-4" id="ot-kilometraje"></dd>
-            <dt class="col-sm-2">Compromiso</dt><dd class="col-sm-4" id="ot-compromiso"></dd>
-            <dt class="col-sm-2">Creada</dt><dd class="col-sm-4" id="ot-creada"></dd>
-            <dt class="col-sm-2">Solicitud</dt><dd class="col-sm-10" id="ot-solicitud"></dd>
-            <dt class="col-sm-2">Total estimado</dt><dd class="col-sm-4" id="ot-estimado"></dd>
-            <dt class="col-sm-2">Total real</dt><dd class="col-sm-4" id="ot-real"></dd>
-        </dl>
-        <div id="ot-acciones" class="d-flex flex-wrap gap-2 mt-3"></div>
+        <ol id="ot-avance" class="srv-avance" aria-label="Avance del flujo"></ol>
     </div></div>
-    <ul class="nav nav-tabs mb-3" role="tablist">
-        <?php foreach (['inspeccion' => 'Inspección', 'alcance' => 'Alcance', 'ejecucion' => 'Ejecución', 'calidad' => 'Calidad', 'cierre' => 'Cierre y evidencias', 'historial' => 'Historial'] as $tab => $label): ?>
-        <li class="nav-item" role="presentation"><button class="nav-link <?= $tab === 'inspeccion' ? 'active' : ''; ?>" id="ot-tab-<?= $tab; ?>" data-bs-toggle="tab" data-bs-target="#ot-panel-<?= $tab; ?>" type="button" role="tab" aria-controls="ot-panel-<?= $tab; ?>" aria-selected="<?= $tab === 'inspeccion' ? 'true' : 'false'; ?>"><?= $label; ?></button></li>
-        <?php endforeach; ?>
-    </ul>
-    <div class="tab-content card card-body shadow-sm">
-        <?php foreach (['inspeccion', 'alcance', 'ejecucion', 'calidad', 'cierre', 'historial'] as $tab): ?>
-        <div class="tab-pane fade <?= $tab === 'inspeccion' ? 'show active' : ''; ?>" id="ot-panel-<?= $tab; ?>" role="tabpanel" aria-labelledby="ot-tab-<?= $tab; ?>">
-            <?php require __DIR__ . '/partials/tab_' . $tab . '.php'; ?>
+    <div class="srv-indicadores">
+        <div class="srv-indicador">
+            <p class="srv-indicador-etiqueta">Fecha compromiso</p>
+            <p class="srv-indicador-valor" id="ot-compromiso">—</p>
+            <p class="srv-indicador-nota" id="ot-compromiso-aviso"></p>
         </div>
-        <?php endforeach; ?>
+        <div class="srv-indicador">
+            <p class="srv-indicador-etiqueta">Costo estimado / real</p>
+            <p class="srv-indicador-valor"><span id="ot-estimado">—</span> <small>/ <span id="ot-real">—</span></small></p>
+            <p class="srv-indicador-nota" id="ot-costo-nota"></p>
+        </div>
+        <div class="srv-indicador">
+            <p class="srv-indicador-etiqueta">Horas hombre</p>
+            <p class="srv-indicador-valor"><span id="ot-horas">—</span> <small id="ot-horas-estimadas"></small></p>
+            <div class="srv-barra" id="ot-horas-barra" role="progressbar" aria-label="Horas hombre contra estimadas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span style="width: 0"></span></div>
+            <p class="srv-indicador-nota" id="ot-horas-nota"></p>
+        </div>
+        <div class="srv-indicador d-none" id="ot-ind-tramos">
+            <p class="srv-indicador-etiqueta">Tramos por revisar</p>
+            <p class="srv-indicador-valor" id="ot-tramos">—</p>
+            <p class="srv-indicador-nota"><a href="<?= base_url(); ?>/srv_agenda">Revisar en la agenda</a></p>
+        </div>
+    </div>
+    <div class="row">
+        <div class="col-xl-9 col-lg-8">
+            <div class="srv-card">
+                <ul class="nav srv-tabs" role="tablist">
+                    <?php foreach (['inspeccion' => 'Inspección', 'alcance' => 'Alcance', 'ejecucion' => 'Ejecución', 'calidad' => 'Calidad', 'cierre' => 'Cierre y evidencias', 'historial' => 'Historial'] as $tab => $label): ?>
+                    <li class="nav-item" role="presentation"><button class="nav-link <?= $tab === 'inspeccion' ? 'active' : ''; ?>" id="ot-tab-<?= $tab; ?>" data-bs-toggle="tab" data-bs-target="#ot-panel-<?= $tab; ?>" type="button" role="tab" aria-controls="ot-panel-<?= $tab; ?>" aria-selected="<?= $tab === 'inspeccion' ? 'true' : 'false'; ?>"><?= $label; ?></button></li>
+                    <?php endforeach; ?>
+                </ul>
+                <div class="tab-content srv-panel">
+                    <?php foreach (['inspeccion', 'alcance', 'ejecucion', 'calidad', 'cierre', 'historial'] as $tab): ?>
+                    <div class="tab-pane fade <?= $tab === 'inspeccion' ? 'show active' : ''; ?>" id="ot-panel-<?= $tab; ?>" role="tabpanel" aria-labelledby="ot-tab-<?= $tab; ?>">
+                        <?php require __DIR__ . '/partials/tab_' . $tab . '.php'; ?>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+        </div>
+        <aside class="col-xl-3 col-lg-4" aria-label="Resumen de la OT">
+            <div class="srv-card">
+                <h3 class="srv-card-titulo">Datos generales</h3>
+                <dl class="srv-datos">
+                    <dt>Solicitante</dt><dd id="ot-solicitante">—</dd>
+                    <dt>Responsable</dt><dd id="ot-responsable">—</dd>
+                    <dt>Kilometraje</dt><dd id="ot-kilometraje">—</dd>
+                    <dt>Creada</dt><dd id="ot-creada">—</dd>
+                    <dt>Solicitud</dt><dd id="ot-solicitud">—</dd>
+                </dl>
+            </div>
+            <div class="srv-card">
+                <h3 class="srv-card-titulo">Costos</h3>
+                <table class="srv-costos my-2">
+                    <thead><tr><th scope="col" class="srv-tenue fw-semibold">Concepto</th><th scope="col" class="srv-tenue fw-semibold text-end">Estimado / real</th></tr></thead>
+                    <tbody id="ot-costos-resumen"></tbody>
+                </table>
+            </div>
+            <div class="srv-card">
+                <h3 class="srv-card-titulo">Actividad reciente</h3>
+                <ul class="srv-reciente" id="ot-reciente"></ul>
+                <div class="srv-reciente-pie"><a href="#ot-panel-historial" id="ot-ver-historial">Ver historial completo</a></div>
+            </div>
+        </aside>
     </div>
     <?php require __DIR__ . '/partials/modales.php'; ?>
 </section>

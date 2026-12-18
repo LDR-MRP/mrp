@@ -1,11 +1,12 @@
 <?php headerAdmin($data); ?>
-<div class="main-content"><div class="page-content"><div class="container-fluid" id="srv-bandeja" style="max-width: 720px">
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <h4 class="mb-0">Mis actividades</h4><button type="button" id="bt-actualizar" class="btn btn-light">Actualizar</button>
+<link rel="stylesheet" href="<?= base_url(); ?>/Assets/css/modulos/servicios/servicios.css">
+<div class="main-content srv-modulo"><div class="page-content"><div class="container-fluid srv-bandeja" id="srv-bandeja">
+<div class="srv-titulo d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <h4>Mis actividades</h4><button type="button" id="bt-actualizar" class="btn srv-btn"><i class="ri-refresh-line me-1" aria-hidden="true"></i>Actualizar</button>
 </div>
-<p id="bt-carga" role="status" aria-live="polite">Cargando actividades…</p>
+<p id="bt-carga" class="srv-tenue" role="status" aria-live="polite">Cargando actividades…</p>
 <?php foreach (['hoy' => 'Hoy', 'proximas' => 'Próximas', 'sin_fecha' => 'Sin fecha'] as $grupo => $titulo): ?>
-<section id="bt-seccion-<?= $grupo; ?>" class="d-none" aria-labelledby="bt-titulo-<?= $grupo; ?>"><h5 id="bt-titulo-<?= $grupo; ?>"><?= $titulo; ?></h5><div id="bt-<?= $grupo; ?>"></div></section>
+<section id="bt-seccion-<?= $grupo; ?>" class="d-none" aria-labelledby="bt-titulo-<?= $grupo; ?>"><h5 id="bt-titulo-<?= $grupo; ?>" class="srv-seccion-titulo"><?= $titulo; ?></h5><div id="bt-<?= $grupo; ?>"></div></section>
 <?php endforeach; ?>
 <div class="modal" id="modal-avance" tabindex="-1" aria-labelledby="titulo-avance" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">
     <form id="form-avance" autocomplete="off">
@@ -19,7 +20,7 @@
             </fieldset>
             <label for="avance-observaciones" class="form-label">Observaciones</label><textarea id="avance-observaciones" maxlength="500" rows="3" class="form-control"></textarea>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-lg btn-light" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn btn-lg btn-primary">Guardar</button></div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario">Guardar</button></div>
     </form>
 </div></div></div>
 </div></div></div>

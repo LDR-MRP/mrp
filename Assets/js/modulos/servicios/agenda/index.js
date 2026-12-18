@@ -161,7 +161,7 @@ const SrvAgenda = {
             done(data.eventos.map(row => ({
                 id: String(row.idprogramacion), start: this.toInput(row.inicio), end: this.toInput(row.fin),
                 title: [row.folio, row.actividad, row.tecnico, row.lugar].filter(Boolean).join(' · '),
-                classNames: [`bg-${row.terminada ? 'success' : row.empalme_aceptado ? 'warning' : 'primary'}`, 'border-0'],
+                classNames: ['srv-evento', `srv-evento-${row.terminada ? 'terminada' : row.empalme_aceptado ? 'empalme' : 'programada'}`],
                 extendedProps: {row}
             })));
         }, () => {
@@ -178,12 +178,12 @@ const SrvAgenda = {
             Compromiso: this.date(row.fecha_compromiso), Situación: row.terminada ? 'Terminada' : 'Sin terminar', ...(row.ciclo > 1 ? {Ciclo: `${row.ciclo} (reproceso)`} : {})
         }).forEach(([label, text]) => $data.append($('<dt>', {class: 'col-4', text: label}), $('<dd>', {class: 'col-8', text: text ?? '—'})));
         const editable = !row.terminada && ['autorizada', 'en_proceso'].includes(row.estatus);
-        const button = (action, text, color) => $('<button>', {type: 'button', class: `btn btn-${color}`, text, 'data-evento': action});
+        const button = (action, text, style) => $('<button>', {type: 'button', class: `btn srv-btn ${style}`, text, 'data-evento': action});
         const $actions = $('#evento-acciones').empty();
-        if (this.can('SRV_ORDENES', 'r')) $actions.append($('<a>', {class: 'btn btn-light', href: `${Sys_Core.Config.baseUrl}/srv_ordenes/show/${row.idorden}`, text: 'Ver OT'}));
-        $actions.append(button('historial', 'Historial', 'light'));
-        if (editable && this.can('SRV_AGENDA', 'd')) $actions.append(button('quitar', 'Quitar', 'outline-danger'));
-        if (editable && this.can('SRV_AGENDA', 'u')) $actions.append(button('reprogramar', 'Reprogramar', 'primary'));
+        if (this.can('SRV_ORDENES', 'r')) $actions.append($('<a>', {class: 'btn srv-btn', href: `${Sys_Core.Config.baseUrl}/srv_ordenes/show/${row.idorden}`, text: 'Ver OT'}));
+        $actions.append(button('historial', 'Historial', ''));
+        if (editable && this.can('SRV_AGENDA', 'd')) $actions.append(button('quitar', 'Quitar', 'srv-btn-peligro'));
+        if (editable && this.can('SRV_AGENDA', 'u')) $actions.append(button('reprogramar', 'Reprogramar', 'srv-btn-primario'));
         this.modal('modal-evento');
     },
     eventAction(action) {
@@ -199,12 +199,12 @@ const SrvAgenda = {
         this.fetch('history', `/activities/${row.idactividad}/history`, rows => {
             $list.empty().append($('<h6>', {text: `${row.folio} · ${row.actividad}`}));
             rows.forEach(item => {
-                const $card = $('<div>', {class: 'border rounded p-3 mb-2'}).append(
+                const $card = $('<div>', {class: 'srv-item'}).append(
                     $('<p>', {class: 'mb-1 fw-bold', text: `${this.dateTime(item.inicio)} a ${this.dateTime(item.fin)} · ${item.tecnico ?? 'Sin técnico'} · ${item.lugar ?? 'Sin lugar'}`}),
                     $('<p>', {class: 'mb-1', text: `${item.vigente ? 'Vigente' : 'Anterior'} · Ciclo ${item.ciclo} · Programó ${item.creado_por ?? '—'}, ${this.dateTime(item.fecha)}`}));
                 if (item.motivo) $card.append($('<p>', {class: 'mb-1', text: `Motivo del cambio: ${item.motivo}`}));
                 if (item.motivo_empalme) $card.append($('<p>', {class: 'mb-1', text: `Empalme aceptado: ${item.motivo_empalme}`}));
-                if (!item.vigente) $card.append($('<p>', {class: 'mb-0 text-muted', text: `Reemplazada o quitada por ${item.baja_por ?? '—'}, ${this.dateTime(item.fecha_baja)}${item.motivo_baja ? `: ${item.motivo_baja}` : ''}`}));
+                if (!item.vigente) $card.append($('<p>', {class: 'mb-0 srv-tenue', text: `Reemplazada o quitada por ${item.baja_por ?? '—'}, ${this.dateTime(item.fecha_baja)}${item.motivo_baja ? `: ${item.motivo_baja}` : ''}`}));
                 $list.append($card);
             });
         }, () => $list.empty().append($('<p>', {text: 'No se pudo cargar el historial.'})));
@@ -223,14 +223,17 @@ const SrvAgenda = {
         $('#ag-pendientes-carga').text(this.incomplete ? `Actividades: ${rows.length}. Hay más de las que se muestran.` : rows.length ? `Actividades: ${rows.length}` : 'No hay actividades sin programar.');
         const $list = $('#ag-pendientes').empty();
         rows.forEach(row => {
-            const $card = $('<div>', {class: 'border rounded p-2 mb-2'}).append(
-                $('<div>', {class: 'fw-bold', text: row.actividad}),
+            const $card = $('<div>', {class: 'srv-item srv-pendiente'}).append(
+                $('<div>', {class: 'fw-semibold', text: row.actividad}),
                 $('<div>', {text: `${row.folio} · ${row.horas_estimadas} h`}),
-                $('<div>', {class: 'text-muted', text: `Compromiso: ${this.date(row.fecha_compromiso)}`}));
-            if (row.tecnico) $card.append($('<div>', {class: 'text-muted', text: `Técnico: ${row.tecnico}`}));
-            if (row.reproceso) $card.append($('<span>', {class: 'badge bg-warning me-1', text: 'Reproceso'}));
-            if (row.origen === 'adicional') $card.append($('<span>', {class: 'badge bg-info', text: 'Adicional'}));
-            if (this.can('SRV_AGENDA', 'w')) $card.append($('<button>', {type: 'button', class: 'btn btn-sm btn-outline-primary d-block mt-2', text: 'Programar', 'data-programar': ''}).data('row', row));
+                $('<div>', {class: 'srv-tenue', text: `Compromiso: ${this.date(row.fecha_compromiso)}`}));
+            if (row.tecnico) $card.append($('<div>', {class: 'srv-tenue', text: `Técnico: ${row.tecnico}`}));
+            if (row.reproceso || row.origen === 'adicional') {
+                const $chips = $('<div>', {class: 'srv-chips mb-0'}).appendTo($card);
+                if (row.reproceso) $chips.append($('<span>', {class: 'srv-chip srv-chip-curso', text: 'Reproceso'}));
+                if (row.origen === 'adicional') $chips.append($('<span>', {class: 'srv-chip srv-chip-info', text: 'Adicional'}));
+            }
+            if (this.can('SRV_AGENDA', 'w')) $card.append($('<button>', {type: 'button', class: 'btn btn-sm srv-btn d-block mt-2', text: 'Programar', 'data-programar': ''}).data('row', row));
             $list.append($card);
         });
     },
@@ -345,9 +348,9 @@ const SrvAgenda = {
     },
     segmentButtons(row) {
         if (!this.can('SRV_AGENDA', 'u')) return '—';
-        if (row.propio) return $('<span>', {class: 'text-muted', text: 'Es tu tramo: lo revisa otra persona.'});
-        const button = (action, text, color) => $('<button>', {type: 'button', class: `btn btn-sm btn-outline-${color} me-1 mb-1`, text, 'data-tramo': action}).data('row', row);
-        return row.abierto ? button('close', 'Cerrar', 'danger') : [button('approve', 'Aprobar', 'success'), button('correct', 'Corregir', 'primary')];
+        if (row.propio) return $('<span>', {class: 'srv-tenue', text: 'Es tu tramo: lo revisa otra persona.'});
+        const button = (action, text, style) => $('<button>', {type: 'button', class: `btn btn-sm srv-btn ${style} me-1 mb-1`, text, 'data-tramo': action}).data('row', row);
+        return row.abierto ? button('close', 'Cerrar', 'srv-btn-peligro') : [button('approve', 'Aprobar', 'srv-btn-primario'), button('correct', 'Corregir', '')];
     },
     segmentAction($button) {
         const row = $button.data('row');
@@ -367,11 +370,11 @@ const SrvAgenda = {
             const $body = $('#ag-lugares').empty();
             rows.forEach(row => {
                 const $actions = $('<td>');
-                const button = (action, text, color) => $('<button>', {type: 'button', class: `btn btn-sm btn-outline-${color} me-1`, text, 'data-lugar': action}).data('row', row);
-                if (row.activo && this.can('SRV_CATALOGOS', 'u')) $actions.append(button('editar', 'Editar', 'primary'));
-                if (this.can('SRV_CATALOGOS', 'd')) $actions.append(button('estado', row.activo ? 'Inactivar' : 'Reactivar', row.activo ? 'danger' : 'success'));
+                const button = (action, text, style) => $('<button>', {type: 'button', class: `btn btn-sm srv-btn ${style} me-1 mb-1`, text, 'data-lugar': action}).data('row', row);
+                if (row.activo && this.can('SRV_CATALOGOS', 'u')) $actions.append(button('editar', 'Editar', ''));
+                if (this.can('SRV_CATALOGOS', 'd')) $actions.append(button('estado', row.activo ? 'Inactivar' : 'Reactivar', row.activo ? 'srv-btn-peligro' : ''));
                 $body.append($('<tr>').append($('<td>', {text: row.nombre}),
-                    $('<td>').append($('<span>', {class: `badge bg-${row.activo ? 'success' : 'secondary'}`, text: row.activo ? 'Activo' : 'Inactivo'})), $actions));
+                    $('<td>').append($('<span>', {class: `srv-chip ${row.activo ? 'srv-chip-hecho' : ''}`, text: row.activo ? 'Activo' : 'Inactivo'})), $actions));
             });
         }, () => $('#ag-lugares-carga').text('No se pudieron cargar los lugares. Recarga la página para reintentar.'));
     },
