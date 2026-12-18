@@ -13,9 +13,7 @@ class Inv_seriesModel extends Mysql
         $sql = "SELECT s.*,
                    i.descripcion AS producto,
                    a.descripcion AS almacen,
-                   va.numero_motor,
-                   va.vin_origen,
-                   va.color,
+                   vcol.nombre AS color,
                    mv.modelo AS modelo_vin,
                    mv.vin_base
             FROM wms_numeros_series s
@@ -23,8 +21,7 @@ class Inv_seriesModel extends Mysql
                 ON s.inventarioid = i.idinventario
             INNER JOIN wms_almacenes a
                 ON s.almacenid = a.idalmacen
-            LEFT JOIN wms_vin_asociaciones va
-                ON va.id_numeros_serie = s.id_numeros_serie
+            LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = s.idcolor
             LEFT JOIN cat_modelos_vin mv
                 ON mv.id_cat_modelo_vin = s.id_cat_modelo_vin
             WHERE s.estado != 0";
@@ -41,17 +38,17 @@ class Inv_seriesModel extends Mysql
         $sql = "";
         $params = [];
         if ($filtro === 'si') {
-            $sql .= " AND va.numero_motor IS NOT NULL AND va.numero_motor <> ''";
+            $sql .= " AND s.numero_motor IS NOT NULL AND s.numero_motor <> ''";
         } elseif ($filtro === 'no') {
-            $sql .= " AND (va.numero_motor IS NULL OR va.numero_motor = '')";
+            $sql .= " AND (s.numero_motor IS NULL OR s.numero_motor = '')";
         } elseif ($filtro === 'imp') {
             $sql .= " AND s.tipo_generacion = 'importado'";
         }
         $q = trim($q);
         if ($q !== '') {
             $like = '%' . $q . '%';
-            $sql .= " AND (s.numero_serie LIKE ? OR s.referencia LIKE ? OR va.numero_motor LIKE ?
-                       OR va.vin_origen LIKE ? OR i.descripcion LIKE ? OR a.descripcion LIKE ?
+            $sql .= " AND (s.numero_serie LIKE ? OR s.referencia LIKE ? OR s.numero_motor LIKE ?
+                       OR s.vin_origen LIKE ? OR i.descripcion LIKE ? OR a.descripcion LIKE ?
                        OR mv.modelo LIKE ?)";
             array_push($params, $like, $like, $like, $like, $like, $like, $like);
         }
@@ -63,7 +60,7 @@ class Inv_seriesModel extends Mysql
         return " FROM wms_numeros_series s
             INNER JOIN wms_inventario i ON s.inventarioid = i.idinventario
             INNER JOIN wms_almacenes a ON s.almacenid = a.idalmacen
-            LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
+            LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = s.idcolor
             LEFT JOIN cat_modelos_vin mv ON mv.id_cat_modelo_vin = s.id_cat_modelo_vin
             WHERE s.estado != 0";
     }
@@ -72,10 +69,9 @@ class Inv_seriesModel extends Mysql
     public function kpisSeries(): array
     {
         $r = $this->select("SELECT COUNT(*) AS total,
-                   SUM(va.numero_motor IS NOT NULL AND va.numero_motor <> '') AS asociados,
+                   SUM(s.numero_motor IS NOT NULL AND s.numero_motor <> '') AS asociados,
                    SUM(s.tipo_generacion = 'importado') AS importados
             FROM wms_numeros_series s
-            LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
             WHERE s.estado != 0");
         return [
             'total'      => (int) ($r['total'] ?? 0),
@@ -125,7 +121,7 @@ class Inv_seriesModel extends Mysql
     public function selectSeriesReferencia(string $referencia, string $filtro = '', string $q = '',
                                            int $start = 0, int $length = 25, int $orderCol = 6, string $orderDir = 'desc'): array
     {
-        $cols = ['i.descripcion', 'a.descripcion', 's.numero_serie', 'va.numero_motor', 'va.vin_origen', 'va.color', 's.fecha', 's.estado'];
+        $cols = ['i.descripcion', 'a.descripcion', 's.numero_serie', 's.numero_motor', 's.vin_origen', 'vcol.nombre', 's.fecha', 's.estado'];
         $orderBy = ($cols[$orderCol] ?? 's.fecha') . (strtolower($orderDir) === 'asc' ? ' ASC' : ' DESC');
 
         $total = $this->select("SELECT COUNT(*) AS n FROM wms_numeros_series s WHERE s.estado != 0 AND s.referencia = ?", [$referencia]);
@@ -138,7 +134,7 @@ class Inv_seriesModel extends Mysql
         $start = max(0, $start);
         $data = $this->select_all("SELECT s.id_numeros_serie, s.numero_serie, s.referencia, s.fecha, s.estado,
                    s.tipo_generacion, i.descripcion AS producto, a.descripcion AS almacen,
-                   va.numero_motor, va.vin_origen, va.color"
+                   s.numero_motor, s.vin_origen, vcol.nombre AS color"
             . $this->fromListado() . " AND s.referencia = ?" . $where . "
             ORDER BY $orderBy, s.numero_serie
             LIMIT $start, $length", $params);
@@ -616,8 +612,10 @@ class Inv_seriesModel extends Mysql
     }
 
     /* =================================================================
-     * ASOCIACIÓN: VIN generado <-> número de motor <-> VIN de origen
-     * (wms_vin_asociaciones, 1 a 1; cada cambio queda en wms_vin_historial)
+     * ASOCIACIÓN: VIN generado <-> número de motor <-> VIN de origen <-> color
+     * (columnas de wms_numeros_series desde el 18-dic-2026, antes en la tabla
+     * wms_vin_asociaciones; el color es FK a wms_colores_unidad; cada cambio
+     * queda en wms_vin_historial)
      * ================================================================= */
 
     // El historial no debe cortar la generación a la mitad del lote
@@ -662,13 +660,42 @@ class Inv_seriesModel extends Mysql
         return null;
     }
 
-    /** Colores ya capturados (para sugerirlos en el formulario y no tener "Blanco" y "Blanca"). */
+    /** Colores activos del catálogo de unidades (sugerencias del campo Color), los más usados primero. */
     public function selectColores(): array
     {
         return array_column($this->select_all(
-            "SELECT color, COUNT(*) AS n FROM wms_vin_asociaciones
-             WHERE color IS NOT NULL AND color <> '' GROUP BY color ORDER BY n DESC, color"
-        ), 'color');
+            "SELECT c.nombre, COUNT(s.id_numeros_serie) AS n
+             FROM wms_colores_unidad c
+             LEFT JOIN wms_numeros_series s ON s.idcolor = c.idcolor
+             WHERE c.estado = 2
+             GROUP BY c.idcolor, c.nombre
+             ORDER BY n DESC, c.nombre"
+        ), 'nombre');
+    }
+
+    /** Cache del catálogo: clave normalizada => ['idcolor' => int, 'nombre' => string]. */
+    private $catalogoColores = null;
+
+    private static function claveColor(string $color): string
+    {
+        $color = preg_replace('/\s*\/\s*/u', '/', trim($color));
+        return mb_strtolower(preg_replace('/\s+/u', ' ', $color), 'UTF-8');
+    }
+
+    /**
+     * Color del catálogo wms_colores_unidad (activo) que corresponde al texto
+     * capturado, sin importar mayúsculas ni espacios alrededor de "/".
+     * null = no existe en el catálogo.
+     */
+    public function resolverColor(string $color): ?array
+    {
+        if ($this->catalogoColores === null) {
+            $this->catalogoColores = [];
+            foreach ($this->select_all("SELECT idcolor, nombre FROM wms_colores_unidad WHERE estado = 2") as $c) {
+                $this->catalogoColores[self::claveColor($c['nombre'])] = ['idcolor' => (int) $c['idcolor'], 'nombre' => $c['nombre']];
+            }
+        }
+        return $this->catalogoColores[self::claveColor($color)] ?? null;
     }
 
     /** Regresa el motivo del error o null si los datos son válidos (ya normalizados). */
@@ -704,11 +731,11 @@ class Inv_seriesModel extends Mysql
         $sql = "SELECT s.id_numeros_serie, s.numero_serie, s.referencia, s.tipo_generacion,
                        s.id_cat_modelo_vin, s.estado,
                        i.descripcion AS producto,
-                       va.id_asociacion, va.numero_motor, va.vin_origen, va.color,
-                       va.fecha_alta, va.fecha_modifica
+                       s.numero_motor, s.vin_origen, s.idcolor, vcol.nombre AS color,
+                       s.asoc_fecha_alta AS fecha_alta, s.asoc_fecha_modifica AS fecha_modifica
                 FROM wms_numeros_series s
                 INNER JOIN wms_inventario i ON i.idinventario = s.inventarioid
-                LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
+                LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = s.idcolor
                 WHERE s.numero_serie = ? AND s.estado != 0
                 LIMIT 1";
 
@@ -739,9 +766,9 @@ class Inv_seriesModel extends Mysql
         foreach (array_chunk($vins, 500) as $bloque) {
             $in = implode(',', array_fill(0, count($bloque), '?'));
             $sql = "SELECT s.id_numeros_serie, s.numero_serie, s.id_cat_modelo_vin,
-                           va.numero_motor, va.vin_origen, va.color
+                           s.numero_motor, s.vin_origen, vcol.nombre AS color
                     FROM wms_numeros_series s
-                    LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
+                    LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = s.idcolor
                     WHERE s.estado != 0 AND s.numero_serie IN ($in)";
             foreach ($this->select_all($sql, $bloque) as $r) {
                 $mapa[$r['numero_serie']] = $r;
@@ -767,6 +794,17 @@ class Inv_seriesModel extends Mysql
             return ['status' => false, 'msg' => $error];
         }
 
+        // El color debe existir en el catálogo de colores de unidad
+        $idColor = null;
+        if ($color !== '') {
+            $cat = $this->resolverColor($color);
+            if ($cat === null) {
+                return ['status' => false, 'msg' => "El color \"$color\" no existe en el catálogo de colores de unidad."];
+            }
+            $idColor = $cat['idcolor'];
+            $color = $cat['nombre'];
+        }
+
         $serie = $this->selectSerieById($idSerie);
         if (empty($serie)) {
             return ['status' => false, 'msg' => 'El VIN generado no existe o está dado de baja.'];
@@ -779,9 +817,8 @@ class Inv_seriesModel extends Mysql
 
         // Motor / VIN de origen ya usados por OTRO VIN generado
         $usoMotor = $this->select(
-            "SELECT s.numero_serie FROM wms_vin_asociaciones va
-             INNER JOIN wms_numeros_series s ON s.id_numeros_serie = va.id_numeros_serie
-             WHERE va.numero_motor = ? AND va.id_numeros_serie <> ? LIMIT 1",
+            "SELECT numero_serie FROM wms_numeros_series
+             WHERE numero_motor = ? AND id_numeros_serie <> ? LIMIT 1",
             [$motor, $idSerie]
         );
         if (!empty($usoMotor)) {
@@ -789,9 +826,8 @@ class Inv_seriesModel extends Mysql
         }
 
         $usoOrigen = $this->select(
-            "SELECT s.numero_serie FROM wms_vin_asociaciones va
-             INNER JOIN wms_numeros_series s ON s.id_numeros_serie = va.id_numeros_serie
-             WHERE va.vin_origen = ? AND va.id_numeros_serie <> ? LIMIT 1",
+            "SELECT numero_serie FROM wms_numeros_series
+             WHERE vin_origen = ? AND id_numeros_serie <> ? LIMIT 1",
             [$vinOrigen, $idSerie]
         );
         if (!empty($usoOrigen)) {
@@ -799,18 +835,22 @@ class Inv_seriesModel extends Mysql
         }
 
         $actual = $this->select(
-            "SELECT id_asociacion, numero_motor, vin_origen, color FROM wms_vin_asociaciones WHERE id_numeros_serie = ?",
+            "SELECT s.numero_motor, s.vin_origen, s.idcolor, c.nombre AS color
+             FROM wms_numeros_series s
+             LEFT JOIN wms_colores_unidad c ON c.idcolor = s.idcolor
+             WHERE s.id_numeros_serie = ?",
             [$idSerie]
         );
+        $esNueva = (string) ($actual['numero_motor'] ?? '') === '' && (string) ($actual['vin_origen'] ?? '') === '';
 
         $cambios = [];
-        if (empty($actual)) {
+        if ($esNueva) {
             $cambios = [
                 ['campo' => 'numero_motor', 'antes' => null, 'despues' => $motor],
                 ['campo' => 'vin_origen', 'antes' => null, 'despues' => $vinOrigen],
             ];
-            if ($color !== '') {
-                $cambios[] = ['campo' => 'color', 'antes' => null, 'despues' => $color];
+            if ($idColor !== null && (int) ($actual['idcolor'] ?? 0) !== $idColor) {
+                $cambios[] = ['campo' => 'color', 'antes' => $actual['color'] ?? null, 'despues' => $color];
             }
         } else {
             if ($actual['numero_motor'] !== $motor) {
@@ -819,19 +859,19 @@ class Inv_seriesModel extends Mysql
             if ($actual['vin_origen'] !== $vinOrigen) {
                 $cambios[] = ['campo' => 'vin_origen', 'antes' => $actual['vin_origen'], 'despues' => $vinOrigen];
             }
-            if ($color !== '' && (string) $actual['color'] !== $color) {
+            if ($idColor !== null && (int) ($actual['idcolor'] ?? 0) !== $idColor) {
                 $cambios[] = ['campo' => 'color', 'antes' => $actual['color'], 'despues' => $color];
-            }
-            if ($color === '') {
-                $color = $actual['color']; // se conserva
             }
             if (empty($cambios)) {
                 return ['status' => true, 'msg' => 'Sin cambios: el VIN ya tenía esa asociación.', 'tipo' => 'sin_cambios'];
             }
         }
+        if ($idColor === null && !empty($actual['idcolor'])) {
+            $idColor = (int) $actual['idcolor']; // sin color en la captura: se conserva el que tenga
+        }
 
         $usuarioid = !empty($usuarioid) ? (int) $usuarioid : null;
-        $accion = empty($actual) ? 'ALTA' : 'MODIFICACION';
+        $accion = $esNueva ? 'ALTA' : 'MODIFICACION';
         $historial = new Inv_vin_historialModel();
 
         // Misma conexión PDO (singleton) para la asociación y su historial
@@ -842,19 +882,19 @@ class Inv_seriesModel extends Mysql
                 $pdo->beginTransaction();
             }
 
-            if (empty($actual)) {
-                $this->insert(
-                    "INSERT INTO wms_vin_asociaciones
-                     (id_numeros_serie, numero_motor, vin_origen, color, usuario_alta, fecha_alta)
-                     VALUES (?,?,?,?,?,NOW())",
-                    [$idSerie, $motor, $vinOrigen, $color !== '' ? $color : null, $usuarioid]
+            if ($esNueva) {
+                $this->update(
+                    "UPDATE wms_numeros_series
+                     SET numero_motor = ?, vin_origen = ?, idcolor = ?, asoc_usuario_alta = ?, asoc_fecha_alta = NOW()
+                     WHERE id_numeros_serie = ?",
+                    [$motor, $vinOrigen, $idColor, $usuarioid, $idSerie]
                 );
             } else {
                 $this->update(
-                    "UPDATE wms_vin_asociaciones
-                     SET numero_motor = ?, vin_origen = ?, color = ?, usuario_modifica = ?, fecha_modifica = NOW()
-                     WHERE id_asociacion = ?",
-                    [$motor, $vinOrigen, ($color ?? '') !== '' ? $color : null, $usuarioid, $actual['id_asociacion']]
+                    "UPDATE wms_numeros_series
+                     SET numero_motor = ?, vin_origen = ?, idcolor = ?, asoc_usuario_modifica = ?, asoc_fecha_modifica = NOW()
+                     WHERE id_numeros_serie = ?",
+                    [$motor, $vinOrigen, $idColor, $usuarioid, $idSerie]
                 );
             }
 
@@ -890,8 +930,8 @@ class Inv_seriesModel extends Mysql
 
         return [
             'status' => true,
-            'msg' => empty($actual) ? 'Asociación registrada.' : 'Asociación actualizada.',
-            'tipo' => empty($actual) ? 'nueva' : 'actualizada',
+            'msg' => $esNueva ? 'Asociación registrada.' : 'Asociación actualizada.',
+            'tipo' => $esNueva ? 'nueva' : 'actualizada',
         ];
     }
 
@@ -942,18 +982,16 @@ class Inv_seriesModel extends Mysql
                 $out['vin'][$r['numero_serie']] = true;
             }
             foreach ($this->select_all(
-                "SELECT va.vin_origen, s.numero_serie FROM wms_vin_asociaciones va
-                 INNER JOIN wms_numeros_series s ON s.id_numeros_serie = va.id_numeros_serie
-                 WHERE va.vin_origen IN ($in)", $b) as $r) {
+                "SELECT vin_origen, numero_serie FROM wms_numeros_series
+                 WHERE vin_origen IN ($in)", $b) as $r) {
                 $out['origen'][$r['vin_origen']] = $r['numero_serie'];
             }
         }
         foreach (array_chunk(array_values(array_unique(array_filter($motores))), 500) as $b) {
             $in = implode(',', array_fill(0, count($b), '?'));
             foreach ($this->select_all(
-                "SELECT va.numero_motor, s.numero_serie FROM wms_vin_asociaciones va
-                 INNER JOIN wms_numeros_series s ON s.id_numeros_serie = va.id_numeros_serie
-                 WHERE va.numero_motor IN ($in)", $b) as $r) {
+                "SELECT numero_motor, numero_serie FROM wms_numeros_series
+                 WHERE numero_motor IN ($in)", $b) as $r) {
                 $out['motor'][$r['numero_motor']] = $r['numero_serie'];
             }
         }
@@ -969,7 +1007,7 @@ class Inv_seriesModel extends Mysql
 
     /**
      * Alta de UNA unidad importada, todo o nada:
-     * VIN (= VIN de origen) + asociación (motor, origen, color) + entrada al
+     * VIN (= VIN de origen, con su motor y color) + entrada al
      * inventario (concepto 6 Ajustes) + existencia + historial.
      * Los datos ya vienen normalizados y validados por el controlador.
      */
@@ -977,7 +1015,16 @@ class Inv_seriesModel extends Mysql
     {
         $usuarioid = !empty($usuarioid) ? (int) $usuarioid : null;
         $vin = $u['vin'];
-        $color = $u['color'] !== '' ? $u['color'] : null;
+        $color = null;
+        $idColor = null;
+        if ($u['color'] !== '') {
+            $cat = $this->resolverColor($u['color']);
+            if ($cat === null) {
+                return ['status' => false, 'msg' => "El color \"{$u['color']}\" no existe en el catálogo de colores de unidad."];
+            }
+            $idColor = $cat['idcolor'];
+            $color = $cat['nombre'];
+        }
         $concepto = $this->conceptoEntradaAjuste();
         $historial = new Inv_vin_historialModel();
 
@@ -987,16 +1034,10 @@ class Inv_seriesModel extends Mysql
 
             $idSerie = (int) $this->insert(
                 "INSERT INTO wms_numeros_series
-                 (inventarioid, id_cat_modelo_vin, almacenid, numero_serie, referencia, costo, fecha, estado, tipo_generacion)
-                 VALUES (?, NULL, ?, ?, ?, 0, NOW(), '2', 'importado')",
-                [$u['inventarioid'], $u['almacenid'], $vin, $referencia]
-            );
-
-            $this->insert(
-                "INSERT INTO wms_vin_asociaciones
-                 (id_numeros_serie, numero_motor, vin_origen, color, usuario_alta, fecha_alta)
-                 VALUES (?,?,?,?,?,NOW())",
-                [$idSerie, $u['motor'], $vin, $color, $usuarioid]
+                 (inventarioid, id_cat_modelo_vin, almacenid, numero_serie, numero_motor, vin_origen, idcolor,
+                  referencia, costo, fecha, estado, estatus_comercial, tipo_generacion, asoc_usuario_alta, asoc_fecha_alta)
+                 VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 0, NOW(), '2', 1, 'importado', ?, NOW())",
+                [$u['inventarioid'], $u['almacenid'], $vin, $u['motor'], $vin, $idColor, $referencia, $usuarioid]
             );
 
             // existencia: fila del producto en el almacén (se crea si no existe)
@@ -1059,14 +1100,14 @@ class Inv_seriesModel extends Mysql
     public function selectImportados(): array
     {
         return $this->select_all(
-            "SELECT s.numero_serie, va.numero_motor, va.color,
+            "SELECT s.numero_serie, s.numero_motor, vcol.nombre AS color,
                     i.cve_articulo, i.descripcion AS producto,
                     a.cve_almacen, a.descripcion AS almacen,
                     s.referencia, s.estado, DATE_FORMAT(s.fecha, '%Y-%m-%d') AS fecha
              FROM wms_numeros_series s
              INNER JOIN wms_inventario i ON i.idinventario = s.inventarioid
              LEFT JOIN wms_almacenes a ON a.idalmacen = s.almacenid
-             LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = s.id_numeros_serie
+             LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = s.idcolor
              WHERE s.tipo_generacion = 'importado' AND s.estado != 0
              ORDER BY a.cve_almacen, i.descripcion, s.numero_serie"
         );

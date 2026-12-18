@@ -36,7 +36,7 @@ class Inv_cobranzaunidadesModel extends Mysql
                ns.numero_serie,
                i.cve_articulo,
                i.descripcion,
-               COALESCE(va.numero_motor, '') AS numero_motor,
+               COALESCE(ns.numero_motor, '') AS numero_motor,
                COALESCE(a.descripcion, '') AS almacen_salida,
                f.idfacturacion,
                f.idmov_venta AS idmovinventario,
@@ -53,7 +53,6 @@ class Inv_cobranzaunidadesModel extends Mysql
         INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
         LEFT JOIN wms_movimientos_inventario m ON m.idmovinventario = f.idmov_venta
         LEFT JOIN wms_almacenes a ON a.idalmacen = COALESCE(f.almacenid_salida, ns.almacenid)
-        LEFT JOIN wms_vin_asociaciones va ON va.id_numeros_serie = ns.id_numeros_serie
         LEFT JOIN vta_cobranza_unidades cb
                ON cb.idfacturacion = f.idfacturacion AND cb.id_numeros_serie = ns.id_numeros_serie
         LEFT JOIN usuarios u ON u.idusuario = cb.usuario_modifica

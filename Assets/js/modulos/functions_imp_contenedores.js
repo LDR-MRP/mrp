@@ -738,11 +738,11 @@
         : `<span class="text-warning">Recepción registrada antes de los avisos de llegada.</span>`;
     }
     elegirVin(
-      c.id_asociacion
-        ? { id_asociacion: c.id_asociacion, vin_origen: c.vin_origen, vin_nacional: c.vin_nacional, numero_motor: c.numero_motor }
+      c.id_numeros_serie
+        ? { id_numeros_serie: c.id_numeros_serie, vin_origen: c.vin_origen, vin_nacional: c.vin_nacional, numero_motor: c.numero_motor }
         : null
     );
-    if (!c.id_asociacion && c.vin_origen) {
+    if (!c.id_numeros_serie && c.vin_origen) {
       $("ctFVinInfo").innerHTML = `<span class="text-danger">El VIN ${h(c.vin_origen)} no está ligado al módulo de VIN. Selecciónalo de la lista.</span>`;
     }
     CT.cargaAviso = nuevo ? null : c.carga_aviso || null;
@@ -836,7 +836,7 @@
   /* ---------- VIN origen: buscador sobre el módulo de VIN (no campo abierto) ---------- */
   function elegirVin(v) {
     const input = $("ctFVin");
-    $("ctFVinId").value = v ? v.id_asociacion : "";
+    $("ctFVinId").value = v ? v.id_numeros_serie : "";
     input.value = v ? v.vin_origen : "";
     input.readOnly = !!v;
     $("ctFVinQuitar").classList.toggle("d-none", !v || !abierta());
@@ -1008,7 +1008,7 @@
     const fd = new FormData();
     fd.append("idcontenedor", CT.id);
     fd.append("resultado", res);
-    fd.append("id_asociacion", $("ctFVinId").value);
+    fd.append("id_numeros_serie", $("ctFVinId").value);
     fd.append("inventarioid", $("ctFProductoId").value);
     fd.append("observaciones", $("ctRevObs").value);
     fd.append("hallazgos", JSON.stringify(res === "con_detalle" ? hz : []));

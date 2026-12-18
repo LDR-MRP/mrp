@@ -96,15 +96,14 @@ class Imp_contenedoresModel extends Mysql
                        TRIM(CONCAT(IFNULL(u1.nombres, ''), ' ', IFNULL(u1.apellidos, ''))) AS etapa1_usuario_nombre,
                        TRIM(CONCAT(IFNULL(ua.nombres, ''), ' ', IFNULL(ua.apellidos, ''))) AS apertura_usuario_nombre,
                        TRIM(CONCAT(IFNULL(uc.nombres, ''), ' ', IFNULL(uc.apellidos, ''))) AS cierre_usuario_nombre,
-                       ns.numero_serie AS vin_nacional, va.numero_motor,
+                       ns.numero_serie AS vin_nacional, ns.numero_motor,
                        av.idaviso, av.embarque, av.consolidado, ac.tipo AS tipo_contenedor, ac.carga AS carga_aviso,
                        ac.peso AS peso_aviso, ac.volumen AS volumen_aviso, ac.bultos AS bultos_aviso,
                        ac.sello AS sello_aviso
                 FROM wms_recepcion_contenedores c
                 LEFT JOIN imp_avisos_llegada_contenedores ac ON ac.idavisocont = c.id_aviso_contenedor
                 LEFT JOIN imp_avisos_llegada av ON av.idaviso = ac.avisoid
-                LEFT JOIN wms_vin_asociaciones va ON va.id_asociacion = c.id_asociacion
-                LEFT JOIN wms_numeros_series ns ON ns.id_numeros_serie = va.id_numeros_serie
+                LEFT JOIN wms_numeros_series ns ON ns.id_numeros_serie = c.id_numeros_serie
                 LEFT JOIN wms_almacenes a  ON a.idalmacen  = c.almacenid
                 LEFT JOIN wms_almacenes af ON af.idalmacen = c.almacen_final
                 LEFT JOIN prv_cat_proveedores p ON p.id_proveedor = c.id_proveedor
@@ -133,7 +132,7 @@ class Imp_contenedoresModel extends Mysql
     public function insertContenedor(array $c, $usuarioId)
     {
         $sql = "INSERT INTO wms_recepcion_contenedores
-                (id_aviso_contenedor, numero_contenedor, vin_origen, id_asociacion, tipo_carga, sello, estado_sello, referencia, id_proveedor, almacenid,
+                (id_aviso_contenedor, numero_contenedor, vin_origen, id_numeros_serie, tipo_carga, sello, estado_sello, referencia, id_proveedor, almacenid,
                  fecha_llegada, observaciones, estatus, usuarioid, etapa1_usuario, etapa1_fecha)
                 VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, NOW(), ?, 'abierta', ?, ?, NOW())";
         // La fecha de llegada la pone el sistema; el VIN origen se captura en la revisión
@@ -164,11 +163,11 @@ class Imp_contenedoresModel extends Mysql
     }
 
     /** VIN origen de la pieza: se captura en la revisión (etapa 2) */
-    public function updateVinContenedor($id, $vin, $idAsociacion)
+    public function updateVinContenedor($id, $vin, $idNumerosSerie)
     {
         return $this->update(
-            "UPDATE wms_recepcion_contenedores SET vin_origen = ?, id_asociacion = ? WHERE idcontenedor = ? AND estatus = 'abierta'",
-            [$vin, $idAsociacion, $id]
+            "UPDATE wms_recepcion_contenedores SET vin_origen = ?, id_numeros_serie = ? WHERE idcontenedor = ? AND estatus = 'abierta'",
+            [$vin, $idNumerosSerie, $id]
         );
     }
 
@@ -301,12 +300,12 @@ class Imp_contenedoresModel extends Mysql
     }
 
     /* ---------- VIN origen (desde el módulo de VIN: VIN nacional + motor + VIN origen) ---------- */
-    private const SQL_VIN_ORIGEN = "SELECT va.id_asociacion, va.vin_origen, va.numero_motor, va.color,
+    private const SQL_VIN_ORIGEN = "SELECT ns.id_numeros_serie, ns.vin_origen, ns.numero_motor, vcol.nombre AS color,
                        ns.numero_serie AS vin_nacional, IFNULL(i.descripcion, '') AS producto
-                FROM wms_vin_asociaciones va
-                INNER JOIN wms_numeros_series ns ON ns.id_numeros_serie = va.id_numeros_serie AND ns.estado <> 0
+                FROM wms_numeros_series ns
+                LEFT JOIN wms_colores_unidad vcol ON vcol.idcolor = ns.idcolor
                 LEFT JOIN wms_inventario i ON i.idinventario = ns.inventarioid
-                WHERE va.vin_origen IS NOT NULL AND va.vin_origen <> ''";
+                WHERE ns.estado <> 0 AND ns.vin_origen IS NOT NULL AND ns.vin_origen <> ''";
 
     /** Fuera los VIN ya Tatuados (estado 2). Los facturados sí se pueden elegir. */
     private const SQL_VIN_DISPONIBLE = " AND ns.estado <> '2'";
@@ -323,7 +322,7 @@ class Imp_contenedoresModel extends Mysql
                              WHERE c.vin_origen COLLATE utf8mb4_unicode_ci = x.vin_origen COLLATE utf8mb4_unicode_ci
                                AND c.idcontenedor <> ?) AS recibido
                 FROM (" . self::SQL_VIN_ORIGEN . self::SQL_VIN_DISPONIBLE . "
-                      AND (va.vin_origen LIKE ? OR ns.numero_serie LIKE ? OR va.numero_motor LIKE ?)) x
+                      AND (ns.vin_origen LIKE ? OR ns.numero_serie LIKE ? OR ns.numero_motor LIKE ?)) x
                 WHERE (SELECT COUNT(DISTINCT c.tipo_carga) FROM wms_recepcion_contenedores c
                        WHERE c.vin_origen COLLATE utf8mb4_unicode_ci = x.vin_origen COLLATE utf8mb4_unicode_ci
                          AND c.tipo_carga IS NOT NULL AND c.idcontenedor <> ?) < 2
@@ -334,10 +333,10 @@ class Imp_contenedoresModel extends Mysql
     }
 
     /** $soloDisponibles = false al conservar el VIN que el contenedor ya tenía */
-    public function getVinOrigen($idAsociacion, $soloDisponibles = true)
+    public function getVinOrigen($idNumerosSerie, $soloDisponibles = true)
     {
-        $sql = self::SQL_VIN_ORIGEN . ($soloDisponibles ? self::SQL_VIN_DISPONIBLE : "") . " AND va.id_asociacion = ? LIMIT 1";
-        return $this->select($sql, [$idAsociacion]);
+        $sql = self::SQL_VIN_ORIGEN . ($soloDisponibles ? self::SQL_VIN_DISPONIBLE : "") . " AND ns.id_numeros_serie = ? LIMIT 1";
+        return $this->select($sql, [$idNumerosSerie]);
     }
 
     /* ---------- Catálogos ---------- */
