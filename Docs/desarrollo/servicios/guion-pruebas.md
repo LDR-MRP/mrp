@@ -1,4 +1,4 @@
-# Guion de pruebas (MVP1 y MVP2)
+# Guion de pruebas (MVP1, MVP2, MVP3 y checklists configurables)
 
 Entorno: `http://localhost:8080/mrp`, usuario de prueba local, base `db_mrp` local. Cada caso se puede probar en pantalla o por API.
 
@@ -21,9 +21,9 @@ Si el comando de `VIN` no funciona con tu configuración de MySQL, búscalo en p
 | # | Caso | Pasos | Resultado esperado |
 | --- | --- | --- | --- |
 | 1 | Flujo completo de pintura | Abrir → inspección con foto → alcance (1 actividad, 1 material) → enviar → autorizar → iniciar con técnico → registrar ejecución → enviar a calidad → dictamen aprobado con PDI → subir foto de cierre → cerrar | Estatus `finalizada`; `total_real` calculado; 9 o más filas en historial; `log_audit` con cada acción |
-| 2 | Adicional autorizado | En `en_proceso`: solicitar adicional → autorizar adicional | Regresa a `en_proceso`; `total_estimado` sube; la actividad adicional queda `autorizada` y debe ejecutarse antes de enviar a calidad |
-| 3 | Adicional no autorizado | Solicitar adicional → rechazar con comentario | Regresa a `en_proceso`; `total_estimado` no cambia; el adicional queda `no_autorizada` y no bloquea el envío a calidad |
-| 4 | Rechazo de calidad con dos PDI | Dictamen `rechazada` con observaciones → corregir → enviar a calidad → dictamen `aprobada` con PDI | Dos inspecciones de calidad (intento 1 y 2), cada una con su evidencia; termina en `liberada` |
+| 2 | Adicional autorizado (**no disponible en pantalla por D41**; solo por API, `POST /{id}/extras`) | En `en_proceso`: solicitar adicional → autorizar adicional | Regresa a `en_proceso`; `total_estimado` sube; la actividad adicional queda `autorizada` y debe ejecutarse antes de enviar a calidad |
+| 3 | Adicional no autorizado (**no disponible en pantalla por D41**; solo por API, `POST /{id}/extras`) | Solicitar adicional → rechazar con comentario | Regresa a `en_proceso`; `total_estimado` no cambia; el adicional queda `no_autorizada` y no bloquea el envío a calidad |
+| 4 | Rechazo de calidad con dos PDI | Dictamen con un reactivo Rechazado y su foto, sin observaciones → corregir → enviar a calidad → dictamen `aprobada` con PDI | Dos inspecciones de calidad (intento 1 y 2), cada una con su evidencia; termina en `liberada` |
 | 5 | Cancelación | Desde `autorizada`: cancelar sin motivo, y luego con motivo | Primero 422; después `cancelada`, con el motivo en el historial; ninguna acción posterior es posible (409) |
 | 6 | Validaciones y seguridad | a) Abrir con un VIN inexistente. b) Aprobar calidad sin PDI. c) `start` desde `registrada`. d) Consultar una OT de otra planta. e) Subir un `.php` renombrado a `.jpg` | a) 422 o 404. b) 422. c) 409. d) 404. e) 422 (rechazado por `finfo`) |
 
@@ -35,10 +35,10 @@ Requieren permisos de `SRV_CATALOGOS` y `SRV_ORDENES`. Los escenarios CAT están
 | 7 | Tipo nuevo | En Catálogos, crear Herrería. Agregar "Tipo de soldadura" (lista MIG, TIG, Electrodo; obligatorio) y "Metros lineales" (número). Agregar los reactivos "Limpieza" (opcional), "Medidas correctas" (obligatorio) y "Soldadura uniforme" (obligatorio, con foto) | `Falta checklist` hasta el primer reactivo obligatorio; después `Disponible` y aparece en "Nueva OT" |
 | 8 | Duplicados y último obligatorio | Crear "herreria"; repetir el nombre de un campo inactivo; inactivar los dos reactivos obligatorios | 409 en los tres; el segundo sugiere reactivar. Reactivar lo inactivado antes de seguir |
 | 9 | Campos técnicos | Abrir una OT de Herrería, inspeccionarla y guardar el alcance sin "Tipo de soldadura"; completarlo y guardar dos veces con valores distintos | No deja guardar sin el obligatorio; después, cada campo aparece una vez con el último valor |
-| 10 | Adicional con campos | Solicitar un adicional en la OT de Herrería | Pide los mismos campos; quien autoriza los ve |
+| 10 | Adicional con campos (**no disponible en pantalla por D41**; solo por API, `POST /{id}/extras`) | Solicitar un adicional en la OT de Herrería | Pide los mismos campos; quien autoriza los ve |
 | 11 | Foto por reactivo | Rechazar calidad con "Soldadura uniforme" en `rechazado`, sin foto y con foto | Sin foto no se envía; con foto regresa a `en_proceso` y la evidencia indica el reactivo |
 | 12 | Configuración congelada | Con la OT abierta, renombrar "Soldadura uniforme", inactivar "Metros lineales" y quitar TIG | La OT conserva todo; una OT nueva usa lo nuevo |
-| 13 | Aprobación | Aprobar con un reactivo en `rechazado`; después, todo en `aprobado`, con PDI y sin fotos | 422 que indica el reactivo; después `liberada`. Cerrar la OT |
+| 13 | Aprobación | Por API: `resultado=aprobada` con un reactivo en `rechazado` y `resultado=rechazada` sin ninguno. Después, en pantalla, todo en Aprobado, con PDI y sin fotos | 422 que indica el reactivo y 422 en `resultado` ("Para rechazar la calidad marca al menos un reactivo como rechazado."); después `liberada`. Cerrar la OT |
 | 14 | Permisos y tipo inactivo | Con un rol de prueba: solo Ver, Ver + Crear, Ver + Actualizar, Ver + Eliminar y ninguno. Luego inactivar Herrería | Cada rol ve solo sus botones; sin Ver, "Acceso restringido". Herrería sale de "Nueva OT", sigue en el filtro y su OT se consulta |
 | 15 | OT sin configuración (**pendiente, solo staging**) | Entre migrar y publicar el código, abrir una OT con el código anterior y dejarla `en_proceso`. Publicar, enviarla a calidad e intentar el dictamen. Correr `srv_003` otra vez y continuar | La pantalla avisa que falta el checklist y bloquea el envío; por API, 409. Después de `srv_003` llega hasta el cierre |
 
@@ -58,10 +58,10 @@ Requieren dos técnicos en la misma planta (rol con Ver y Actualizar en la bande
 | 24 | Ejecución con tramos | En la OT, cambiar a mano las horas de una actividad medida; después solo su costo | Las horas no se pueden cambiar (422 por API); el costo se guarda |
 | 25 | Horas manuales | Capturar inicio en Ejecución y abrir la bandeja del técnico | Aparece sin el botón Iniciar; por API, 409 |
 | 26 | Enviar a calidad | Enviar con una actividad en pausa; terminarla y enviar otra vez | Primero 409; después `en_calidad` |
-| 27 | Tramo por revisar | Con `SRV_TRAMO_MAX_HORAS` en un valor bajo (por ejemplo, 0.01), dejar pasar el tiempo. Cerrar el tramo, corregirlo y, en otro, aprobarlo | Aparece por revisar; cerrar exige motivo y deja la actividad en pausa; corregir recalcula `horas_reales` y conserva la marca original |
+| 27 | Tramo por revisar | Con `SRV_TRAMO_MAX_HORAS` en un valor bajo (por ejemplo, 0.01), dejar pasar el tiempo. Cerrar el tramo, corregirlo y, en otro, aprobarlo | Aparece en la pestaña "Tiempos por validar" de la agenda con el motivo; en el detalle, KPI "Tiempos por validar" con "Validar en la agenda" y Revisión "Por validar" (D44); cerrar exige motivo y deja la actividad en pausa; corregir recalcula `horas_reales` y conserva la marca original |
 | 28 | Nadie revisa lo propio | Con un rol que tenga agenda y bandeja, revisar un tramo propio | 403 |
 | 29 | Cancelar con trabajo abierto | Cancelar la OT mientras el técnico trabaja | El tramo se cierra con "OT cancelada" y el técnico puede iniciar otro trabajo |
-| 30 | Adicional por autorizar | Con un trabajo abierto, solicitar un adicional | El técnico puede pausar y terminar, no iniciar ni reanudar |
+| 30 | Adicional por autorizar (**no disponible en pantalla por D41**; solo por API, `POST /{id}/extras`) | Con un trabajo abierto, solicitar un adicional | El técnico puede pausar y terminar, no iniciar ni reanudar |
 | 31 | Reproceso | Rechazar calidad. Programar otra vez, trabajar y terminar | Vuelve a la bandeja como reproceso; `horas_reales` suma ambos ciclos y el historial conserva el primero |
 | 32 | Dos sesiones | Programar al mismo técnico y hora desde dos navegadores, a la vez. Presionar Iniciar en dos ventanas del mismo técnico | Una guarda y la otra recibe el aviso de empalme; solo queda un tramo abierto |
 | 33 | Guardar ejecución parcial | En una OT `en_proceso` con una actividad medida, una sin iniciar y un material sin consumo, guardar solo el costo de la medida | Se guarda. La actividad sin iniciar sigue sin inicio y el técnico la puede iniciar en su bandeja |
@@ -71,6 +71,19 @@ Requieren dos técnicos en la misma planta (rol con Ver y Actualizar en la bande
 | 37 | Permisos en pantalla | Rol con solo Ver en agenda; rol con solo Ver en bandeja; rol sin Catálogos | Sin botones de cambio; sin Ver en Catálogos no aparece la pestaña Lugares |
 
 La falta de `srv_005` (503) se cubre en `test_bandeja.php`; no hace falta quitar tablas para probarla.
+
+## Casos de checklists configurables (`srv_007`)
+Requieren `srv_007` corrido, una OT de versión 1 abierta antes de correrlo (sin inspección y otra `en_calidad`) y permisos de `SRV_CATALOGOS` y `SRV_ORDENES`. Fotos de prueba: más de 20 imágenes pequeñas y una de más de 10 MB.
+
+| # | Caso | Pasos | Resultado esperado |
+| --- | --- | --- | --- |
+| 38 | Tipos sin checklist inicial | Recién corrido `srv_007`, abrir Catálogos y Nueva OT | Cada tipo con el chip "Falta checklist de inspección inicial"; Nueva OT avisa que faltan los checklists y no deja guardar; por API, 422 con el nombre del checklist |
+| 39 | Configurar el checklist inicial | En Pintura, pestaña "Checklist de inspección inicial": agregar 2 reactivos opcionales y al final uno obligatorio; intentar el 16 activo; inactivar el único obligatorio | Disponible al agregar el obligatorio; el 16 da 409; inactivar el último obligatorio da 409 con el nombre del checklist. Sin la casilla de foto |
+| 40 | Inspección de versión 2 | Abrir una OT de Pintura. En Inspección: título "Checklist de inspección inicial", opciones OK y Con observación. Marcar Con observación sin foto, con 4 y con 2; enviar sin fotos generales | Sin foto o con 4, el navegador avisa y no envía; con 2 se guarda sin fotos generales. El detalle muestra la etiqueta, "Con observación" y las 2 fotos junto al reactivo |
+| 41 | Límites del envío | En la inspección o en el dictamen, seleccionar 21 archivos entre fotos generales, por reactivo y PDI; después, archivos que sumen más de 100 MB | El navegador avisa con el conteo o el tamaño y no envía |
+| 42 | Dictamen de calidad (D42) | En una OT de versión 2 `en_calidad`: un solo botón "Dictamen de calidad"; título "Checklist de inspección final", chip "Pendiente" y Guardar deshabilitado con "Completa el checklist". Marcar todo Aprobado; después un reactivo Rechazado sin foto y con 1 a 3, sin observaciones; repetir con solo un reactivo opcional en Rechazado | Todo Aprobado: chip "Aprobada", aparece el PDI y el botón dice "Aprobar calidad". Con un Rechazado, aunque sea opcional: chip "Rechazada", se oculta el PDI, pide sus fotos y el botón "Rechazar calidad" va en rojo; sin foto el navegador avisa; con fotos regresa a `en_proceso`, las fotos aparecen junto al reactivo y el historial muestra "—" como comentario. La etapa y la pestaña dicen "Calidad" |
+| 43 | OT de versión 1 | Inspeccionar la OT anterior sin inspección; dictaminar la otra con un reactivo rechazado | La inspección pide los 9 puntos como antes, sin fotos por reactivo; el dictamen pide de 1 a 3 fotos del rechazado aunque no tuviera "pedir foto" |
+| 44 | Configuración congelada | Con una OT de versión 2 abierta, renombrar e inactivar reactivos del checklist inicial | La OT conserva su checklist; una OT nueva usa el nuevo |
 
 **Pruebas automáticas**, sin base de datos:
 ```bash

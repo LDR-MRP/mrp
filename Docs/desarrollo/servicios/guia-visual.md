@@ -34,7 +34,8 @@ El CSS se carga desde la propia vista, sin tocar `header_admin`, `footer_admin` 
 `#1b74a8` y `#5f666d` sustituyen a `#1f7fb8` y `#6c757d`, que no alcanzaban el contraste AA.
 
 ## Tipografía
-Barra de título: 15px, 600, mayúsculas. Folio: 22px, 600 (`srv-folio`). Valor de indicador: 20px, 600. Etiqueta de indicador: 11px, 600, mayúsculas. Cuerpo: 13px. VIN: monoespaciada (`srv-mono`).
+Barra de título: 15px, 600, mayúsculas. Folio: 22px, 600 (`srv-folio`). Valor de indicador: 20px, 600. Etiqueta de indicador: 12px, 600, mayúsculas. Cuerpo: 14px. VIN: monoespaciada (`srv-mono`).
+- Escala tipográfica del módulo (bloque 7, D43), con variables en `.srv-modulo`: `--srv-fs-base` 14px (cuerpo, tablas, pestañas, tarjetas laterales, formularios, modales y `legend`); `--srv-fs-sm` 13px (texto secundario: VIN y meta, notas de indicador, "Cargado…", notas de celda, breadcrumb, leyenda, avance de estatus, eventos del calendario, tabla de Costos del detalle y títulos de sección en mayúsculas); `--srv-fs-xs` 12px (etiquetas en mayúsculas de indicador y de captura, chips y avance en móvil). Botones (13px; bandeja 15px), valores de indicador y títulos conservan su tamaño fijo. Usa las variables en reglas nuevas; no fijes `font-size` en px para texto de cuerpo.
 
 ## Chips de estatus (`srv-chip` + variante)
 | Variante | Fondo / texto | Estatus |
@@ -62,6 +63,10 @@ Qué botones aparecen lo decide la API (`acciones_permitidas`, `acciones`); la v
 - Bloque de captura dentro de una tarjeta: `srv-captura` con `srv-captura-titulo`. Datos de solo lectura: `srv-lectura` o `srv-datos` (`<dl>`).
 - Tabla: `table srv-tabla` dentro de `table-responsive srv-tabla-marco`. Fila inactiva: `srv-fila-inactiva`. En tablas de DataTables se omite `srv-tabla-marco`.
 - Pestañas: `nav srv-tabs` (subrayado de 2px `#1b74a8`, activa en 600) y paneles `srv-panel`. Dentro de una tarjeta con padding: añadir `srv-tabs-interna`.
+- Checklists: título del checklist en `srv-item-titulo` ("Checklist de inspección inicial" o "…final"); opciones con etiqueta (OK, Con observación, Aprobado, Rechazado). La respuesta negativa muestra debajo el campo "Fotos de {reactivo} (de 1 a 3)". Avisos de bloqueo (sin tipos disponibles en Nueva OT, checklist faltante en Catálogos): `alert alert-warning`, con `.text()`.
+- Inspección y dictámenes guardados: tabla por reactivo (`srv-tabla`) con chip de resultado (OK y Aprobado en `srv-chip-hecho`, Con observación en `srv-chip-curso`, Rechazado en `srv-chip-cancelado`), comentario y miniaturas `srv-miniatura` dentro de `srv-miniaturas` que abren la evidencia; un archivo que no es imagen (PDI) va como enlace. Encabezado "Inspección inicial · fecha · usuario"; observaciones y fotos generales debajo.
+- Datos generales de la OT en `srv-lectura`, con "Editar datos" que abre un modal. Alcance: cada actividad en `srv-item` con Actividad, Horas estimadas y Mano de obra (estimado) en una fila (apilados en móvil) y sus materiales en una `srv-tabla` con subtotales y total (`srv-actividad-total`); sin estatus o permiso para editar, solo tablas de lectura. Sin sección de materiales de uso general ni botón "Solicitar adicional" (D41): los generales que la OT ya tenga se ven en lectura con la nota "Materiales de uso general (registro anterior)" (en Ejecución conservan la captura de consumo) y los adicionales existentes, en su sección, solo si hay alguno. `srv-tabla-marco` lleva `position: relative` para contener el texto oculto de las columnas sin título.
+- Dictamen de calidad (bloque 7, D42): un solo botón primario "Dictamen de calidad". En el modal, chip de resultado derivado del checklist: Pendiente (`srv-chip-info`), Aprobada (`srv-chip-hecho`) o Rechazada (`srv-chip-cancelado`). Guardar va deshabilitado con "Completa el checklist" mientras esté Pendiente; cambia a "Aprobar calidad" (`srv-btn-primario`) o a "Rechazar calidad" (`srv-btn-peligro`).
 
 ## Barra de avance e indicadores
 - Avance del flujo: `<ol class="srv-avance">` con un `<li>` por estatus; `srv-hecho` (`#0a8f7c`), `srv-actual` (`#f0a030`, con `aria-current="step"`) y pendiente (`#e9ebec`). La OT cancelada solo lleva su chip, sin barra.
@@ -69,3 +74,4 @@ Qué botones aparecen lo decide la API (`acciones_permitidas`, `acciones`); la v
 
 ## Calendario de la agenda
 Eventos: `srv-evento` con `srv-evento-programada`, `srv-evento-empalme` o `srv-evento-terminada` (colores de los chips). Los botones del calendario conservan el estilo de la plantilla, que los define con `!important`.
+- Textos de la revisión de tiempos (bloque 7, D44): pestaña y KPI "Tiempos por validar", enlace "Validar en la agenda", estado y motivo por omisión "Por validar". En código, API y base sigue llamándose "tramo por revisar" (`por_revisar`).

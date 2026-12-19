@@ -1,6 +1,6 @@
 # Módulo de Servicios — OT por VIN
 
-Responsable: Cristian Leos · Requerimiento: "Órdenes de Servicio" v1.0 (10-dic-2026) · Estado: MVP1 a MVP3 integrados en `main`; rediseño visual en `feature/servicios-ui` (17-dic-2026)
+Responsable: Cristian Leos · Requerimiento: "Órdenes de Servicio" v1.0 (10-dic-2026) · Estado: MVP1 a MVP3 y rediseño visual integrados en `main`; checklists configurables en `feature/servicios-checklists` (17-dic-2026)
 
 Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica o cualquier tipo dado de alta en Catálogos): apertura, inspección inicial, presupuesto, autorización, ejecución en taller, trabajo adicional, calidad con PDI, cierre o cancelación.
 
@@ -27,7 +27,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D18 | Tipos, campos técnicos y checklist de calidad se configuran en pantalla, con permiso propio (`SRV_CATALOGOS`) |
 | D19 | La OT congela su configuración al abrirse (`config_servicio`): los cambios de catálogo solo aplican a OT nuevas |
 | D20 | Los campos técnicos se capturan por actividad, también en los adicionales |
-| D21 | La foto de un reactivo se exige solo si sale `rechazado`; no se aprueba calidad con un reactivo rechazado |
+| D21 | **Reemplazada por D36.** La foto de un reactivo se exigía solo si salía `rechazado` y el reactivo la pedía; sigue vigente que no se aprueba calidad con un reactivo rechazado |
 | D22 | Se programa por actividad y es opcional. El lugar es opcional y sin capacidad; solo se avisa el empalme del técnico, que se puede aceptar con motivo |
 | D23 | Técnicos: usuarios activos de la planta cuyo rol puede ver la bandeja (`SRV_BANDEJA` r) |
 | D24 | El técnico registra avance con botones y el servidor pone la hora: no captura horas ni ve costos |
@@ -40,11 +40,22 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D31 | En un reproceso las actividades vuelven a la bandeja; los tiempos y la programación del ciclo anterior se conservan |
 | D32 | En Ejecución, lo que no se captura no se envía: una actividad sin iniciar no exige inicio ni pasa a captura manual |
 | D33 | **Revertida el 17-dic-2026, el mismo día.** Quitaba el checklist de la inspección inicial. Sigue vigente la sección 2.2 del requerimiento: checklist completo y al menos una foto |
+| D34 | Cada tipo de servicio tiene dos checklists configurables en Catálogos, con la misma estructura (descripción, obligatorio, orden, estado): "Checklist de inspección inicial" y "Checklist de inspección final" (el de calidad). Máximo 15 reactivos activos en cada uno. Cambia la sección 2.2: los puntos de la inspección inicial los define cada tipo |
+| D35 | La inspección inicial se responde OK o Con observación (`ok`, `con_observacion`), con comentario opcional |
+| D36 | Toda respuesta negativa exige de 1 a 3 fotos de ese reactivo: Con observación en la inspección inicial y Rechazado en el dictamen, también en las OT de versión 1. Las fotos por reactivo solo se aceptan en respuestas negativas. Se quita la casilla "Pedir foto si se rechaza"; `requiere_foto` queda en la tabla sin uso. No se aprueba calidad con un reactivo rechazado. Reemplaza D21 |
+| D37 | La OT congela `checklist_inicial` al abrirse (`config_servicio` versión 2). Las OT existentes no cambian: las de versión 1 siguen con los 9 puntos fijos, incluido combustible, y sin fotos por reactivo en la inspección |
+| D38 | Un tipo está disponible solo con al menos un reactivo obligatorio activo en cada checklist. `srv_007` no carga reactivos iniciales: hay que configurarlos en cada tipo antes de abrir OT |
+| D39 | Máximo 20 archivos y 100 MB por envío de inspección o dictamen (fotos generales, fotos por reactivo y PDI), y 10 MB por archivo. El navegador avisa antes de enviar, porque PHP descarta sin avisar lo que pase de `max_file_uploads` (20) o `post_max_size` (100M). Subir esos límites es un cambio de infraestructura aparte |
+| D40 | Solo cambian los nombres visibles y la documentación. Los internos (`calidad`, `en_calidad`, claves y rutas de la API) se conservan; la etapa, la pestaña y los botones de la OT siguen diciendo "Calidad" |
+| D41 | Materiales generales y solicitud de adicionales ocultos en pantalla (cambia la presentación de D9 y la sección 2.4); pendiente decidir si se retiran de la API y la base de datos en un cambio posterior. Los materiales se capturan en cada actividad; los generales que una OT ya tenga se ven en lectura con la nota "registro anterior", se reenvían sin cambios al guardar el alcance y conservan la captura de consumo en Ejecución, porque el cierre la exige. Los adicionales existentes se siguen mostrando, con autorizar y rechazar si están pendientes |
+| D42 | Dictamen de calidad único: el botón "Dictamen de calidad" sustituye a "Aprobar calidad" y "Rechazar calidad", y el resultado se deriva del checklist de inspección final. "Pendiente" mientras falte un reactivo obligatorio (Guardar deshabilitado); "Rechazada" si algún reactivo, aunque sea opcional, está en Rechazado: pide de 1 a 3 fotos de cada uno y oculta el PDI; "Aprobada" si no hay rechazados: pide el PDI. Las fotos generales siguen en ambos casos y lo oculto no se envía. Observaciones opcionales en ambos resultados y sin mínimo de caracteres. La API responde 422 si `resultado` no coincide con las respuestas. Sin checklist de calidad se conserva el 409 y el aviso actual |
+| D43 | Tipografía más legible en todo el módulo, sin cambiar fuente (Poppins), colores, padding ni alto de botones: cuerpo, tablas, pestañas, tarjetas laterales y modales de 13 a 14px; texto secundario y avance de estatus +1px con tope de 13px; etiquetas en mayúsculas de 11 a 12px. Botones, chips, eventos del calendario, valores de indicador y títulos sin cambio; la tabla de Costos del detalle queda en 13px porque a 1366px la columna lateral parte los montos. Se aplica con las variables `--srv-fs-base`, `--srv-fs-sm` y `--srv-fs-xs` de `.srv-modulo`, solo en `servicios.css` |
+| D44 | Solo texto de la interfaz: "Tramos por revisar" se muestra como "Tiempos por validar" (KPI del detalle y pestaña de la agenda), "Revisar en la agenda" como "Validar en la agenda", y el estado y motivo por omisión `por_revisar` como "Por validar". Internamente sigue siendo "tramo por revisar": no cambian campos de la API, columnas, enums, claves JSON, ids ni `SRV_TRAMO_MAX_HORAS`. La bandeja no muestra la revisión |
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.
 - Costos estimados y reales separados (RN-06): estimado en el presupuesto, real en la ejecución; `total_real` se fija al cerrar.
-- Evidencias obligatorias de condiciones iniciales (RN-07): la inspección inicial exige al menos una foto.
+- Evidencias obligatorias de condiciones iniciales (RN-07): la inspección inicial exige al menos una foto en total (generales o por reactivo) y de 1 a 3 por reactivo Con observación (D36).
 - No se cierra sin calidad (RN-08) y el rechazo regresa al taller en la misma OT (RN-09).
 - La cancelación exige motivo (mínimo 10 caracteres) y queda en el historial.
 - Todo cambio de estatus queda en `srv_tra_historial` y en `log_audit`.
@@ -53,20 +64,20 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 - Rediseño visual (17-dic-2026, rama `feature/servicios-ui`): solo presentación. No cambia el contrato de la API, los estatus ni las acciones, las rutas, los permisos ni la base de datos; no hay migraciones ni constantes nuevas.
 - Estilos en `Assets/css/modulos/servicios/servicios.css`, cargado desde cada vista del módulo; los archivos compartidos de la plantilla no se tocan. Clases y colores en `guia-visual.md`.
 
-## Tablas (scripts `srv_001_ddl.sql`, `srv_003_catalogos.sql` y `srv_005_agenda.sql` de `migrations/`)
+## Tablas (scripts `srv_001_ddl.sql`, `srv_003_catalogos.sql`, `srv_005_agenda.sql` y `srv_007_checklist_inicial.sql` de `migrations/`)
 | Tabla | Uso |
 | --- | --- |
 | `srv_tra_ordenes` | Cabecera: folio, VIN, tipo, estatus, planta, solicitante (`usuarioid`), responsable, totales |
 | `srv_tra_actividades` | Alcance y ejecución; un adicional es una actividad con `origen='adicional'` y `estatus_autorizacion` |
 | `srv_tra_materiales` | Cantidades y costos estimados y consumidos |
 | `srv_tra_inspecciones` | Inicial y de calidad; `respuestas` en JSON; `intento` en calidad |
-| `srv_tra_evidencias` | Fotos y archivos; `tipo_archivo` foto, pdi o documento; `idinspeccion` liga el PDI |
+| `srv_tra_evidencias` | Fotos y archivos; `tipo_archivo` foto, pdi o documento; `idinspeccion` liga el PDI y las fotos a su inspección, y `reactivo_clave` a su reactivo |
 | `srv_tra_historial` | Línea de tiempo: acción, estatus anterior y nuevo, comentario |
 | `srv_tra_actividad_campos` | Campos técnicos capturados por actividad, con copia de etiqueta y valor |
 | `srv_cat_tipos_servicio` | Tipos de servicio |
 | `srv_cat_campos` | Campos técnicos de cada tipo |
 | `srv_cat_campo_opciones` | Opciones de los campos de tipo lista |
-| `srv_cat_checklist` | Reactivos de calidad de cada tipo |
+| `srv_cat_checklist` | Reactivos de los dos checklists de cada tipo; `checklist`: `inicial` o `calidad` (inspección final) |
 | `srv_cat_lugares` | Lugares del taller, por planta |
 | `srv_tra_programacion` | Bloques planeados por actividad; vigente e históricos |
 | `srv_tra_tramos` | Tiempo real: trabajo, pausa y en proceso |
