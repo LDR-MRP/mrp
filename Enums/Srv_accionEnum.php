@@ -80,7 +80,7 @@ enum Srv_accionEnum: string
     public function requiresComment(): bool
     {
         return in_array($this, [
-            self::NO_AUTORIZAR, self::RECHAZAR_ADICIONAL, self::RECHAZAR_CALIDAD, self::CANCELAR,
+            self::NO_AUTORIZAR, self::RECHAZAR_ADICIONAL, self::CANCELAR,
         ], true);
     }
 

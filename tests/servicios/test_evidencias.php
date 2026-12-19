@@ -379,6 +379,10 @@ try {
     $mixed = array_replace($reject, ['respuestas' => $verdict('rechazado', 'aprobado')]);
     $fails(422, $mixed, ['foto_reactivo' => $photos(['color' => 1, 'acabado' => 1])], 'foto_reactivo.acabado', 'Solo se adjuntan fotos a reactivos marcados como Rechazado');
     $fails(422, $quality, ['pdi' => $pdiFile(), 'foto_reactivo' => $photos(['color' => 1])], 'foto_reactivo.color', 'foto en un dictamen aprobado');
+    // D42: el resultado debe corresponder al checklist.
+    $fails(422, array_replace($reject, ['respuestas' => $verdict('aprobado', 'aprobado')]), ['fotos' => [$upload($png)]], 'resultado', 'D42 rechazo sin ningún reactivo rechazado');
+    $optionalOnly = array_replace($reject, ['respuestas' => [...$verdict('aprobado', 'aprobado'), ['clave' => 'limpieza', 'valor' => 'rechazado']]]);
+    $fails(422, $optionalOnly, [], 'foto_reactivo.limpieza', 'D42 opcional rechazado exige foto');
     $r = $service->qualityVerdict(1, $qualityUser, $reject, ['foto_reactivo' => $photos(['color' => 1, 'acabado' => 3])]);
     $last = end($db->evidences);
     $byItem = array_count_values(array_column(array_filter($db->evidences, fn(array $e): bool =>
@@ -386,6 +390,19 @@ try {
     $assert($r->success && $r->data['estatus'] === 'en_proceso' && $last['reactivo_clave'] === 'acabado'
         && $last['idinspeccion'] === $r->data['idinspeccion'] && $byItem === ['color' => 1, 'acabado' => 3],
         'CAT-11 fotos ligadas al reactivo y al dictamen');
+
+    // D42: observaciones opcionales y sin mínimo al rechazar.
+    foreach ([['sin observaciones', []], ['observación corta', ['observaciones' => 'ok']]] as [$case, $extra]) {
+        $db->orders[1]['estatus'] = 'en_calidad';
+        $payloadD42 = ['resultado' => 'rechazada', 'respuestas' => $verdict('rechazado', 'aprobado')] + $extra;
+        $r = $service->qualityVerdict(1, $qualityUser, $payloadD42, ['foto_reactivo' => $photos(['color' => 2])]);
+        $assert($r->success && $r->data['estatus'] === 'en_proceso', 'D42 rechazo válido ' . $case);
+        $assert(end($db->history)[4] === ($extra['observaciones'] ?? null), 'D42 historial ' . $case);
+    }
+    $db->orders[1]['estatus'] = 'en_calidad';
+    $optionalPhoto = array_replace($optionalOnly, ['observaciones' => '']);
+    $r = $service->qualityVerdict(1, $qualityUser, $optionalPhoto, ['foto_reactivo' => $photos(['limpieza' => 1])]);
+    $assert($r->success && $r->data['estatus'] === 'en_proceso', 'D42 opcional rechazado basta para rechazar');
 
     // 100 MB por envío: el undécimo archivo de 10 MB ya no cabe.
     $db->orders[1]['estatus'] = 'en_calidad';

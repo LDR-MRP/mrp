@@ -335,11 +335,11 @@ const SrvAgenda = {
     // --- Tramos por revisar ---
     loadSegments() {
         this.fetch('segments', '/segments/review', rows => {
-            $('#ag-tramos-carga').text(rows.length ? '' : 'No hay tramos por revisar.');
+            $('#ag-tramos-carga').text(rows.length ? '' : 'No hay tiempos por validar.');
             $('#ag-tramos-total').text(rows.length).toggleClass('d-none', !rows.length);
             const $body = $('#ag-tramos').empty();
             rows.forEach(row => {
-                const reason = [row.abierto && 'Sigue abierto', row.excede_maximo && 'Rebasa el máximo de horas', row.cerrado_por_otro && 'Lo cerró otra persona'].filter(Boolean).join(' · ') || 'Por revisar';
+                const reason = [row.abierto && 'Sigue abierto', row.excede_maximo && 'Rebasa el máximo de horas', row.cerrado_por_otro && 'Lo cerró otra persona'].filter(Boolean).join(' · ') || 'Por validar';
                 const $row = $('<tr>');
                 [row.folio, row.actividad, row.tecnico, this.dateTime(row.inicio), row.abierto ? 'En curso' : this.dateTime(row.fin), row.horas, reason, row.observaciones ?? '—'].forEach(text => $row.append($('<td>', {text: text ?? '—'})));
                 $body.append($row.append($('<td>').append(this.segmentButtons(row))));

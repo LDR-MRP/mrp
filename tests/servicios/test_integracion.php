@@ -339,6 +339,12 @@ try {
     // foto_reactivo[clave][]: el arreglo de $_FILES llega anidado por clave.
     $nested = fn(int $n): array => array_map(fn(array $v): array => ['color' => $v], $file($n));
     $verdictRequest = fn(): array => requestErrors(new Requests\Srv_ordenes\QualityVerdictRequest());
+    // D42: observaciones opcionales y sin mínimo de caracteres en ambos resultados.
+    foreach ([[], ['observaciones' => ''], ['observaciones' => 'ok']] as $observaciones) {
+        $_POST = ['resultado' => 'rechazada', 'respuestas' => '[]'] + $observaciones;
+        $_FILES = [];
+        verify($verdictRequest() === [], 'El Request exige observaciones al rechazar: ' . json_encode($observaciones));
+    }
     $_POST = ['resultado' => 'rechazada', 'observaciones' => 'Corregir acabado', 'respuestas' => '[]'];
     $_FILES = ['fotos' => $file(11), 'foto_reactivo' => $nested(10)];
     verify(isset($verdictRequest()['archivos']), 'Las fotos por reactivo no cuentan para el máximo de 20.');

@@ -68,7 +68,7 @@ try {
         [Srv_accionEnum::RECHAZAR_ADICIONAL, [Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR], Srv_estatusEnum::EN_PROCESO, 'u', AuditAction::REJECTED, true],
         [Srv_accionEnum::ENVIAR_CALIDAD, [Srv_estatusEnum::EN_PROCESO], Srv_estatusEnum::EN_CALIDAD, 'w', AuditAction::UPDATED, false],
         [Srv_accionEnum::APROBAR_CALIDAD, [Srv_estatusEnum::EN_CALIDAD], Srv_estatusEnum::LIBERADA, 'u', AuditAction::APPROVED, false],
-        [Srv_accionEnum::RECHAZAR_CALIDAD, [Srv_estatusEnum::EN_CALIDAD], Srv_estatusEnum::EN_PROCESO, 'u', AuditAction::REJECTED, true],
+        [Srv_accionEnum::RECHAZAR_CALIDAD, [Srv_estatusEnum::EN_CALIDAD], Srv_estatusEnum::EN_PROCESO, 'u', AuditAction::REJECTED, false],
         [Srv_accionEnum::CERRAR, [Srv_estatusEnum::LIBERADA], Srv_estatusEnum::FINALIZADA, 'u', AuditAction::FINALIZED, false],
         [Srv_accionEnum::CANCELAR, [
             Srv_estatusEnum::REGISTRADA, Srv_estatusEnum::INSPECCIONADA,

@@ -401,6 +401,11 @@ class Srv_flujoService
                 }
             }
         }
+        // D42: el resultado se deriva del checklist; un rechazo necesita al menos un reactivo rechazado.
+        if (!$errores && $accion === Srv_accionEnum::RECHAZAR_CALIDAD
+            && !in_array('rechazado', array_column($respuestas, 'valor'), true)) {
+            $errores['resultado'] = 'Para rechazar la calidad marca al menos un reactivo como rechazado.';
+        }
         if ($errores) {
             $this->invalid($errores);
         }

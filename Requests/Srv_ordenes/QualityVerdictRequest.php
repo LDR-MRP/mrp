@@ -22,7 +22,8 @@ class QualityVerdictRequest extends BaseOrdenRequest
             }
             $this->text($row, 'comentario', 'respuestas.' . $i . '.comentario');
         }
-        $this->comment($result === 'rechazada', 'observaciones');
+        // Observaciones opcionales en ambos resultados y sin mínimo de caracteres (D42).
+        $this->comment(false, 'observaciones');
         $count = $this->uploads('pdi', $result === 'aprobada');
         if (isset($_FILES['pdi']['error']) && is_array($_FILES['pdi']['error'])) {
             $this->addError('pdi', 'Debe ser un único archivo.');
