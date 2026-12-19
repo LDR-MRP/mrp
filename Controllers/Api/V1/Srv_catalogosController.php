@@ -73,7 +73,7 @@ class Srv_catalogosController
     {
         return $this->respond(
             fn(array $payload) => $this->catalogs()->storeChecklistItem($id, $payload, $this->request['auth_user']),
-            fn() => new CatalogoRequests\ReactivoRequest()
+            fn() => new CatalogoRequests\ReactivoRequest(true)
         );
     }
 
@@ -81,7 +81,7 @@ class Srv_catalogosController
     {
         return $this->respond(
             fn(array $payload) => $this->catalogs()->updateChecklistItem($id, $payload, $this->request['auth_user']),
-            fn() => new CatalogoRequests\ReactivoRequest()
+            fn() => new CatalogoRequests\ReactivoRequest(false)
         );
     }
 

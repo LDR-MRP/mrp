@@ -10,16 +10,27 @@ class Srv_catalogosService
     use Loggable;
 
     private const ACTIVO = 2;
-    /** Caben en un dictamen junto con el PDI (máximo 10 archivos por petición). */
-    private const MAX_REACTIVOS_FOTO = 9;
+    /** Reactivos activos por checklist: cada uno negativo exige su foto y el envío admite 20 archivos. */
+    private const MAX_REACTIVOS = 15;
     private const NOMBRES = [
         Srv_catalogoModel::TIPO => 'tipo de servicio',
         Srv_catalogoModel::CAMPO => 'campo técnico',
         Srv_catalogoModel::OPCION => 'opción',
-        Srv_catalogoModel::REACTIVO => 'reactivo',
+        Srv_catalogoModel::REACTIVO => 'reactivo de inspección final',
+        Srv_catalogoModel::REACTIVO_INICIAL => 'reactivo de inspección inicial',
     ];
     private const CLAVE_MAX = [
-        Srv_catalogoModel::TIPO => 20, Srv_catalogoModel::CAMPO => 60, Srv_catalogoModel::REACTIVO => 60,
+        Srv_catalogoModel::TIPO => 20, Srv_catalogoModel::CAMPO => 60,
+        Srv_catalogoModel::REACTIVO => 60, Srv_catalogoModel::REACTIVO_INICIAL => 60,
+    ];
+    /** Valor interno del checklist (API y srv_cat_checklist.checklist) y su sección del modelo. */
+    private const CHECKLISTS = [
+        'inicial' => Srv_catalogoModel::REACTIVO_INICIAL,
+        'calidad' => Srv_catalogoModel::REACTIVO,
+    ];
+    private const CHECKLIST_NOMBRES = [
+        Srv_catalogoModel::REACTIVO_INICIAL => 'checklist de inspección inicial',
+        Srv_catalogoModel::REACTIVO => 'checklist de inspección final',
     ];
 
     private Srv_catalogoModel $model;
@@ -40,6 +51,9 @@ class Srv_catalogosService
             return array_map(fn(array $row): array => $this->typeData($row) + [
                 'campos_activos' => (int)$row['campos_activos'],
                 'reactivos_activos' => (int)$row['reactivos_activos'],
+                'reactivos_inicial_activos' => (int)$row['reactivos_inicial_activos'],
+                'checklists_faltantes' => $this->missing(
+                    (int)$row['reactivos_inicial_obligatorios'], (int)$row['reactivos_obligatorios']),
                 'disponible' => $this->available($row),
             ], $this->model->types());
         });
@@ -115,12 +129,12 @@ class Srv_catalogosService
     {
         return $this->run(function () use ($typeId, $payload, $user): array {
             $this->permission($user, 'w');
+            $section = self::CHECKLISTS[$payload['checklist'] ?? 'calidad'];
             $this->begin();
             $this->openType($typeId);
-            if ($payload['requiere_foto'] && $this->photoLimit($typeId)) {
-                $this->invalid(['requiere_foto' => $this->photoMessage()]);
-            }
-            $this->create(Srv_catalogoModel::REACTIVO, $typeId, $payload['descripcion'], $payload, $user);
+            $this->itemLimit($section, $typeId);
+            unset($payload['checklist']);
+            $this->create($section, $typeId, $payload['descripcion'], $payload, $user);
             return $this->detail($typeId);
         }, 201);
     }
@@ -129,16 +143,14 @@ class Srv_catalogosService
     {
         return $this->run(function () use ($id, $payload, $user): array {
             $this->permission($user, 'u');
-            $item = $this->openChild(Srv_catalogoModel::REACTIVO, $id);
+            $section = $this->itemSection($id);
+            $item = $this->openChild($section, $id);
             $typeId = (int)$item['idtipo_servicio'];
-            $this->unique(Srv_catalogoModel::REACTIVO, $typeId, $payload['descripcion'], $id);
-            if ($payload['requiere_foto'] && $this->photoLimit($typeId, $id)) {
-                $this->invalid(['requiere_foto' => $this->photoMessage()]);
-            }
+            $this->unique($section, $typeId, $payload['descripcion'], $id);
             if (!$payload['obligatorio']) {
-                $this->keepMandatory($item);
+                $this->keepMandatory($section, $item);
             }
-            $this->save(Srv_catalogoModel::REACTIVO, $id, $payload, $user);
+            $this->save($section, $id, $payload, $user);
             return $this->detail($typeId);
         });
     }
@@ -167,14 +179,15 @@ class Srv_catalogosService
     {
         return $this->run(function () use ($id, $active, $user): array {
             $this->permission($user, 'd');
-            $item = $this->openChild(Srv_catalogoModel::REACTIVO, $id, false);
+            $section = $this->itemSection($id);
+            $item = $this->openChild($section, $id, false);
             $typeId = (int)$item['idtipo_servicio'];
             if (!$active) {
-                $this->keepMandatory($item);
-            } elseif ((int)$item['requiere_foto'] === 1 && $this->photoLimit($typeId, $id)) {
-                throw new Exception($this->photoMessage(), 409);
+                $this->keepMandatory($section, $item);
+            } elseif (!$this->active($item)) {
+                $this->itemLimit($section, $typeId);
             }
-            $this->switchStatus(Srv_catalogoModel::REACTIVO, $item, $id, $active, $user);
+            $this->switchStatus($section, $item, $id, $active, $user);
             return $this->detail($typeId);
         });
     }
@@ -190,15 +203,21 @@ class Srv_catalogosService
             $this->invalid(['tipo_servicio' => 'Tipo de servicio no válido o inactivo.']);
         }
         $id = (int)$type['idtipo_servicio'];
-        $checklist = array_map(static fn(array $r): array => [
-            'clave' => $r['clave'], 'descripcion' => $r['descripcion'],
-            'obligatorio' => (bool)$r['obligatorio'], 'requiere_foto' => (bool)$r['requiere_foto'],
-        ], $this->model->children(Srv_catalogoModel::REACTIVO, $id, true, true));
-        if (!in_array(true, array_column($checklist, 'obligatorio'), true)) {
-            $this->invalid(['tipo_servicio' => 'El tipo de servicio no tiene checklist de calidad configurado.']);
+        $checklists = [];
+        $missing = [];
+        foreach ([Srv_catalogoModel::REACTIVO_INICIAL, Srv_catalogoModel::REACTIVO] as $section) {
+            $checklists[$section] = array_map(static fn(array $r): array => [
+                'clave' => $r['clave'], 'descripcion' => $r['descripcion'], 'obligatorio' => (bool)$r['obligatorio'],
+            ], $this->model->children($section, $id, true, true));
+            if (!in_array(true, array_column($checklists[$section], 'obligatorio'), true)) {
+                $missing[] = 'el ' . ucfirst(self::CHECKLIST_NOMBRES[$section]);
+            }
+        }
+        if ($missing) {
+            $this->invalid(['tipo_servicio' => 'Falta configurar ' . implode(' y ', $missing) . ' de este tipo de servicio.']);
         }
         return [
-            'version' => 1, 'clave' => $type['clave'], 'nombre' => $type['nombre'],
+            'version' => 2, 'clave' => $type['clave'], 'nombre' => $type['nombre'],
             'campos' => array_map(fn(array $f): array => [
                 'idcampo' => (int)$f['idcampo'], 'clave' => $f['clave'], 'etiqueta' => $f['etiqueta'],
                 'tipo_dato' => $f['tipo_dato'], 'obligatorio' => (bool)$f['obligatorio'],
@@ -206,7 +225,8 @@ class Srv_catalogosService
                     'idopcion' => (int)$o['idopcion'], 'etiqueta' => $o['etiqueta'],
                 ], $this->model->children(Srv_catalogoModel::OPCION, (int)$f['idcampo'], true, true)),
             ], $this->model->children(Srv_catalogoModel::CAMPO, $id, true, true)),
-            'checklist' => $checklist,
+            'checklist' => $checklists[Srv_catalogoModel::REACTIVO],
+            'checklist_inicial' => $checklists[Srv_catalogoModel::REACTIVO_INICIAL],
         ];
     }
 
@@ -217,8 +237,16 @@ class Srv_catalogosService
             $this->notFound(Srv_catalogoModel::TIPO);
         }
         $items = $this->model->children(Srv_catalogoModel::REACTIVO, $id);
+        $initial = $this->model->children(Srv_catalogoModel::REACTIVO_INICIAL, $id);
+        $mandatory = fn(array $rows): int => count(array_filter($rows, fn(array $r): bool => $this->mandatory($r)));
+        $missing = $this->missing($mandatory($initial), $mandatory($items));
+        $checklist = fn(array $rows): array => array_map(fn(array $r): array => [
+            'idreactivo' => (int)$r['idreactivo'], 'clave' => $r['clave'], 'descripcion' => $r['descripcion'],
+            'obligatorio' => (bool)$r['obligatorio'], 'orden' => (int)$r['orden'], 'activo' => $this->active($r),
+        ], $rows);
         return $this->typeData($type) + [
-            'disponible' => $this->active($type) && array_filter($items, fn(array $r): bool => $this->mandatory($r)) !== [],
+            'disponible' => $this->active($type) && $missing === [],
+            'checklists_faltantes' => $missing,
             'campos' => array_map(fn(array $f): array => [
                 'idcampo' => (int)$f['idcampo'], 'clave' => $f['clave'], 'etiqueta' => $f['etiqueta'],
                 'tipo_dato' => $f['tipo_dato'], 'tipo_dato_label' => Srv_tipoDatoEnum::from($f['tipo_dato'])->label(),
@@ -227,11 +255,8 @@ class Srv_catalogosService
                     'idopcion' => (int)$o['idopcion'], 'etiqueta' => $o['etiqueta'], 'activo' => $this->active($o),
                 ], $this->model->children(Srv_catalogoModel::OPCION, (int)$f['idcampo'])),
             ], $this->model->children(Srv_catalogoModel::CAMPO, $id)),
-            'checklist' => array_map(fn(array $r): array => [
-                'idreactivo' => (int)$r['idreactivo'], 'clave' => $r['clave'], 'descripcion' => $r['descripcion'],
-                'obligatorio' => (bool)$r['obligatorio'], 'requiere_foto' => (bool)$r['requiere_foto'],
-                'orden' => (int)$r['orden'], 'activo' => $this->active($r),
-            ], $items),
+            'checklist' => $checklist($items),
+            'checklist_inicial' => $checklist($initial),
         ];
     }
 
@@ -402,30 +427,44 @@ class Srv_catalogosService
             : "Ya existe «{$label}» como {$name}, en estado inactivo. Puedes reactivar ese registro en lugar de crear otro.", 409);
     }
 
-    /** Un tipo activo con reactivos obligatorios no puede quedarse sin ninguno. */
-    private function keepMandatory(array $item): void
+    /** Un checklist con reactivos obligatorios no puede quedarse sin ninguno. */
+    private function keepMandatory(string $section, array $item): void
     {
         if (!$this->mandatory($item)) {
             return;
         }
-        foreach ($this->model->children(Srv_catalogoModel::REACTIVO, (int)$item['idtipo_servicio'], true) as $row) {
+        foreach ($this->model->children($section, (int)$item['idtipo_servicio'], true) as $row) {
             if ((int)$row['idreactivo'] !== (int)$item['idreactivo'] && $this->mandatory($row)) {
                 return;
             }
         }
-        throw new Exception('El tipo de servicio debe conservar al menos un reactivo obligatorio activo.', 409);
+        throw new Exception('El ' . self::CHECKLIST_NOMBRES[$section]
+            . ' debe conservar al menos un reactivo obligatorio activo.', 409);
     }
 
-    private function photoLimit(int $typeId, int $exceptId = 0): bool
+    /** Antes de agregar o reactivar un reactivo, con el tipo ya bloqueado. */
+    private function itemLimit(string $section, int $typeId): void
     {
-        return count(array_filter($this->model->children(Srv_catalogoModel::REACTIVO, $typeId, true),
-            static fn(array $r): bool => (int)$r['requiere_foto'] === 1 && (int)$r['idreactivo'] !== $exceptId
-        )) >= self::MAX_REACTIVOS_FOTO;
+        if (count($this->model->children($section, $typeId, true)) >= self::MAX_REACTIVOS) {
+            throw new Exception('El ' . self::CHECKLIST_NOMBRES[$section] . ' admite máximo '
+                . self::MAX_REACTIVOS . ' reactivos activos.', 409);
+        }
     }
 
-    private function photoMessage(): string
+    /** Sección del modelo según el checklist del reactivo; 404 si no existe. */
+    private function itemSection(int $id): string
     {
-        return 'Máximo ' . self::MAX_REACTIVOS_FOTO . ' reactivos activos con foto por tipo de servicio.';
+        $checklist = $this->model->checklistOf($id);
+        if ($checklist === null || !isset(self::CHECKLISTS[$checklist])) {
+            throw new Exception('Reactivo no encontrado.', 404);
+        }
+        return self::CHECKLISTS[$checklist];
+    }
+
+    /** Checklists sin reactivo obligatorio activo, con su valor interno. */
+    private function missing(int $initialMandatory, int $finalMandatory): array
+    {
+        return array_keys(array_filter(['inicial' => $initialMandatory === 0, 'calidad' => $finalMandatory === 0]));
     }
 
     private function newClave(string $section, ?int $parentId, string $label): string
@@ -455,10 +494,8 @@ class Srv_catalogosService
 
     private function flags(array $data): array
     {
-        foreach (['obligatorio', 'requiere_foto'] as $key) {
-            if (isset($data[$key])) {
-                $data[$key] = (int)$data[$key];
-            }
+        if (isset($data['obligatorio'])) {
+            $data['obligatorio'] = (int)$data['obligatorio'];
         }
         return $data;
     }
@@ -468,10 +505,11 @@ class Srv_catalogosService
         return (int)$row['estado'] === self::ACTIVO;
     }
 
-    /** Fila de types(): activo y con al menos un reactivo obligatorio. */
+    /** Fila de types(): activo y con al menos un reactivo obligatorio activo en cada checklist. */
     private function available(array $row): bool
     {
-        return $this->active($row) && (int)$row['reactivos_obligatorios'] > 0;
+        return $this->active($row) && (int)$row['reactivos_obligatorios'] > 0
+            && (int)$row['reactivos_inicial_obligatorios'] > 0;
     }
 
     private function mandatory(array $item): bool

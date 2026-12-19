@@ -195,14 +195,9 @@ class Srv_flujoService
         if ($accion->requiresComment() && mb_strlen($comentario ?? '', 'UTF-8') < 10) {
             $this->invalid([$calidad ? 'observaciones' : 'comentario' => 'Debe tener al menos 10 caracteres.']);
         }
-        if ($accion === Srv_accionEnum::INSPECCIONAR) {
-            if (!is_array($payload['respuestas'] ?? null)) {
-                $this->invalid(['respuestas' => 'Se requiere un arreglo de respuestas.']);
-            }
-            $errores = Srv_checklistEnum::validate('inspeccion_inicial', $payload['respuestas']);
-            if ($errores) {
-                $this->invalid($errores);
-            }
+        // El checklist concreto depende de la OT; se valida en applyAction con la OT bloqueada.
+        if ($accion === Srv_accionEnum::INSPECCIONAR && !is_array($payload['respuestas'] ?? null)) {
+            $this->invalid(['respuestas' => 'Se requiere un arreglo de respuestas.']);
         }
         if ($calidad) {
             $resultado = $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'aprobada' : 'rechazada';
@@ -222,8 +217,16 @@ class Srv_flujoService
         $idorden = (int)$orden['idorden'];
         $userId = (int)$user['id'];
         if ($accion === Srv_accionEnum::INSPECCIONAR) {
+            [$checklist, $negativa] = $this->initialChecklist($orden);
+            $errores = Srv_checklistEnum::validateItems($checklist, $payload['respuestas']);
+            if ($errores) {
+                $this->invalid($errores);
+            }
+            if ($negativa !== null) {
+                $payload['respuestas'] = $this->labeled($checklist, $payload['respuestas']);
+            }
             $id = $this->createInspection($idorden, 'inicial', 0, $payload, $userId);
-            $this->saveFiles($idorden, $id, 'inspeccion', 'foto', $payload, $rutas);
+            $this->saveFiles($idorden, $id, 'inspeccion', 'foto', $payload, $rutas, $checklist, $negativa);
             return ['idinspeccion' => $id];
         }
         if (in_array($accion, [Srv_accionEnum::APROBAR_CALIDAD, Srv_accionEnum::RECHAZAR_CALIDAD], true)) {
@@ -232,7 +235,7 @@ class Srv_flujoService
             $intento = $this->inspeccionModel->countQualityAttempts($idorden) + 1;
             $id = $this->createInspection($idorden, 'calidad', $intento, $payload, $userId);
             $this->saveFiles($idorden, $id, 'calidad',
-                $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas, $checklist);
+                $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas, $checklist, 'rechazado');
             return ['idinspeccion' => $id, 'intento' => $intento];
         }
         if ($accion === Srv_accionEnum::CANCELAR) {
@@ -364,6 +367,19 @@ class Srv_flujoService
         }
     }
 
+    /**
+     * Inspección inicial de la OT y su respuesta negativa. Las OT de versión 1 siguen con los
+     * 9 puntos fijos, sin fotos por reactivo (negativa null).
+     */
+    private function initialChecklist(array $orden): array
+    {
+        $config = $this->camposService->configOf($orden);
+        if (is_array($config['checklist_inicial'] ?? null)) {
+            return [Srv_checklistEnum::initialItems($config['checklist_inicial']), 'con_observacion'];
+        }
+        return [Srv_checklistEnum::items(Srv_checklistEnum::INSPECCION_INICIAL->value), null];
+    }
+
     /** Reactivos congelados al abrir la OT, con sus opciones. */
     private function qualityChecklist(array $orden): array
     {
@@ -385,9 +401,20 @@ class Srv_flujoService
                 }
             }
         }
+        // D42: el resultado se deriva del checklist; un rechazo necesita al menos un reactivo rechazado.
+        if (!$errores && $accion === Srv_accionEnum::RECHAZAR_CALIDAD
+            && !in_array('rechazado', array_column($respuestas, 'valor'), true)) {
+            $errores['resultado'] = 'Para rechazar la calidad marca al menos un reactivo como rechazado.';
+        }
         if ($errores) {
             $this->invalid($errores);
         }
+        return $this->labeled($checklist, $respuestas);
+    }
+
+    /** Respuestas ya validadas con la etiqueta vigente en la OT, que nunca se toma del cliente. */
+    private function labeled(array $checklist, array $respuestas): array
+    {
         $etiquetas = array_column($checklist, 'descripcion', 'clave');
         return array_map(static fn(array $r): array => ['clave' => $r['clave'], 'etiqueta' => $etiquetas[$r['clave']]]
             + array_intersect_key($r, ['valor' => true, 'comentario' => true]), array_values($respuestas));
@@ -445,9 +472,10 @@ class Srv_flujoService
         return $id;
     }
 
+    /** $negativa: respuesta que exige fotos del reactivo; null si la inspección no admite fotos por reactivo. */
     private function saveFiles(
         int $idorden, int $idinspeccion, string $etapa, ?string $tipoRequerido, array $payload, array &$rutas,
-        array $checklist = []
+        array $checklist = [], ?string $negativa = null
     ): void {
         $guardar = $payload['guardar_archivos'] ?? null;
         $ids = [];
@@ -466,8 +494,7 @@ class Srv_flujoService
             $ids = $guardados['ids_evidencia'];
         }
         $encontrado = false;
-        $conFoto = [];
-        $claves = array_column($checklist, 'clave');
+        $fotos = [];
         foreach ($ids as $id) {
             $evidencia = $this->evidenciaModel->get((int)$id);
             if (!$evidencia || (int)$evidencia['idorden'] !== $idorden
@@ -477,29 +504,43 @@ class Srv_flujoService
             $encontrado = $encontrado || $evidencia['tipo_archivo'] === $tipoRequerido;
             $reactivo = $evidencia['reactivo_clave'] ?? null;
             if ($reactivo !== null) {
-                if (!in_array($reactivo, $claves, true)) {
-                    $this->invalid(['foto_reactivo.' . $reactivo => 'El reactivo no pertenece al checklist.']);
-                }
-                $conFoto[$reactivo] = true;
+                $fotos[$reactivo] = ($fotos[$reactivo] ?? 0) + 1;
             }
         }
-        $this->requireItemPhotos($checklist, $payload['respuestas'], $conFoto);
+        $this->requireItemPhotos($checklist, $payload['respuestas'], $fotos, $negativa);
         if ($tipoRequerido !== null && !$encontrado) {
             $this->invalid([$tipoRequerido === 'pdi' ? 'pdi' : 'fotos' =>
                 $tipoRequerido === 'pdi' ? 'Debes cargar un PDI en este dictamen.' : 'Debes guardar al menos una foto.']);
         }
     }
 
-    /** Cada reactivo rechazado que requiere foto debe traer la suya en este mismo dictamen. */
-    private function requireItemPhotos(array $checklist, array $respuestas, array $conFoto): void
+    /**
+     * Fotos por reactivo ($fotos: clave => cantidad), en la misma inspección o dictamen: solo en
+     * reactivos del checklist con respuesta negativa, y de 1 a 3 en cada respuesta negativa.
+     */
+    private function requireItemPhotos(array $checklist, array $respuestas, array $fotos, ?string $negativa): void
     {
         $reactivos = array_column($checklist, null, 'clave');
+        $valores = array_column($respuestas, 'valor', 'clave');
+        $maximo = Srv_checklistEnum::MAX_FOTOS_REACTIVO;
         $errores = [];
-        foreach ($respuestas as $respuesta) {
-            $reactivo = $reactivos[$respuesta['clave']] ?? null;
-            if ($reactivo !== null && $reactivo['requiere_foto'] && $respuesta['valor'] === 'rechazado'
-                && !isset($conFoto[$respuesta['clave']])) {
-                $errores['foto_reactivo.' . $respuesta['clave']] = 'Adjunta la foto de: ' . $reactivo['descripcion'] . '.';
+        foreach ($fotos as $clave => $total) {
+            $campo = 'foto_reactivo.' . $clave;
+            if (!isset($reactivos[$clave])) {
+                $errores[$campo] = 'El reactivo no pertenece al checklist.';
+            } elseif ($negativa === null) {
+                $errores[$campo] = 'Esta inspección no admite fotos por reactivo.';
+            } elseif (($valores[$clave] ?? null) !== $negativa) {
+                $errores[$campo] = 'Solo se adjuntan fotos a reactivos marcados como '
+                    . Srv_checklistEnum::NEGATIVAS[$negativa] . '.';
+            } elseif ($total > $maximo) {
+                $errores[$campo] = "Máximo {$maximo} fotos por reactivo.";
+            }
+        }
+        foreach ($negativa === null ? [] : $respuestas as $respuesta) {
+            if ($respuesta['valor'] === $negativa && !isset($fotos[$respuesta['clave']])) {
+                $errores['foto_reactivo.' . $respuesta['clave']] = 'Adjunta al menos una foto de: '
+                    . $reactivos[$respuesta['clave']]['descripcion'] . '.';
             }
         }
         if ($errores) {

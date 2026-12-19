@@ -1,4 +1,5 @@
-<?php foreach (['tipo' => 'Tipo de servicio', 'campo' => 'Campo técnico', 'reactivo' => 'Reactivo de calidad'] as $seccion => $titulo): ?>
+<?php // Un solo modal de reactivo para los dos checklists: el JS pone el título y el checklist. ?>
+<?php foreach (['tipo' => 'Tipo de servicio', 'campo' => 'Campo técnico', 'reactivo' => 'Reactivo'] as $seccion => $titulo): ?>
 <div class="modal fade" id="modal-<?= $seccion; ?>" tabindex="-1" aria-labelledby="titulo-<?= $seccion; ?>" aria-hidden="true"><div class="modal-dialog"><div class="modal-content">
     <form class="form-catalogo" data-seccion="<?= $seccion; ?>" autocomplete="off">
         <div class="modal-header"><h5 class="modal-title" id="titulo-<?= $seccion; ?>"><?= $titulo; ?></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
@@ -19,7 +20,6 @@
             </fieldset>
             <?php else: ?>
             <label for="reactivo-descripcion" class="form-label">Descripción *</label><input id="reactivo-descripcion" name="descripcion" maxlength="150" required class="form-control mb-3">
-            <div class="form-check mb-2"><input type="checkbox" id="reactivo-foto" name="requiere_foto" class="form-check-input"><label for="reactivo-foto" class="form-check-label">Pedir foto si se rechaza</label></div>
             <?php endif; ?>
             <?php if ($seccion !== 'tipo'): ?>
             <div class="form-check mb-3"><input type="checkbox" id="<?= $seccion; ?>-obligatorio" name="obligatorio" class="form-check-input"><label for="<?= $seccion; ?>-obligatorio" class="form-check-label">Obligatorio</label></div>

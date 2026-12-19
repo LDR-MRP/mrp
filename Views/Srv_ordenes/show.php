@@ -44,9 +44,9 @@
             <p class="srv-indicador-nota" id="ot-horas-nota"></p>
         </div>
         <div class="srv-indicador d-none" id="ot-ind-tramos">
-            <p class="srv-indicador-etiqueta">Tramos por revisar</p>
+            <p class="srv-indicador-etiqueta">Tiempos por validar</p>
             <p class="srv-indicador-valor" id="ot-tramos">—</p>
-            <p class="srv-indicador-nota"><a href="<?= base_url(); ?>/srv_agenda">Revisar en la agenda</a></p>
+            <p class="srv-indicador-nota"><a href="<?= base_url(); ?>/srv_agenda">Validar en la agenda</a></p>
         </div>
     </div>
     <div class="row">

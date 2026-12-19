@@ -11,7 +11,7 @@
 <div class="srv-card">
 <ul class="nav srv-tabs" role="tablist">
     <li class="nav-item" role="presentation"><button class="nav-link active" id="ag-tab-calendario" data-bs-toggle="tab" data-bs-target="#ag-panel-calendario" type="button" role="tab" aria-controls="ag-panel-calendario" aria-selected="true">Calendario</button></li>
-    <li class="nav-item" role="presentation"><button class="nav-link" id="ag-tab-tramos" data-bs-toggle="tab" data-bs-target="#ag-panel-tramos" type="button" role="tab" aria-controls="ag-panel-tramos" aria-selected="false">Tramos por revisar <span id="ag-tramos-total" class="srv-chip srv-chip-curso ms-1 d-none"></span></button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link" id="ag-tab-tramos" data-bs-toggle="tab" data-bs-target="#ag-panel-tramos" type="button" role="tab" aria-controls="ag-panel-tramos" aria-selected="false">Tiempos por validar <span id="ag-tramos-total" class="srv-chip srv-chip-curso ms-1 d-none"></span></button></li>
     <li class="nav-item" role="presentation" data-permiso="SRV_CATALOGOS|r"><button class="nav-link" id="ag-tab-lugares" data-bs-toggle="tab" data-bs-target="#ag-panel-lugares" type="button" role="tab" aria-controls="ag-panel-lugares" aria-selected="false">Lugares</button></li>
 </ul>
 <div class="tab-content srv-panel">

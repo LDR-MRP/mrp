@@ -1,6 +1,6 @@
 # Procedimiento de habilitación por ambiente
 
-Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller y bandeja del técnico) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2 y MVP3.
+Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller y bandeja del técnico) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`).
 
 **Importa el orden:** la base y las constantes van **antes** de publicar el código. Por eso los pasos 1 a 3 se hacen antes de integrar el PR. El código anterior sigue funcionando con la base ya migrada.
 
@@ -24,8 +24,9 @@ Corre los scripts de `migrations/` en este orden. Todos se pueden repetir: no du
 | 4 | `srv_004_modulo_catalogos.sql` | Módulo Catálogos | Imprime los tres `idmodulo`; ninguno sale `NULL` |
 | 5 | `srv_005_agenda.sql` | 4 tablas del taller: lugares, programación, tramos y correcciones | Sin errores |
 | 6 | `srv_006_modulos_taller.sql` | Módulos Agenda del taller y Bandeja del técnico | Imprime los cinco `idmodulo`; ninguno sale `NULL` |
+| 7 | `srv_007_checklist_inicial.sql` | Columna `checklist` en `srv_cat_checklist` (`inicial` o `calidad`) y llaves únicas por checklist. No carga reactivos | Muestra la columna y las dos llaves con `checklist` |
 
-- Si el ambiente ya tiene los primeros, basta con los que falten, en orden. Con el MVP2 ya habilitado: `srv_005` y `srv_006`.
+- Si el ambiente ya tiene los primeros, basta con los que falten, en orden. Con el MVP2 ya habilitado: `srv_005` a `srv_007`. Con el MVP3 ya habilitado: `srv_007`.
 - Si un script falla, corrige la causa y vuelve a correrlo completo.
 - Los archivos `*_rollback_local.sql` son solo para equipos locales. No se usan en staging ni en producción.
 
@@ -47,12 +48,18 @@ Opcional: `SRV_TRAMO_MAX_HORAS`, horas de un tramo de trabajo a partir de las cu
 ## 4. Publicar el código
 - Publica backend y frontend juntos.
 - `composer dump-autoload` manual: **no aplica**. El autoload del proyecto localiza las clases `Srv_` por ruta.
+- Límites de PHP: el módulo depende de `max_file_uploads = 20` y `post_max_size = 100M` (y `upload_max_filesize` de al menos 10M). Con valores menores, PHP descarta sin avisar los archivos que sobran o el envío completo; la pantalla avisa antes de enviar con esos mismos límites. Subirlos sería un cambio de infraestructura aparte.
 - El usuario de PHP debe poder escribir en `storage/`: ahí se guardan las evidencias, en `storage/srv_evidencias/`. La carpeta no está en el repositorio y debe conservarse entre despliegues.
 
 ## 5. Volver a correr `srv_003`
 Solo si el ambiente viene del MVP1; con el MVP2 ya habilitado no hace falta. Córrelo otra vez **después** de publicar el código. Una OT abierta con el código anterior entre los pasos 2 y 4 queda sin `config_servicio`, y su dictamen de calidad responde 409. Esta corrida la repara. Confirma que `ordenes_sin_config` sea 0.
 
-## 6. Permisos
+## 6. Configurar los checklists de cada tipo
+**Antes de usar el módulo.** `srv_007` no carga reactivos de inspección inicial: al publicar, ningún tipo está disponible y "Nueva OT" avisa que faltan los checklists. En Catálogos, cada tipo necesita al menos un reactivo obligatorio activo en el "Checklist de inspección inicial" y en el "Checklist de inspección final".
+
+Captura al final el reactivo obligatorio: con él, el tipo queda disponible y una OT abierta en ese momento congela los checklists como estén. Las OT abiertas antes siguen con los 9 puntos fijos.
+
+## 7. Permisos
 En la pantalla de **Roles**, con el icono de llave de cada rol:
 
 | Para | Servicios - Menú | Órdenes de servicio | Catálogos |
@@ -76,11 +83,11 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 - Sin **Ver** en "Servicios - Menú", el rol no ve ninguna opción del módulo en el menú, aunque tenga las demás.
 - `srv_002`, `srv_004` y `srv_006` solo asignan permisos al rol "Desarrollador local". En los demás ambientes se asignan aquí. Los roles definitivos dependen de P-01.
 
-## 7. Verificación
+## 8. Verificación
 1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller y Bandeja del técnico, según los permisos.
-2. Catálogos lista Pintura (5 reactivos, 3 campos) y Mecánica (4 reactivos, 2 campos), ambas `Disponible`. Los conteos aplican si nadie los ha editado.
-3. "Nueva OT" ofrece los dos tipos.
-4. Una OT anterior al cambio abre y muestra su checklist original.
+2. Catálogos lista Pintura (5 reactivos finales, 3 campos) y Mecánica (4 reactivos finales, 2 campos). Antes del paso 6 muestran "Falta checklist de inspección inicial"; después, `Disponible`. Los conteos aplican si nadie los ha editado.
+3. "Nueva OT" ofrece los tipos configurados en el paso 6.
+4. Una OT anterior al cambio abre y muestra su checklist original; su inspección inicial pide los 9 puntos.
 5. La agenda abre, y al programar aparecen los técnicos de la planta.
 6. Solo en staging, la prueba pendiente del 409: ver el caso 15 de `guion-pruebas.md`.
 

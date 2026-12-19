@@ -68,7 +68,7 @@ try {
         [Srv_accionEnum::RECHAZAR_ADICIONAL, [Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR], Srv_estatusEnum::EN_PROCESO, 'u', AuditAction::REJECTED, true],
         [Srv_accionEnum::ENVIAR_CALIDAD, [Srv_estatusEnum::EN_PROCESO], Srv_estatusEnum::EN_CALIDAD, 'w', AuditAction::UPDATED, false],
         [Srv_accionEnum::APROBAR_CALIDAD, [Srv_estatusEnum::EN_CALIDAD], Srv_estatusEnum::LIBERADA, 'u', AuditAction::APPROVED, false],
-        [Srv_accionEnum::RECHAZAR_CALIDAD, [Srv_estatusEnum::EN_CALIDAD], Srv_estatusEnum::EN_PROCESO, 'u', AuditAction::REJECTED, true],
+        [Srv_accionEnum::RECHAZAR_CALIDAD, [Srv_estatusEnum::EN_CALIDAD], Srv_estatusEnum::EN_PROCESO, 'u', AuditAction::REJECTED, false],
         [Srv_accionEnum::CERRAR, [Srv_estatusEnum::LIBERADA], Srv_estatusEnum::FINALIZADA, 'u', AuditAction::FINALIZED, false],
         [Srv_accionEnum::CANCELAR, [
             Srv_estatusEnum::REGISTRADA, Srv_estatusEnum::INSPECCIONADA,
@@ -127,6 +127,15 @@ try {
     }
     verify(isset(Srv_checklistEnum::validate('desconocido', [])['tipo']), 'Aceptó un checklist desconocido.');
     verify(Srv_checklistEnum::tryFrom('calidad_pintura') === null, 'El checklist de calidad ya no vive en código.');
+    // Inspección inicial configurable (versión 2): solo OK o Con observación.
+    $initial = Srv_checklistEnum::initialItems([['clave' => 'llantas', 'descripcion' => 'Llantas', 'obligatorio' => true]]);
+    verify($initial[0]['opciones'] === ['ok', 'con_observacion'] && $initial[0]['descripcion'] === 'Llantas', 'Opciones de la inspección inicial.');
+    verify(Srv_checklistEnum::validateItems($initial, [['clave' => 'llantas', 'valor' => 'con_observacion']]) === [], 'Rechazó Con observación.');
+    foreach (['no_aplica', 'lleno', 'rechazado'] as $value) {
+        verify(isset(Srv_checklistEnum::validateItems($initial, [['clave' => 'llantas', 'valor' => $value]])['llantas']), "Aceptó {$value} en la inspección inicial.");
+    }
+    verify(Srv_checklistEnum::NEGATIVAS === ['con_observacion' => 'Con observación', 'rechazado' => 'Rechazado']
+        && Srv_checklistEnum::MAX_FOTOS_REACTIVO === 3, 'Respuestas negativas o máximo de fotos por reactivo.');
     $quality = Srv_checklistEnum::qualityItems([
         ['clave' => 'color', 'descripcion' => 'Color', 'obligatorio' => true, 'requiere_foto' => false],
         ['clave' => 'brillo', 'descripcion' => 'Brillo', 'obligatorio' => false, 'requiere_foto' => false],

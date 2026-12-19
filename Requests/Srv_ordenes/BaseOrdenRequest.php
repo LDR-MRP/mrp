@@ -4,6 +4,8 @@ namespace Requests\Srv_ordenes;
 abstract class BaseOrdenRequest extends \Requests
 {
     protected array $fields = [];
+    /** Bytes de los archivos recibidos por uploads() en esta petición. */
+    protected int $uploadBytes = 0;
 
     public function all(): array
     {
@@ -154,7 +156,8 @@ abstract class BaseOrdenRequest extends \Requests
         return $this->rows($value, 'respuestas');
     }
 
-    protected function uploads(string $field, bool $required = false): int
+    /** Cuenta los archivos del campo, también anidados (foto_reactivo[clave][]); $max es por campo. */
+    protected function uploads(string $field, bool $required = false, int $max = 10): int
     {
         $file = $_FILES[$field] ?? null;
         if ($file === null) {
@@ -167,26 +170,63 @@ abstract class BaseOrdenRequest extends \Requests
             $this->addError($field, 'Carga HTTP no válida.');
             return 0;
         }
-        $errors = is_array($file['error']) ? $file['error'] : [$file['error']];
-        $sizes = is_array($file['size'] ?? null) ? $file['size'] : [$file['size'] ?? null];
+        $errors = $this->flatten(is_array($file['error']) ? $file['error'] : [$file['error']], $field);
+        $sizes = $this->flatten(is_array($file['size'] ?? null) ? $file['size'] : [$file['size'] ?? null], $field);
         $count = 0;
-        foreach ($errors as $i => $error) {
+        foreach ($errors as $path => $error) {
             if ($error === UPLOAD_ERR_NO_FILE) {
                 continue;
             }
             $count++;
             if ($error !== UPLOAD_ERR_OK) {
-                $this->addError($field . '.' . $i, 'No se pudo recibir el archivo.');
-            } elseif (!is_int($sizes[$i] ?? null) || $sizes[$i] <= 0 || $sizes[$i] > 10 * 1024 * 1024) {
-                $this->addError($field . '.' . $i, 'El archivo debe pesar entre 1 byte y 10 MB.');
+                $this->addError($path, 'No se pudo recibir el archivo.');
+            } elseif (!is_int($sizes[$path] ?? null) || $sizes[$path] <= 0 || $sizes[$path] > 10 * 1024 * 1024) {
+                $this->addError($path, 'El archivo debe pesar entre 1 byte y 10 MB.');
+            } else {
+                $this->uploadBytes += $sizes[$path];
             }
         }
         if ($required && $count === 0) {
             $this->addError($field, 'Se requiere al menos un archivo.');
         }
-        if ($count > 10) {
-            $this->addError($field, 'Máximo 10 archivos por petición.');
+        if ($count > $max) {
+            $this->addError($field, $max === 10 ? 'Máximo 10 archivos por petición.' : "Máximo {$max} archivos por envío.");
         }
         return $count;
+    }
+
+    /** Límites de un envío de inspección o dictamen, con todos sus archivos. */
+    protected function sendLimits(int $count): void
+    {
+        $max = \Srv_evidenciasService::MAX_ARCHIVOS_ENVIO;
+        if ($count > $max) {
+            $this->addError('archivos', "Máximo {$max} archivos por envío, contando fotos generales, fotos por reactivo y PDI.");
+        }
+        if ($this->uploadBytes > \Srv_evidenciasService::MAX_BYTES_ENVIO) {
+            $this->addError('archivos', 'Los archivos suman más de 100 MB, el máximo por envío.');
+        }
+    }
+
+    /**
+     * Si el cuerpo supera post_max_size (100M), PHP lo descarta y $_POST y $_FILES llegan vacíos:
+     * sin este aviso, el error parecería un formulario incompleto.
+     */
+    protected function bodyTooLarge(): bool
+    {
+        if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) <= \Srv_evidenciasService::MAX_BYTES_ENVIO) {
+            return false;
+        }
+        $this->addError('archivos', 'El envío pesa más de 100 MB y el servidor lo descartó. Reduce el número o el tamaño de los archivos.');
+        return true;
+    }
+
+    /** [ruta => valor] de un arreglo anidado de $_FILES, p. ej. foto_reactivo.color.0. */
+    private function flatten(array $values, string $path): array
+    {
+        $flat = [];
+        foreach ($values as $key => $value) {
+            $flat += is_array($value) ? $this->flatten($value, $path . '.' . $key) : [$path . '.' . $key => $value];
+        }
+        return $flat;
     }
 }

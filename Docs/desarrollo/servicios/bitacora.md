@@ -8,6 +8,81 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-18 10:14 (America/Mexico_City) · B · Bloque 7, ajuste D44 y cierre de D43 (Costos)
+- D44, solo textos visibles: KPI y pestaña "Tiempos por validar", enlace "Validar en la agenda", Revisión y motivo por omisión "Por validar" (`show.php`, `Srv_agenda/index.php`, `ordenes/show.js`, `agenda/index.js`). Sin cambios en `por_revisar`, ids, API, enums ni `SRV_TRAMO_MAX_HORAS`; la bandeja no tenía textos de revisión.
+- D43: tabla `.srv-costos` en `--srv-fs-sm` (13px); a 1366px vuelve a verse como antes del ajuste.
+- Pruebas de navegador: Srv_ordenes2 31/31 (KPI, enlace y "Por validar"), Srv_agenda 35/35 y Srv_agenda_b 36/36 (pestaña, motivo por omisión y vacío), más t5_v2 42, t5_v1 9, t7_ui 34, t8_ui 16, t9_ind 11, p_orden 7 y bandeja 20/22/23; `node --check` y `php -l` sin errores.
+- Docs: README D44 (y nota de Costos en D43), guia-visual, guion caso 27. Pendiente: comparar.php (captura de Cristian), `/checklist-precommit`, `pr-checklists.md`, pruebas manuales y commit.
+
+## 2026-12-18 10:03 (America/Mexico_City) · B · Bloque 7, ajuste D43: escala tipográfica del módulo
+- `servicios.css`: variables `--srv-fs-base` 14, `--srv-fs-sm` 13 y `--srv-fs-xs` 12 en `.srv-modulo`; cuerpo, tablas, pestañas, tarjetas y modales 13→14; secundario y avance 12→13; etiquetas en mayúsculas 11→12. Botones, chips, eventos, KPI y títulos sin cambio. Nada fuera de `.srv-modulo`.
+- Medido en navegador antes y después (detalle, listado, alta, catálogos, agenda y bandeja): todos los tamaños coinciden con la tabla aprobada.
+- Verificado a 1366 y 1920 px: avance en una línea, pestañas sin salto, historial sin corte, modales y páginas sin scroll horizontal; siete pruebas de navegador en verde (t5_v2 42/42, t5_v1 9/9, t7_ui 34, t8_ui 16, t9_ind 11, Srv_ordenes2 29, p_orden 7) y `node --check`. Capturas en el scratchpad (`d43/`).
+- Corrección: en la entrada D42, t5_v2 era 42/42 (no 43). Pendiente: decidir el ajuste de la tarjeta Costos a 1366 px.
+
+## 2026-12-18 09:49 (America/Mexico_City) · B · Bloque 7, ajuste D42: dictamen de calidad único
+- Un botón "Dictamen de calidad" (u); el resultado sale del checklist: chip Pendiente/Aprobada/Rechazada, PDI solo al aprobar, fotos del rechazado (también opcional) y Guardar "Aprobar calidad" o "Rechazar calidad" en rojo; deshabilitado con "Completa el checklist". Historial con "—" si no hay comentario.
+- Backend: observaciones opcionales y sin mínimo (`RECHAZAR_CALIDAD` sale de `requiresComment()`, único uso en `Srv_flujoService`); 422 si `rechazada` llega sin reactivos rechazados (aprobada con rechazado ya daba 422). Sin checklist se conserva el 409.
+- Archivos: `Srv_accionEnum`, `QualityVerdictRequest`, `Srv_flujoService`, `show.js`, `modales.php`, pruebas enums/evidencias/integración; README (D42), estados, contrato-api #21, guion 4, 13 y 42.
+- Verificado: `node --check`, `php -l`, siete suites en mrp-app (enums 241, costos 3, catálogos 336, evidencias 145, integración 164, agenda 440, bandeja 273) y navegador (t5_v2 42/42, t5_v1 9/9, t7_ui, t8_ui, t9_ind, Srv_ordenes2, p_orden sin regresión).
+- Pendiente: `/checklist-precommit`, `pr-checklists.md`, pruebas manuales y commit (Cristian).
+
+## 2026-12-18 09:31 (America/Mexico_City) · B · Bloque 7, corrección: indicador "Costo estimado / real" (error del rediseño, bloque 1)
+- Causa: el indicador leía `total_real`, que solo se fija al cerrar; en OT-2026-000011 (`en_calidad`) salía "—" mientras la tarjeta lateral mostraba $350. Ahora usa `costos.real.total`; "—" antes de iniciar (registrada a autorizada) o sin costos. La nota "Real parcial" no cambia.
+- Horas hombre 0 h en esa OT es correcto: la actividad 21 tiene 0.00 h (un tramo de 4 s) y la 20 está dada de baja (`estado = 0`, alcance guardado otra vez); detalle, flujo y costos la excluyen (`getActivities` con `estado != 0`, cubierto en `test_integracion`). Por eso la OT pudo pasar a calidad. Consulta de solo lectura aprobada por Cristian.
+- Archivo: `show.js`. Verificado: `node --check`, siete suites en `mrp-app`; navegador `t9_ind.js` 11/11 a 390 y 1440 px (el código anterior falla en el costo), incluye horas capturadas a mano y "Real parcial" solo con actividades vigentes.
+
+## 2026-12-18 09:16 (America/Mexico_City) · B · Bloque 7, ajuste: materiales generales y adicionales ocultos en pantalla (D41)
+- Alcance sin sección, tabla, botón ni total de materiales de uso general; los que la OT ya tenga se ven en lectura ("registro anterior"), se reenvían sin cambios al guardar el alcance y conservan la captura de consumo en Ejecución (el cierre la exige; decidido con Cristian).
+- "Solicitar adicional" oculto aunque venga en `acciones_permitidas`; la sección Adicionales solo aparece si hay alguno, con autorizar y rechazar si está pendiente. Modal y código del adicional sin cambios; bandeja y backend sin cambios.
+- Archivos: `show.js`, `tab_alcance.php`; docs: README (D41), `guion-pruebas.md` (casos 2, 3, 10 y 30 marcados como no disponibles en pantalla) y `guia-visual.md`.
+- Verificado: `node --check`, `php -l`, siete suites en `mrp-app`; navegador a 390 y 1440 px: payload del alcance idéntico con y sin generales, pantalla 16/16, t7_ui 34/34, t5_v2 29/29, t5_v1 9/9, `Srv_ordenes2` 29/29, `p_orden` 7/7.
+- Pendiente: decidir si se retiran de la API y la base; `/checklist-precommit` y `pr-checklists.md`.
+
+## 2026-12-18 09:03 (America/Mexico_City) · A/B · Checklists configurables, bloque 6: documentación
+- README con D34 a D40 (D21 reemplazada por D36; cambia la sección 2.2); `contrato-catalogos`, `contrato-api`, `estados`, `guia-visual` (incluye el bloque 7) y `guion-pruebas` (casos 38 a 44).
+- `habilitacion.md`: `srv_007`, paso 6 "Configurar los checklists de cada tipo" antes de usar el módulo, y límites de PHP `max_file_uploads = 20`, `post_max_size = 100M` (y `upload_max_filesize` ≥ 10M); subirlos es infraestructura aparte.
+- Comparación de la API (Cristian): FALLA 0, solo los 4 cambios previstos; `comparar.php` ajustado y probado con capturas sintéticas.
+- Pendiente: `/checklist-precommit` y `pr-checklists.md`; pruebas manuales.
+
+## 2026-12-18 09:01 (America/Mexico_City) · B · Checklists configurables, bloque 7: presentación del detalle de la OT
+- Inspección y dictámenes guardados en tabla (reactivo, chip, comentario, miniaturas que abren la evidencia); el formulario de inspección se oculta si ya hay inspección inicial. También versión 1.
+- Datos generales en lectura con "Editar datos" en modal (`#modal-datos`, mismo `#form-datos`); alcance con actividad en una fila ("Mano de obra (estimado)"), materiales en tabla con subtotales y totales; sin estatus o permiso de editar, solo lectura (total de la OT = `total_estimado`).
+- Archivos: `show.js`, `tab_inspeccion.php`, `tab_alcance.php`, `modales.php`, `servicios.css` (miniaturas y `position: relative` en `srv-tabla-marco`, que evita desborde a 390 px). Sin cambios de backend ni de payloads.
+- Verificado: `node --check`, `php -l` (3 vistas), siete suites en `mrp-app`; navegador a 390 y 1440 px: presentación 34/34, payloads de datos, inspección y alcance idénticos al código anterior, t5_v2 29/29, t5_v1 9/9, `Srv_ordenes2` 29/29 (fecha ya no fija), `p_orden` 7/7.
+
+## 2026-12-17 20:23 (America/Mexico_City) · B · Checklists configurables, bloque 5: Nueva OT y detalle de la OT
+- Nueva OT: solo tipos disponibles; sin ninguno, aviso `#tipos-aviso` (pide configurar los dos checklists en Catálogos) y Guardar deshabilitado.
+- Inspección v2: checklist congelado con título "Checklist de inspección inicial", OK / Con observación; v1 sigue con los 9 puntos de la API. Dictamen: "Checklist de inspección final"; Rechazado pide fotos en todo reactivo (también v1), sin `requiere_foto`.
+- Fotos `foto_reactivo[clave][]` de 1 a 3 solo en la respuesta negativa; antes de enviar, máximo 20 archivos y 100 MB (generales, por reactivo y PDI) con alerta en texto. Etapa, pestaña y botones siguen en "Calidad".
+- Detalle guardado: etiqueta, valor con etiqueta (también v1: ok → OK, aprobado por Cristian) y fotos por reactivo.
+- Archivos: `ordenes/create.js`, `ordenes/show.js`, `Views/Srv_ordenes/create.php`, `partials/tab_inspeccion.php`, `partials/modales.php`.
+- Verificado: `node --check`, `php -l` (3 vistas), siete suites en `mrp-app`; navegador a 390 y 1440 px: v2 29/29, v1 9/9, Nueva OT 4/4 y 4/4, regresión `Srv_ordenes2` 29/29, `t_create` 7/7, `p_orden` 7/7.
+- Pendiente: bloque 6 (docs D34+, `habilitacion.md`, `comparar.php`, comparación de API, `/checklist-precommit`).
+
+## 2026-12-17 20:04 (America/Mexico_City) · B · Checklists configurables, bloque 4: pantalla de Catálogos
+- Pestañas "Checklist de inspección inicial" y "Checklist de inspección final" con las mismas acciones; un solo modal de reactivo (título según checklist), sin la casilla ni la columna de foto.
+- El alta envía `checklist: inicial|calidad` según la pestaña; la edición no lo envía. Chips "Falta checklist de inspección inicial/final" según `checklists_faltantes`; "Disponible" solo con los dos.
+- El aviso nombra el checklist que falta y conserva el consejo de capturar al final el obligatorio: con él el tipo queda disponible y una OT abierta en ese momento congela los checklists como estén.
+- Archivos: `Views/Srv_catalogos/index.php`, `partials/modales.php`, `catalogos/index.js`. Sin cambios de CSS ni backend.
+- Verificado: `node --check`, `php -l`, las siete suites en `mrp-app`; navegador `t_cat3.js` 23/23 a 390 y 1440 px (sin HTML del usuario ni desborde).
+- Pendiente: bloque 5 (Nueva OT y detalle de la OT; el navegador debe impedir más de 20 archivos o 100 MB) y bloque 6.
+
+## 2026-12-17 19:57 (America/Mexico_City) · A · Checklists configurables, bloque 3: backend de la OT
+- `configFor()` congela `config_servicio` versión 2 con `checklist` y `checklist_inicial` (sin `requiere_foto`); 422 "Falta configurar el Checklist de inspección …".
+- Inspección inicial: la validación pasa del Request al flujo. Versión 2: checklist congelado, solo `ok`/`con_observacion`, respuestas con etiqueta. Versión 1: 9 puntos sin cambios y sin fotos por reactivo (antes se ignoraban; ahora 422).
+- Fotos por reactivo (`foto_reactivo[clave][]`): de 1 a 3 en cada respuesta negativa (Con observación o Rechazado, también en dictámenes de versión 1); 422 en las demás o con clave ajena. Envío: 20 archivos y 100 MB (Request y servicio), aviso si PHP descarta el cuerpo.
+- Archivos: `Srv_checklistEnum`, `Srv_catalogosService`, `Srv_ordenesService`, `Srv_flujoService`, `Srv_evidenciasService`, `BaseOrdenRequest`, `StoreInspectionRequest`, `QualityVerdictRequest` y cuatro suites.
+- Verificado: `php -l` y las siete suites en `mrp-app` sin avisos (evidencias 136, integración 161); regresión de versión 1 con puntos faltantes, valor inválido y clave repetida; 12 mutaciones detectadas.
+- Bloque 5: el navegador debe impedir enviar más de 20 archivos o más de 100 MB; PHP descarta los archivos sobrantes sin avisar (max_file_uploads = 20).
+
+## 2026-12-17 19:45 (America/Mexico_City) · A · Checklists configurables, bloques 1 y 2: migración y backend de catálogos
+- Bloque 1: `srv_007_checklist_inicial.sql` (columna `checklist` inicial/calidad; llaves únicas por checklist; sin reactivos iniciales) y rollback local. Cristian la corrió dos veces, idéntica (commit 3dddb20d).
+- Bloque 2: `Srv_catalogoModel` (sección `REACTIVO_INICIAL` en la misma tabla, filtro fijo por checklist, `checklistOf`), `Srv_catalogosService`, `ReactivoRequest(bool $create)` y el controlador de catálogos.
+- Reglas: disponible solo con un reactivo obligatorio activo en cada checklist; último obligatorio por checklist; máximo 15 activos por checklist (409); `requiere_foto` se descarta y ya no se devuelve. API: `checklist` al crear; `checklist_inicial`, `reactivos_inicial_activos` y `checklists_faltantes`.
+- Verificado: `php -l` y las siete suites en `mrp-app` (catálogos 335 comprobaciones), sin avisos; mutaciones de disponibilidad, tope, último obligatorio y filtro detectadas.
+- Pendiente: bloque 3 (`configFor` v2 con inspección inicial; hoy aún abre OT sin ella y congela `requiere_foto ?? false`), pantallas, documentación y `comparar.php`.
+
 ## 2026-12-17 17:58 (America/Mexico_City) · B · Rediseño visual, bloque 5: cierre
 - Nueva `guia-visual.md` (colores, tipografía, chips, botones, tarjetas, tablas, pestañas, avance, indicadores y cómo cargar `servicios.css`). README: sección Interfaz y estado.
 - El rediseño (bloques 1 a 5) es solo de presentación: sin cambios de contrato, estatus, acciones, rutas, permisos ni base de datos; sin migraciones ni constantes nuevas; sin tocar archivos compartidos.

@@ -5,6 +5,12 @@ const SrvOrdenShow = {
     catalogsReady: false,
     checklists: {},
     checklistLoading: {},
+    // Límites del envío (inspección o dictamen): PHP descarta sin avisar lo que pase de max_file_uploads o post_max_size.
+    maxFiles: 20,
+    maxBytes: 100 * 1024 * 1024,
+    maxItemPhotos: 3,
+    optionLabels: {ok: 'OK', con_observacion: 'Con observación', no_aplica: 'No aplica', aprobado: 'Aprobado', rechazado: 'Rechazado'},
+    optionTones: {ok: 'srv-chip-hecho', aprobado: 'srv-chip-hecho', con_observacion: 'srv-chip-curso', rechazado: 'srv-chip-cancelado'},
     sequence: 0,
     actions: {
         inspeccionar: ['Registrar inspección', 'inspection', 'w'],
@@ -16,8 +22,8 @@ const SrvOrdenShow = {
         autorizar_adicional: ['Autorizar adicional', 'approve', 'u'],
         rechazar_adicional: ['Rechazar adicional', 'reject', 'u'],
         enviar_calidad: ['Enviar a calidad', 'send-to-quality', 'w'],
-        aprobar_calidad: ['Aprobar calidad', 'quality', 'u'],
-        rechazar_calidad: ['Rechazar calidad', 'quality', 'u'],
+        // D42: un solo botón; el resultado se deriva del checklist.
+        dictamen_calidad: ['Dictamen de calidad', 'quality', 'u'],
         cerrar: ['Cerrar OT', 'close', 'u'],
         cancelar: ['Cancelar OT', 'cancel', 'd']
     },
@@ -32,7 +38,6 @@ const SrvOrdenShow = {
         this.installSafeResponses();
         this.bind();
         this.load();
-        this.loadChecklist('inspeccion_inicial');
         this.loadCatalogs();
         this.loadReview();
     },
@@ -74,6 +79,7 @@ const SrvOrdenShow = {
         Sys_Core.UI.alert(title, $body[0], 'warning');
     },
     can(action) {
+        if (action === 'dictamen_calidad') return this.can('aprobar_calidad') || this.can('rechazar_calidad');
         return !!this.data && (this.data.acciones_permitidas || []).includes(action);
     },
     bind() {
@@ -82,6 +88,12 @@ const SrvOrdenShow = {
             e.preventDefault();
             bootstrap.Tab.getOrCreateInstance(document.getElementById('ot-tab-historial')).show();
             document.getElementById('ot-tab-historial').focus();
+        });
+        $('#editar-datos').on('click', () => {
+            if (!this.data) return;
+            $('#form-datos')[0].reset();
+            this.fillData();
+            this.modal('modal-datos');
         });
         $('#form-datos').on('submit', e => {
             e.preventDefault();
@@ -97,15 +109,15 @@ const SrvOrdenShow = {
             if (this.data?.estatus !== 'inspeccionada') return;
             const actividades = $('#alcance-actividades > .actividad').map((i, el) => {
                 const $row = $(el);
-                return {...this.values($row.children('.actividad-campos')), ...this.idField($row, 'idactividad'), campos: this.technicalValues($row.children('.campos-tecnicos')), materiales: this.materials($row.children('.materiales'))};
+                return {...this.values($row.children('.actividad-campos')), ...this.idField($row, 'idactividad'), campos: this.technicalValues($row.children('.campos-tecnicos')), materiales: this.materials($row.find('tbody.materiales'))};
             }).get();
-            this.save('scope', {fecha_compromiso: $('#alcance-fecha').val(), actividades, materiales_generales: this.materials($('#alcance-materiales'))}, $('#guardar-alcance'), 'PUT');
+            this.save('scope', {fecha_compromiso: $('#alcance-fecha').val(), actividades, materiales_generales: this.generalMaterials()}, $('#guardar-alcance'), 'PUT');
         });
         $('#agregar-actividad').on('click', () => this.activityEditor({}));
-        $('#agregar-material-general').on('click', () => this.materialEditor($('#alcance-materiales'), {}));
         $('#agregar-material-adicional').on('click', () => this.materialEditor($('#adicional-materiales'), {}));
-        $('#srv-orden-detalle').on('click', '.agregar-material', e => this.materialEditor($(e.currentTarget).siblings('.materiales'), {}));
-        $('#srv-orden-detalle').on('click', '.quitar-fila', e => $(e.currentTarget).closest('.fila-editable').remove());
+        $('#srv-orden-detalle').on('click', '.agregar-material', e => { this.materialRow($(e.currentTarget).closest('.actividad').find('tbody.materiales'), {}); this.scopeTotals(); });
+        $('#srv-orden-detalle').on('click', '.quitar-fila', e => { $(e.currentTarget).closest('.fila-editable').remove(); this.scopeTotals(); });
+        $('#form-alcance').on('input', 'input[type=number]', () => this.scopeTotals());
         $('#form-asignaciones').on('submit', e => {
             e.preventDefault();
             if (!this.can('iniciar') || !this.catalogsReady) return;
@@ -123,6 +135,7 @@ const SrvOrdenShow = {
         $('#form-inspeccion').on('submit', e => {
             e.preventDefault();
             if (!this.can('inspeccionar') || !this.checklists.inspeccion_inicial) return;
+            if (!this.filesReady($(e.currentTarget), true)) return;
             const payload = new FormData(e.currentTarget);
             payload.set('respuestas', JSON.stringify(this.answers($('#checklist-inspeccion'))));
             this.save('inspection', payload, $(e.currentTarget).find(':submit'));
@@ -141,13 +154,18 @@ const SrvOrdenShow = {
         });
         $('#form-calidad').on('submit', e => {
             e.preventDefault();
-            const approved = $('#calidad-valor').val() === 'aprobada';
-            if (!this.can(approved ? 'aprobar_calidad' : 'rechazar_calidad') || !this.qualityItems().length) return;
-            if (approved && !$('#calidad-pdi')[0].files.length) return Sys_Core.UI.notify('Adjunta el PDI para aprobar.', 'warning');
-            if (!approved && !$('#calidad-observaciones').val().trim()) return Sys_Core.UI.notify('Escribe las observaciones del rechazo.', 'warning');
+            const state = this.qualityState();
+            if (!['aprobada', 'rechazada'].includes(state) || !this.can(state === 'aprobada' ? 'aprobar_calidad' : 'rechazar_calidad')) return;
+            if (state === 'aprobada' && !$('#calidad-pdi')[0].files.length) return Sys_Core.UI.notify('Adjunta el PDI para aprobar.', 'warning');
+            if (!this.filesReady($(e.currentTarget))) return;
             const payload = new FormData(e.currentTarget);
             payload.set('respuestas', JSON.stringify(this.answers($('#checklist-calidad'))));
             this.save('quality', payload, $(e.currentTarget).find(':submit'));
+        });
+        $('#checklist-calidad').on('change', 'select', () => this.updateQuality());
+        // Con fotos por reactivo, las fotos generales dejan de ser obligatorias: basta una foto en total.
+        $('#checklist-inspeccion').on('change', 'select, input[type=file]', () => {
+            $('#inspeccion-fotos').prop('required', !$('#checklist-inspeccion .srv-foto-reactivo:enabled').toArray().some(el => el.files.length));
         });
         $('#form-evidencias').on('submit', e => {
             e.preventDefault();
@@ -188,8 +206,46 @@ const SrvOrdenShow = {
     qualityItems() {
         return (this.data?.config_servicio?.checklist || []).map(item => ({...item, opciones: ['aprobado', 'rechazado']}));
     },
-    itemLabel(clave) {
-        return this.qualityItems().find(item => item.clave === clave)?.descripcion ?? clave;
+    // D42: Pendiente mientras falte un reactivo obligatorio; un rechazado, aunque sea opcional, rechaza. null sin checklist.
+    qualityState() {
+        const items = this.qualityItems();
+        if (!items.length) return null;
+        const values = $('#checklist-calidad').children('.checklist-item').map((i, el) => $(el).find('select').val()).get();
+        if (items.some((item, i) => item.obligatorio && !values[i])) return 'pendiente';
+        return values.includes('rechazado') ? 'rechazada' : 'aprobada';
+    },
+    // Chip, resultado, PDI (solo al aprobar; deshabilitado no se envía) y botón Guardar según el checklist.
+    updateQuality() {
+        const state = this.qualityState();
+        const approved = state === 'aprobada';
+        const rejected = state === 'rechazada';
+        const [chip, tone] = approved ? ['Aprobada', 'hecho'] : rejected ? ['Rechazada', 'cancelado'] : ['Pendiente', 'info'];
+        $('#calidad-resultado').text(chip).attr('class', `srv-chip srv-chip-${tone}`);
+        $('#calidad-valor').val(approved || rejected ? state : '');
+        $('#calidad-pdi-bloque').toggleClass('d-none', !approved);
+        $('#calidad-pdi').prop({disabled: !approved, required: approved});
+        if (!approved) $('#calidad-pdi').val('');
+        $('#calidad-guardar').prop('disabled', !approved && !rejected)
+            .text(approved ? 'Aprobar calidad' : rejected ? 'Rechazar calidad' : 'Completa el checklist')
+            .toggleClass('srv-btn-primario', !rejected).toggleClass('srv-btn-peligro', rejected);
+    },
+    // Checklist de inspección inicial congelado (OT de versión 2); null en las OT de versión 1.
+    initialItems() {
+        const checklist = this.data?.config_servicio?.checklist_inicial;
+        return Number(this.data?.config_servicio?.version) === 2 && Array.isArray(checklist)
+            ? checklist.map(item => ({...item, opciones: ['ok', 'con_observacion']})) : null;
+    },
+    itemLabel(clave, etapa = 'calidad') {
+        const items = etapa === 'inspeccion' ? this.initialItems() || this.checklists.inspeccion_inicial || [] : this.qualityItems();
+        return items.find(item => item.clave === clave)?.descripcion ?? clave;
+    },
+    // Las OT de versión 2 usan su checklist congelado; las de versión 1, los 9 puntos de la API.
+    setupInspection() {
+        if (this.checklists.inspeccion_inicial) return;
+        const items = this.initialItems();
+        if (!items) return this.loadChecklist('inspeccion_inicial');
+        this.checklists.inspeccion_inicial = items;
+        this.renderChecklist($('#checklist-inspeccion'), 'inspeccion_inicial', items, {negative: 'con_observacion', title: 'Checklist de inspección inicial'});
     },
     loadChecklist(type) {
         if (this.checklists[type] || this.checklistLoading[type]) return;
@@ -200,72 +256,94 @@ const SrvOrdenShow = {
             this.updateForms();
         }, onComplete: () => { this.checklistLoading[type] = false; }});
     },
-    // photos: pide foto en los reactivos rechazados que la requieran (solo al rechazar calidad).
-    renderChecklist($container, prefix, items, photos = false) {
+    // negative: respuesta que exige de 1 a 3 fotos del reactivo; con ella las opciones llevan etiqueta.
+    renderChecklist($container, prefix, items, {negative = null, title = null} = {}) {
         $container.empty();
+        if (title) $container.append($('<h6>', {class: 'srv-item-titulo', text: title}));
         (items || []).forEach((item, index) => {
             const $row = $('<div>', {class: 'checklist-item mb-3'}).data('clave', item.clave);
             const id = `${prefix}-${index}`;
             $row.append($('<label>', {for: id, class: 'form-label', text: item.descripcion}));
             const $select = $('<select>', {id, class: 'form-select mb-2', required: !!item.obligatorio}).append($('<option>', {value: '', text: 'Seleccionar'}));
-            (item.opciones || []).forEach(option => $select.append($('<option>', {value: option, text: option})));
+            (item.opciones || []).forEach(option => $select.append($('<option>', {value: option, text: negative ? this.optionLabels[option] ?? option : option})));
             const $comment = $('<input>', {type: 'text', class: 'form-control', placeholder: 'Comentario', 'aria-label': `Comentario: ${item.descripcion}`});
             // Un reactivo opcional sin contestar no se envía: si lleva comentario, pide también la respuesta.
             $comment.on('input', () => $select.prop('required', !!item.obligatorio || $comment.val().trim() !== ''));
             $row.append($select, $comment);
-            if (photos && item.requiere_foto) {
+            if (negative) {
                 // Deshabilitado, FormData lo omite.
-                const $photo = $('<input>', {type: 'file', name: `foto_reactivo[${item.clave}]`, accept: 'image/*', required: true, disabled: true, class: 'form-control'});
-                const $label = $('<label>', {class: 'form-label d-none mt-2 w-100', text: `Foto de ${item.descripcion} (obligatoria si se rechaza)`}).append($photo);
+                const $photo = $('<input>', {type: 'file', name: `foto_reactivo[${item.clave}][]`, accept: 'image/*', multiple: true, required: true, disabled: true, class: 'form-control srv-foto-reactivo'}).data('descripcion', item.descripcion);
+                const $label = $('<label>', {class: 'form-label d-none mt-2 w-100', text: `Fotos de ${item.descripcion} (de 1 a ${this.maxItemPhotos})`}).append($photo);
                 $select.on('change', () => {
-                    const rejected = $select.val() === 'rechazado';
-                    $label.toggleClass('d-none', !rejected);
-                    $photo.prop('disabled', !rejected);
-                    if (!rejected) $photo.val('');
+                    const shown = $select.val() === negative;
+                    $label.toggleClass('d-none', !shown);
+                    $photo.prop('disabled', !shown);
+                    if (!shown) $photo.val('');
                 });
                 $row.append($label);
             }
             $container.append($row);
         });
     },
+    warn(message) {
+        Sys_Core.UI.alert('Revisa los archivos', $('<p>', {text: message})[0], 'warning');
+    },
+    // Fotos por reactivo, al menos una foto (inspección), y límite de archivos y tamaño del envío.
+    filesReady($form, needsPhoto = false) {
+        for (const el of $form.find('.srv-foto-reactivo:enabled').toArray()) {
+            const name = $(el).data('descripcion');
+            if (!el.files.length) return this.warn(`Adjunta al menos una foto de: ${name}.`), false;
+            if (el.files.length > this.maxItemPhotos) return this.warn(`Máximo ${this.maxItemPhotos} fotos por reactivo: ${name} tiene ${el.files.length}.`), false;
+        }
+        const files = $form.find('input[type=file]:enabled').toArray().flatMap(el => Array.from(el.files));
+        if (needsPhoto && !files.length) return this.warn('Se requiere al menos una foto.'), false;
+        if (files.length > this.maxFiles) return this.warn(`Máximo ${this.maxFiles} archivos por envío, contando fotos generales, fotos por reactivo y PDI. Seleccionaste ${files.length}.`), false;
+        const bytes = files.reduce((sum, file) => sum + file.size, 0);
+        if (bytes > this.maxBytes) return this.warn(`Los archivos suman ${(bytes / 1048576).toFixed(1)} MB y el máximo por envío es 100 MB, contando fotos generales, fotos por reactivo y PDI.`), false;
+        return true;
+    },
     answers($container) {
         return $container.children('.checklist-item').map((i, el) => ({clave: $(el).data('clave'), valor: $(el).find('select').val(), comentario: $(el).find('input[type=text]').val().trim()})).get().filter(answer => answer.valor !== '');
     },
     render() {
         const d = this.data;
-        const fields = {folio: d.folio, ruta: d.folio, vin: d.vin, estatus: d.estatus_label || d.estatus, tipo: d.tipo_servicio_label, solicitante: d.solicitante, responsable: d.responsable, ubicacion: d.ubicacion || 'Sin ubicación', kilometraje: d.kilometraje == null ? null : `${d.kilometraje} km`, compromiso: this.date(d.fecha_compromiso), creada: d.created_at ? this.dateTime(d.created_at) : null, solicitud: d.descripcion_solicitud, estimado: this.money(d.total_estimado), real: this.money(d.total_real)};
+        const fields = {folio: d.folio, ruta: d.folio, vin: d.vin, estatus: d.estatus_label || d.estatus, tipo: d.tipo_servicio_label, solicitante: d.solicitante, responsable: d.responsable, ubicacion: d.ubicacion || 'Sin ubicación', kilometraje: d.kilometraje == null ? null : `${d.kilometraje} km`, compromiso: this.date(d.fecha_compromiso), creada: d.created_at ? this.dateTime(d.created_at) : null, solicitud: d.descripcion_solicitud, estimado: this.money(d.total_estimado),
+            // Real acumulado (costos.real.total); total_real solo se fija al cerrar. Antes de iniciar no hay real.
+            real: d.costos?.real && !['registrada', 'inspeccionada', 'por_autorizar', 'autorizada'].includes(d.estatus) ? this.money(d.costos.real.total) : '—'};
         Object.entries(fields).forEach(([key, value]) => $(`#ot-${key}`).text(value ?? '—'));
         $('#ot-estatus').attr('class', `srv-chip ${this.tone(d.estatus)}`);
         $('#ot-vehiculo').text(d.vehiculo ? ['marca', 'modelo', 'anio', 'color'].map(key => d.vehiculo[key] ?? '—').join(' · ') : 'Vehículo no disponible');
         this.renderProgress();
         this.renderIndicators();
         this.renderRecent();
-        this.fillUsers($('#datos-responsable'), d.responsableid);
-        $('#datos-ubicacion').val(d.ubicacion ?? '');
-        $('#datos-kilometraje').val(d.kilometraje ?? '');
-        $('#datos-fecha, #alcance-fecha').val(d.fecha_compromiso || '');
-        $('#datos-descripcion').val(d.descripcion_solicitud || '');
-        $('#alcance-actividades, #alcance-materiales, #alcance-adicionales, #ejecucion-actividades, #ejecucion-materiales').empty();
+        this.fillData();
+        $('#alcance-fecha').val(d.fecha_compromiso || '');
+        const read = {responsable: d.responsable, ubicacion: d.ubicacion, kilometraje: d.kilometraje == null ? null : `${d.kilometraje} km`, fecha: d.fecha_compromiso ? this.date(d.fecha_compromiso) : null, descripcion: d.descripcion_solicitud};
+        Object.entries(read).forEach(([key, value]) => $(`#lectura-${key}`).text(value || '—'));
+        $('#alcance-actividades, #alcance-generales, #alcance-adicionales, #ejecucion-actividades, #ejecucion-materiales').empty();
         (d.actividades || []).forEach((activity, index) => {
             if (activity.origen === 'original') this.activityEditor(activity);
             else this.renderExtra(activity);
             this.renderExecution(activity, index + 1);
         });
-        (d.materiales_generales || []).forEach(material => {
-            this.materialEditor($('#alcance-materiales'), material);
-            this.executionMaterial(material, 'General');
-        });
+        // Materiales de uso general: ya no se capturan; los que la OT tenga se ven en lectura y conservan su consumo en Ejecución.
+        $('#alcance-adicionales-bloque').toggleClass('d-none', !(d.actividades || []).some(activity => activity.origen !== 'original'));
+        if ((d.materiales_generales || []).length) $('#alcance-generales').append(this.generalsBlock());
+        (d.materiales_generales || []).forEach(material => this.executionMaterial(material, 'Materiales de uso general (registro anterior)'));
         if (!$('#ejecucion-materiales').children().length) $('#ejecucion-materiales').append($('<tr>').append($('<td>', {colspan: 7, class: 'srv-tenue', text: 'Sin materiales.'})));
         $('#ejecucion-total-estimado').text(this.money(d.costos?.estimado?.materiales));
         $('#ejecucion-total-real').text(this.money(d.costos?.real?.materiales));
+        this.scopeTotals();
+        this.renderScopeRead();
         this.renderAssignments();
+        this.setupInspection();
         this.renderInspections();
         this.renderCosts();
         this.renderEvidences();
         const $history = $('#ot-historial').empty();
         (d.historial || []).forEach(item => {
             const $row = $('<tr>');
-            [this.dateTime(item.created_at), item.usuario, this.historyLabels[item.accion] ?? item.accion, this.statusLabel(item.estatus_anterior), this.statusLabel(item.estatus_nuevo), item.comentario]
+            [this.dateTime(item.created_at), item.usuario, this.historyLabels[item.accion] ?? item.accion, this.statusLabel(item.estatus_anterior), this.statusLabel(item.estatus_nuevo), item.comentario || null]
                 .forEach(text => $row.append($('<td>', {text: text ?? '—'})));
             $history.append($row);
         });
@@ -386,6 +464,92 @@ const SrvOrdenShow = {
     materials($container) {
         return $container.children('.material').map((i, el) => ({...this.values($(el)), ...this.idField($(el), 'idmaterial')})).get();
     },
+    // Datos generales del modal, con los valores vigentes de la OT.
+    fillData() {
+        const d = this.data;
+        this.fillUsers($('#datos-responsable'), d.responsableid);
+        $('#datos-ubicacion').val(d.ubicacion ?? '');
+        $('#datos-kilometraje').val(d.kilometraje ?? '');
+        $('#datos-fecha').val(d.fecha_compromiso || '');
+        $('#datos-descripcion').val(d.descripcion_solicitud || '');
+    },
+    // Fila editable de material del alcance: mismos name y atributos que materialEditor().
+    materialRow($tbody, material) {
+        const $row = $('<tr>', {class: 'material fila-editable'}).data('idmaterial', material.idmaterial);
+        [['descripcion', 'Material', 'text'], ['unidad', 'Unidad', 'text'], ['cantidad_estimada', 'Cantidad estimada', 'number'], ['costo_unitario_estimado', 'Costo unitario estimado', 'number']].forEach(([name, label, type]) => {
+            const $input = $('<input>', {name, type, class: 'form-control', required: true, 'aria-label': label}).val(material[name] ?? '');
+            if (type === 'number') $input.attr({min: 0, step: '0.01'});
+            $row.append($('<td>').append($input));
+        });
+        $row.append($('<td>', {class: 'text-end subtotal'}), $('<td>').append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar', 'aria-label': 'Quitar material', 'data-permiso': 'SRV_ORDENES|w'})));
+        $tbody.append($row);
+    },
+    materialsTable(rows, editable, totalLabel) {
+        const $tbody = $('<tbody>', {class: editable ? 'materiales' : ''});
+        const heads = ['Material', 'Unidad', 'Cantidad estimada', 'Costo unitario', 'Subtotal'];
+        const $head = $('<tr>').append(heads.map(text => $('<th>', {scope: 'col', class: text === 'Subtotal' ? 'text-end' : '', text})));
+        if (editable) $head.append($('<th>', {scope: 'col'}).append($('<span>', {class: 'visually-hidden', text: 'Quitar'})));
+        if (editable) rows.forEach(material => this.materialRow($tbody, material));
+        else rows.forEach(material => $tbody.append($('<tr>').append(
+            [material.descripcion, material.unidad, material.cantidad_estimada, this.money(material.costo_unitario_estimado)].map(text => $('<td>', {text: text ?? '—'})),
+            $('<td>', {class: 'text-end', text: this.money(this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado))}))));
+        if (!editable && !rows.length) $tbody.append($('<tr>').append($('<td>', {colspan: 5, class: 'srv-tenue', text: 'Sin materiales.'})));
+        const total = rows.reduce((sum, material) => sum + this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado), 0);
+        const $foot = $('<tr>').append($('<th>', {scope: 'row', colspan: 4, text: totalLabel}), $('<td>', {class: 'text-end total-materiales', text: this.money(total)}));
+        if (editable) $foot.append($('<td>'));
+        return $('<div>', {class: 'table-responsive srv-tabla-marco mb-2'}).append($('<table>', {class: 'table srv-tabla'}).append($('<thead>').append($head), $tbody, $('<tfoot>').append($foot)));
+    },
+    // Los materiales de uso general se reenvían sin cambios al guardar el alcance, para no borrarlos.
+    generalMaterials() {
+        const number = value => value == null || String(value).trim() === '' ? null : Number(value);
+        return (this.data.materiales_generales || []).map(material => ({descripcion: String(material.descripcion ?? '').trim(), unidad: String(material.unidad ?? '').trim(),
+            cantidad_estimada: number(material.cantidad_estimada), costo_unitario_estimado: number(material.costo_unitario_estimado), ...(Number(material.idmaterial) > 0 ? {idmaterial: Number(material.idmaterial)} : {})}));
+    },
+    generalsBlock() {
+        return $('<div>').append($('<h6>', {text: 'Materiales de uso general (registro anterior)'}),
+            this.materialsTable(this.data.materiales_generales || [], false, 'Total de materiales de uso general'));
+    },
+    subtotal(quantity, cost) {
+        return (Number(quantity) || 0) * (Number(cost) || 0);
+    },
+    // Subtotales y totales del alcance en edición; se recalculan con cada cambio.
+    scopeTotals() {
+        const sumRows = $tbody => $tbody.children('.material').toArray().reduce((sum, el) => {
+            const value = this.subtotal($(el).find('[name=cantidad_estimada]').val(), $(el).find('[name=costo_unitario_estimado]').val());
+            $(el).children('.subtotal').text(this.money(value));
+            return sum + value;
+        }, 0);
+        let total = 0;
+        $('#alcance-actividades > .actividad').each((i, el) => {
+            const materials = sumRows($(el).find('tbody.materiales'));
+            const activity = (Number($(el).find('.actividad-campos [name=costo_estimado]').val()) || 0) + materials;
+            $(el).find('.total-materiales').text(this.money(materials));
+            $(el).children('.srv-actividad-total').text(`Total de la actividad: ${this.money(activity)}`);
+            total += activity;
+        });
+        const general = (this.data?.materiales_generales || []).reduce((sum, material) => sum + this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado), 0);
+        $('#alcance-total').text(this.money(total + general));
+    },
+    // Alcance de solo lectura, cuando no se puede editar.
+    renderScopeRead() {
+        const d = this.data;
+        const $read = $('#alcance-lectura').empty();
+        $read.append($('<p>').append($('<span>', {class: 'srv-tenue', text: 'Fecha compromiso: '}), document.createTextNode(d.fecha_compromiso ? this.date(d.fecha_compromiso) : '—')));
+        const originals = (d.actividades || []).filter(activity => activity.origen === 'original');
+        if (!originals.length) $read.append($('<p>', {class: 'srv-tenue', text: 'Sin actividades.'}));
+        originals.forEach(activity => {
+            const materials = activity.materiales || [];
+            const $card = $('<div>', {class: 'srv-item'}).append($('<h6>', {class: 'srv-item-titulo', text: activity.descripcion}));
+            const $data = $('<dl>', {class: 'srv-lectura mb-3'});
+            [['Horas estimadas', activity.horas_estimadas], ['Mano de obra (estimado)', this.money(activity.costo_estimado)], ...(activity.campos || []).map(field => [field.etiqueta, field.valor])]
+                .forEach(([label, value]) => $data.append($('<dt>', {text: label}), $('<dd>', {text: value ?? '—'})));
+            const total = (Number(activity.costo_estimado) || 0) + materials.reduce((sum, material) => sum + this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado), 0);
+            $card.append($data, this.materialsTable(materials, false, 'Total de materiales'), $('<p>', {class: 'srv-actividad-total', text: `Total de la actividad: ${this.money(total)}`}));
+            $read.append($card);
+        });
+        if ((d.materiales_generales || []).length) $read.append(this.generalsBlock());
+        $read.append($('<p>', {class: 'fw-semibold', text: `Total estimado de la OT: ${this.money(d.total_estimado)}`}));
+    },
     // Campos congelados en la OT. Sin atributo name: values() no debe mezclarlos con los de la actividad.
     technicalEditor($container, saved = []) {
         (this.data.config_servicio?.campos || []).forEach(field => {
@@ -410,16 +574,19 @@ const SrvOrdenShow = {
     },
     activityEditor(activity) {
         const $row = $('<div>', {class: 'actividad fila-editable srv-item'}).data('idactividad', activity.idactividad);
-        const $fields = $('<div>', {class: 'actividad-campos'});
-        this.field($fields, 'descripcion', 'Actividad', activity.descripcion, 'text', true);
-        this.field($fields, 'horas_estimadas', 'Horas estimadas', activity.horas_estimadas, 'number', true);
-        this.field($fields, 'costo_estimado', 'Costo estimado de mano de obra', activity.costo_estimado, 'number', true);
+        const $fields = $('<div>', {class: 'actividad-campos row g-2'});
+        [['descripcion', 'Actividad', 'text', 'col-12 col-md-6'], ['horas_estimadas', 'Horas estimadas', 'number', 'col-12 col-md-3'], ['costo_estimado', 'Mano de obra (estimado)', 'number', 'col-12 col-md-3']].forEach(([name, label, type, size]) => {
+            const $col = $('<div>', {class: size});
+            this.field($col, name, label, activity[name], type, true);
+            $fields.append($col);
+        });
         const $technical = $('<div>', {class: 'campos-tecnicos'});
         this.technicalEditor($technical, activity.campos);
-        const $materials = $('<div>', {class: 'materiales'});
-        (activity.materiales || []).forEach(material => this.materialEditor($materials, material));
-        $row.append($fields, $technical, $materials, $('<button>', {type: 'button', class: 'btn srv-btn agregar-material me-2', text: 'Agregar material', 'data-permiso': 'SRV_ORDENES|w'}), $('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar actividad', 'data-permiso': 'SRV_ORDENES|w'}));
+        $row.append($fields, $technical, $('<p>', {class: 'srv-captura-titulo mt-2', text: 'Materiales de la actividad'}), this.materialsTable(activity.materiales || [], true, 'Total de materiales'),
+            $('<p>', {class: 'srv-actividad-total'}),
+            $('<div>', {class: 'd-flex flex-wrap gap-2 mt-2'}).append($('<button>', {type: 'button', class: 'btn srv-btn agregar-material', text: 'Agregar material', 'data-permiso': 'SRV_ORDENES|w'}), $('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar actividad', 'data-permiso': 'SRV_ORDENES|w'})));
         $('#alcance-actividades').append($row);
+        this.scopeTotals();
     },
     renderExtra(activity) {
         const $card = $('<div>', {class: 'srv-item'});
@@ -569,7 +736,7 @@ const SrvOrdenShow = {
             $('<span>', {class: 'srv-tenue', text: segments.length ? `Tiempo de la actividad: ${this.elapsed(segments)}` : 'Sin tramos registrados'}));
         if (!segments.length) return $row.append($foot);
         const types = {trabajo: 'Trabajo', pausa: 'Pausa', en_proceso: 'En proceso'};
-        const reviews = {por_revisar: 'Por revisar', revisado: 'Revisado', corregido: 'Corregido'};
+        const reviews = {por_revisar: 'Por validar', revisado: 'Revisado', corregido: 'Corregido'};
         const $body = $('<tbody>');
         segments.forEach(item => {
             const reason = [item.motivo, item.motivo_detalle].filter(Boolean).join(': ');
@@ -593,18 +760,45 @@ const SrvOrdenShow = {
         const minutes = Math.round(total / 60000);
         return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
     },
+    // Inspección inicial y dictámenes guardados: tabla por reactivo, con sus fotos.
     renderInspections() {
         $('#ot-inspecciones, #ot-dictamenes').empty();
-        const labels = {inicial: 'Inicial', calidad: 'Calidad', aprobada: 'Aprobada', rechazada: 'Rechazada'};
+        const results = {aprobada: ['Aprobada', 'srv-chip-hecho'], rechazada: ['Rechazada', 'srv-chip-cancelado']};
         (this.data.inspecciones || []).forEach(item => {
+            const initial = item.tipo === 'inicial';
+            const evidences = (this.data.evidencias || []).filter(ev => Number(ev.idinspeccion) === Number(item.idinspeccion));
+            const answers = item.respuestas || [];
             const $card = $('<div>', {class: 'srv-item'});
-            $card.append($('<h6>', {class: 'srv-item-titulo', text: `${labels[item.tipo] ?? item.tipo} · Intento ${item.intento} · ${labels[item.resultado] ?? item.resultado ?? 'Sin resultado'}`}), $('<p>', {class: 'srv-tenue', text: `${item.usuario ?? 'Sin usuario'} · ${this.dateTime(item.created_at)}`}), $('<p>', {text: item.observaciones ?? ''}));
-            (item.respuestas || []).forEach(answer => $card.append($('<p>', {text: `${answer.etiqueta}: ${answer.valor}${answer.comentario ? ` · ${answer.comentario}` : ''}`})));
-            const $files = $('<div>');
-            (this.data.evidencias || []).filter(ev => Number(ev.idinspeccion) === Number(item.idinspeccion)).forEach(ev => $files.append(this.evidenceLink(ev), document.createTextNode(' ')));
-            $card.append($files);
-            $(item.tipo === 'inicial' ? '#ot-inspecciones' : '#ot-dictamenes').append($card);
+            const title = initial ? 'Inspección inicial' : `Dictamen de calidad · Intento ${item.intento}`;
+            const $head = $('<div>', {class: 'srv-item-cabeza'}).append($('<h6>', {class: 'srv-item-titulo', text: `${title} · ${this.dateTime(item.created_at)} · ${item.usuario ?? 'Sin usuario'}`}));
+            if (!initial && results[item.resultado]) $head.append($('<span>', {class: `srv-chip ${results[item.resultado][1]}`, text: results[item.resultado][0]}));
+            const $body = $('<tbody>');
+            answers.forEach(answer => {
+                const photos = evidences.filter(ev => ev.reactivo_clave === answer.clave);
+                $body.append($('<tr>').append(
+                    $('<td>', {text: answer.etiqueta}),
+                    $('<td>').append($('<span>', {class: `srv-chip ${this.optionTones[answer.valor] ?? ''}`, text: this.optionLabels[answer.valor] ?? answer.valor})),
+                    $('<td>', {text: answer.comentario || '—'}),
+                    $('<td>').append(photos.length ? this.thumbnails(photos, answer.etiqueta) : document.createTextNode('—'))));
+            });
+            $card.append($head);
+            if (answers.length) {
+                $card.append($('<div>', {class: 'table-responsive srv-tabla-marco my-2'}).append($('<table>', {class: 'table srv-tabla'}).append(
+                    $('<thead>').append($('<tr>').append(['Reactivo', 'Resultado', 'Comentario', 'Fotos'].map(text => $('<th>', {scope: 'col', text})))), $body)));
+            }
+            const general = evidences.filter(ev => !answers.some(answer => answer.clave === ev.reactivo_clave));
+            $card.append($('<p>', {class: 'mb-1'}).append($('<span>', {class: 'srv-tenue', text: 'Observaciones: '}), document.createTextNode(item.observaciones || 'Sin observaciones.')));
+            if (general.length) $card.append($('<p>', {class: 'srv-tenue mb-1', text: initial ? 'Fotos generales' : 'Fotos generales y PDI'}), this.thumbnails(general, 'General'));
+            $(initial ? '#ot-inspecciones' : '#ot-dictamenes').append($card);
         });
+    },
+    // Miniaturas que abren la evidencia; un archivo que no es imagen (PDI) se muestra como enlace.
+    thumbnails(evidences, label) {
+        return $('<div>', {class: 'srv-miniaturas'}).append(evidences.map(ev => {
+            const $link = this.evidenceLink(ev, false);
+            if (!String(ev.mime ?? '').startsWith('image/')) return $link.text(`${ev.tipo_archivo === 'pdi' ? 'PDI: ' : ''}${ev.nombre_original ?? 'Abrir evidencia'}`);
+            return $link.attr('title', ev.nombre_original ?? '').empty().append($('<img>', {class: 'srv-miniatura', src: $link.attr('href'), alt: `Foto de ${label}: ${ev.nombre_original ?? ''}`, loading: 'lazy'}));
+        }));
     },
     renderCosts() {
         const $body = $('#ot-costos').empty();
@@ -615,8 +809,8 @@ const SrvOrdenShow = {
             $summary.append($('<tr>', {class: key === 'total' ? 'srv-total' : ''}).append($('<th>', {scope: 'row', class: 'fw-normal', text: label}), $('<td>', {text: `${planned} / ${real}`})));
         });
     },
-    evidenceLink(ev) {
-        return $('<a>', {href: `${this.api}/evidences/${encodeURIComponent(ev.idevidencia)}/file`, target: '_blank', rel: 'noopener noreferrer', text: `${ev.nombre_original ?? 'Abrir evidencia'}${ev.reactivo_clave ? ` (${this.itemLabel(ev.reactivo_clave)})` : ''}`});
+    evidenceLink(ev, item = true) {
+        return $('<a>', {href: `${this.api}/evidences/${encodeURIComponent(ev.idevidencia)}/file`, target: '_blank', rel: 'noopener noreferrer', text: `${ev.nombre_original ?? 'Abrir evidencia'}${item && ev.reactivo_clave ? ` (${this.itemLabel(ev.reactivo_clave, ev.etapa)})` : ''}`});
     },
     renderEvidences() {
         const $container = $('#ot-evidencias').empty();
@@ -626,18 +820,21 @@ const SrvOrdenShow = {
     actionButton(action, submit = false) {
         const [label, , permission] = this.actions[action];
         // Solo el estilo depende de la acción; qué botones aparecen lo decide acciones_permitidas.
-        const style = ['cancelar', 'no_autorizar', 'rechazar_calidad', 'rechazar_adicional'].includes(action) ? 'srv-btn srv-btn-peligro' : action === 'solicitar_adicional' ? 'srv-btn' : 'srv-btn srv-btn-primario';
+        const style = ['cancelar', 'no_autorizar', 'rechazar_adicional'].includes(action) ? 'srv-btn srv-btn-peligro' : action === 'solicitar_adicional' ? 'srv-btn' : 'srv-btn srv-btn-primario';
         const $button = $('<button>', {type: submit ? 'submit' : 'button', class: `btn ${style}`, text: label, 'data-permiso': `SRV_ORDENES|${permission}`});
         if (!submit) $button.attr('data-ot-action', action);
         return $button;
     },
     renderActions() {
         $('#ot-acciones, #accion-inspeccionar, #accion-iniciar').empty();
-        (this.data.acciones_permitidas || []).forEach(action => {
+        // D42: aprobar y rechazar calidad se muestran como un solo botón "Dictamen de calidad".
+        const actions = (this.data.acciones_permitidas || []).map(action => ['aprobar_calidad', 'rechazar_calidad'].includes(action) ? 'dictamen_calidad' : action);
+        [...new Set(actions)].forEach(action => {
             if (!Object.hasOwn(this.actions, action)) return;
             if (action === 'inspeccionar') $('#accion-inspeccionar').append(this.actionButton(action, true));
             else if (action === 'iniciar') $('#accion-iniciar').append(this.actionButton(action, true));
-            else if (!['autorizar_adicional', 'rechazar_adicional'].includes(action)) $('#ot-acciones').append(this.actionButton(action));
+            // Solicitar adicional se oculta en pantalla (D41); autorizar y rechazar van en la tarjeta del adicional.
+            else if (!['solicitar_adicional', 'autorizar_adicional', 'rechazar_adicional'].includes(action)) $('#ot-acciones').append(this.actionButton(action));
         });
     },
     updateForms() {
@@ -648,9 +845,14 @@ const SrvOrdenShow = {
         const general = this.catalogsReady && ['registrada', 'inspeccionada'].includes(this.data.estatus);
         const evidence = !['finalizada', 'cancelada'].includes(this.data.estatus);
         $('#form-datos > fieldset').prop('disabled', !general);
-        $('#guardar-datos').toggleClass('d-none', !general);
+        $('#guardar-datos, #editar-datos').toggleClass('d-none', !general);
         $('#form-alcance > fieldset').prop('disabled', !scope);
-        $('#guardar-alcance, #agregar-actividad, #agregar-material-general').toggleClass('d-none', !scope);
+        $('#guardar-alcance, #agregar-actividad').toggleClass('d-none', !scope);
+        // Sin estatus o sin permiso para editar, el alcance se muestra solo en tablas de lectura.
+        const editable = scope && typeof MODS !== 'undefined' && Sys_Core.Auth.hasPermissions(MODS.SRV_ORDENES, 'w');
+        $('#form-alcance').toggleClass('d-none', !editable);
+        $('#alcance-lectura').toggleClass('d-none', editable);
+        $('#form-inspeccion').toggleClass('d-none', (this.data.inspecciones || []).some(item => item.tipo === 'inicial'));
         $('#form-ejecucion > fieldset').prop('disabled', !execution);
         $('#guardar-ejecucion').toggleClass('d-none', !execution);
         $('#form-evidencias > fieldset').prop('disabled', !evidence);
@@ -658,7 +860,7 @@ const SrvOrdenShow = {
         $('#form-asignaciones').toggleClass('d-none', !this.can('iniciar'));
         $('#form-asignaciones > fieldset').prop('disabled', !this.can('iniciar') || !this.catalogsReady);
         $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar') || !this.checklists.inspeccion_inicial);
-        $('#form-calidad :submit').prop('disabled', !this.qualityItems().length);
+        this.updateQuality();
     },
     openAction($button) {
         const action = $button.attr('data-ot-action');
@@ -670,17 +872,12 @@ const SrvOrdenShow = {
             this.modal('modal-adicional');
             return;
         }
-        if (['aprobar_calidad', 'rechazar_calidad'].includes(action)) {
+        if (action === 'dictamen_calidad') {
             $('#form-calidad')[0].reset();
-            const approved = action === 'aprobar_calidad';
-            this.renderChecklist($('#checklist-calidad'), 'calidad', this.qualityItems(), !approved);
+            this.renderChecklist($('#checklist-calidad'), 'calidad', this.qualityItems(), {negative: 'rechazado', title: 'Checklist de inspección final'});
             if (!this.qualityItems().length) {
-                $('#checklist-calidad').append($('<p>', {class: 'text-warning', text: 'La orden no tiene checklist de calidad configurado. Pide a Sistemas completar su configuración.'}));
+                $('#checklist-calidad').append($('<p>', {class: 'text-warning', text: 'La orden no tiene Checklist de inspección final configurado. Pide a Sistemas completar su configuración.'}));
             }
-            $('#calidad-valor').val(approved ? 'aprobada' : 'rechazada');
-            $('#calidad-resultado').text(this.actions[action][0]);
-            $('#calidad-pdi').prop('required', approved);
-            $('#calidad-observaciones').prop('required', !approved);
             this.updateForms();
             this.modal('modal-calidad');
             return;
@@ -707,6 +904,8 @@ const SrvOrdenShow = {
         Sys_Core.Net.post({url: `${this.api}/${this.id}${endpoint ? `/${endpoint}` : ''}`, payload, method, $btn: $button, onDone: () => {
             document.querySelectorAll('#srv-orden-detalle .modal').forEach(el => bootstrap.Modal.getInstance(el)?.hide());
             $('#form-inspeccion, #form-evidencias, #form-calidad').each((i, el) => el.reset());
+            $('#form-inspeccion .srv-foto-reactivo').prop('disabled', true).parent().addClass('d-none');
+            $('#inspeccion-fotos').prop('required', true);
             this.load();
         }});
     }

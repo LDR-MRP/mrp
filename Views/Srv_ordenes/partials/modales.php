@@ -7,6 +7,22 @@
     </form>
 </div></div></div>
 <?php endforeach; ?>
+<div class="modal fade" id="modal-datos" tabindex="-1" aria-labelledby="titulo-datos" aria-hidden="true"><div class="modal-dialog modal-lg"><div class="modal-content">
+    <form id="form-datos">
+        <div class="modal-header"><h5 class="modal-title" id="titulo-datos">Editar datos generales</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+        <fieldset disabled class="modal-body">
+            <legend class="visually-hidden">Datos editables de la OT</legend>
+            <div class="row g-3">
+                <div class="col-md-6"><label for="datos-responsable" class="form-label">Responsable</label><select id="datos-responsable" name="responsableid" class="form-select"></select></div>
+                <div class="col-md-6"><label for="datos-ubicacion" class="form-label">Ubicación</label><input id="datos-ubicacion" name="ubicacion" class="form-control"></div>
+                <div class="col-md-6"><label for="datos-kilometraje" class="form-label">Kilometraje</label><input id="datos-kilometraje" name="kilometraje" type="number" min="0" step="1" class="form-control"></div>
+                <div class="col-md-6"><label for="datos-fecha" class="form-label">Fecha compromiso</label><input id="datos-fecha" name="fecha_compromiso" type="date" class="form-control"></div>
+                <div class="col-12"><label for="datos-descripcion" class="form-label">Descripción de la solicitud</label><textarea id="datos-descripcion" name="descripcion_solicitud" required class="form-control"></textarea></div>
+            </div>
+        </fieldset>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" id="guardar-datos" class="btn srv-btn srv-btn-primario d-none" data-permiso="SRV_ORDENES|w">Guardar datos</button></div>
+    </form>
+</div></div></div>
 <div class="modal fade" id="modal-adicional" tabindex="-1" aria-labelledby="titulo-adicional" aria-hidden="true"><div class="modal-dialog modal-lg"><div class="modal-content">
     <form id="form-adicional">
         <div class="modal-header"><h5 class="modal-title" id="titulo-adicional">Solicitar adicional</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
@@ -25,12 +41,12 @@
     <form id="form-calidad" enctype="multipart/form-data">
         <div class="modal-header"><h5 class="modal-title" id="titulo-calidad">Dictamen de calidad</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
-            <p id="calidad-resultado"></p><input type="hidden" name="resultado" id="calidad-valor">
+            <p>Resultado: <span id="calidad-resultado" class="srv-chip srv-chip-info">Pendiente</span></p><input type="hidden" name="resultado" id="calidad-valor">
             <div id="checklist-calidad"></div>
-            <label for="calidad-observaciones" class="form-label">Observaciones (obligatorias si rechaza)</label><textarea id="calidad-observaciones" name="observaciones" class="form-control mb-3"></textarea>
-            <label for="calidad-pdi" class="form-label">PDI (obligatorio si aprueba)</label><input id="calidad-pdi" type="file" name="pdi" class="form-control mb-3">
-            <label for="calidad-fotos" class="form-label">Fotos</label><input id="calidad-fotos" type="file" name="fotos[]" accept="image/*" multiple class="form-control">
+            <label for="calidad-observaciones" class="form-label">Observaciones</label><textarea id="calidad-observaciones" name="observaciones" class="form-control mb-3"></textarea>
+            <div id="calidad-pdi-bloque" class="d-none"><label for="calidad-pdi" class="form-label">PDI</label><input id="calidad-pdi" type="file" name="pdi" class="form-control mb-3" disabled></div>
+            <label for="calidad-fotos" class="form-label">Fotos generales</label><input id="calidad-fotos" type="file" name="fotos[]" accept="image/*" multiple class="form-control">
         </div>
-        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|u">Guardar dictamen</button></div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" id="calidad-guardar" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|u" disabled>Completa el checklist</button></div>
     </form>
 </div></div></div>

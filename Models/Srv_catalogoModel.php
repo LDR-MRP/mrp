@@ -8,7 +8,10 @@ class Srv_catalogoModel extends Mysql
     public const TIPO = 'tipo';
     public const CAMPO = 'campo';
     public const OPCION = 'opcion';
+    /** Reactivo del checklist de inspección final (internamente, calidad). */
     public const REACTIVO = 'reactivo';
+    /** Reactivo del checklist de inspección inicial. Misma tabla, distinto valor de checklist. */
+    public const REACTIVO_INICIAL = 'reactivo_inicial';
 
     private const SECCIONES = [
         self::TIPO => [
@@ -23,9 +26,16 @@ class Srv_catalogoModel extends Mysql
             'tabla' => 'srv_cat_campo_opciones', 'pk' => 'idopcion', 'padre' => 'idcampo', 'etiqueta' => 'etiqueta',
             'columnas' => ['idcampo', 'etiqueta', 'orden'],
         ],
+        // requiere_foto queda en la tabla sin uso (srv_007): ya no se escribe.
         self::REACTIVO => [
             'tabla' => 'srv_cat_checklist', 'pk' => 'idreactivo', 'padre' => 'idtipo_servicio', 'etiqueta' => 'descripcion',
-            'columnas' => ['idtipo_servicio', 'clave', 'descripcion', 'obligatorio', 'requiere_foto', 'orden'],
+            'columnas' => ['idtipo_servicio', 'clave', 'descripcion', 'obligatorio', 'orden'],
+            'fijo' => ['checklist' => 'calidad'],
+        ],
+        self::REACTIVO_INICIAL => [
+            'tabla' => 'srv_cat_checklist', 'pk' => 'idreactivo', 'padre' => 'idtipo_servicio', 'etiqueta' => 'descripcion',
+            'columnas' => ['idtipo_servicio', 'clave', 'descripcion', 'obligatorio', 'orden'],
+            'fijo' => ['checklist' => 'inicial'],
         ],
     ];
 
@@ -48,7 +58,7 @@ class Srv_catalogoModel extends Mysql
         return $this->logAudit($id, $action, $comment, $userId);
     }
 
-    /** Tipos no eliminados, con conteo de su configuración activa. */
+    /** Tipos no eliminados, con conteo de su configuración activa. reactivos_* es la inspección final. */
     public function types(): array
     {
         return $this->select_all(
@@ -56,9 +66,15 @@ class Srv_catalogoModel extends Mysql
                     (SELECT COUNT(*) FROM srv_cat_campos c
                       WHERE c.idtipo_servicio = t.idtipo_servicio AND c.estado = 2) AS campos_activos,
                     (SELECT COUNT(*) FROM srv_cat_checklist r
-                      WHERE r.idtipo_servicio = t.idtipo_servicio AND r.estado = 2) AS reactivos_activos,
+                      WHERE r.idtipo_servicio = t.idtipo_servicio AND r.checklist = 'calidad' AND r.estado = 2) AS reactivos_activos,
                     (SELECT COUNT(*) FROM srv_cat_checklist r
-                      WHERE r.idtipo_servicio = t.idtipo_servicio AND r.estado = 2 AND r.obligatorio = 1) AS reactivos_obligatorios
+                      WHERE r.idtipo_servicio = t.idtipo_servicio AND r.checklist = 'calidad' AND r.estado = 2
+                        AND r.obligatorio = 1) AS reactivos_obligatorios,
+                    (SELECT COUNT(*) FROM srv_cat_checklist r
+                      WHERE r.idtipo_servicio = t.idtipo_servicio AND r.checklist = 'inicial' AND r.estado = 2) AS reactivos_inicial_activos,
+                    (SELECT COUNT(*) FROM srv_cat_checklist r
+                      WHERE r.idtipo_servicio = t.idtipo_servicio AND r.checklist = 'inicial' AND r.estado = 2
+                        AND r.obligatorio = 1) AS reactivos_inicial_obligatorios
              FROM srv_cat_tipos_servicio t
              WHERE t.estado != 0 ORDER BY t.orden, t.idtipo_servicio"
         );
@@ -67,7 +83,15 @@ class Srv_catalogoModel extends Mysql
     public function find(string $section, int $id): array|false
     {
         $s = self::SECCIONES[$section];
-        return $this->select("SELECT * FROM {$s['tabla']} WHERE {$s['pk']} = ? AND estado != 0 LIMIT 1", [$id]);
+        [$fixed, $params] = $this->fixedFilter($s);
+        return $this->select("SELECT * FROM {$s['tabla']} WHERE {$s['pk']} = ? AND estado != 0{$fixed} LIMIT 1", [$id, ...$params]);
+    }
+
+    /** Checklist ('inicial' | 'calidad') de un reactivo no eliminado, o null si no existe. */
+    public function checklistOf(int $id): ?string
+    {
+        $row = $this->select('SELECT checklist FROM srv_cat_checklist WHERE idreactivo = ? AND estado != 0 LIMIT 1', [$id]);
+        return $row ? (string)$row['checklist'] : null;
     }
 
     /** El servicio debe abrir la transacción antes. Serializa los cambios de un mismo tipo. */
@@ -90,10 +114,11 @@ class Srv_catalogoModel extends Mysql
     public function children(string $section, int $parentId, bool $onlyActive = false, bool $share = false): array
     {
         $s = self::SECCIONES[$section];
+        [$fixed, $params] = $this->fixedFilter($s);
         return $this->select_all(
             "SELECT * FROM {$s['tabla']} WHERE {$s['padre']} = ? AND " . ($onlyActive ? 'estado = 2' : 'estado != 0')
-                . " ORDER BY orden, {$s['pk']}" . ($share ? ' FOR SHARE' : ''),
-            [$parentId]
+                . "{$fixed} ORDER BY orden, {$s['pk']}" . ($share ? ' FOR SHARE' : ''),
+            [$parentId, ...$params]
         );
     }
 
@@ -129,7 +154,7 @@ class Srv_catalogoModel extends Mysql
     public function createRow(string $section, array $data, int $userId): int
     {
         $s = self::SECCIONES[$section];
-        $values = array_intersect_key($data, array_flip($s['columnas'])) + ['created_by' => $userId];
+        $values = ($s['fijo'] ?? []) + array_intersect_key($data, array_flip($s['columnas'])) + ['created_by' => $userId];
         $columns = implode(', ', array_keys($values));
         $placeholders = implode(', ', array_fill(0, count($values), '?'));
         return (int)$this->insert("INSERT INTO {$s['tabla']} ({$columns}) VALUES ({$placeholders})", array_values($values));
@@ -142,23 +167,34 @@ class Srv_catalogoModel extends Mysql
         $columns = array_diff($s['columnas'], ['clave', 'tipo_dato', $s['padre']]);
         $values = array_intersect_key($data, array_flip($columns)) + ['updated_by' => $userId];
         $assignments = implode(', ', array_map(static fn(string $key): string => "{$key} = ?", array_keys($values)));
+        [$fixed, $params] = $this->fixedFilter($s);
         return (bool)$this->update(
-            "UPDATE {$s['tabla']} SET {$assignments}, updated_at = NOW() WHERE {$s['pk']} = ? AND estado != 0",
-            [...array_values($values), $id]
+            "UPDATE {$s['tabla']} SET {$assignments}, updated_at = NOW() WHERE {$s['pk']} = ? AND estado != 0{$fixed}",
+            [...array_values($values), $id, ...$params]
         );
     }
 
     public function setActive(string $section, int $id, bool $active, int $userId): bool
     {
         $s = self::SECCIONES[$section];
+        [$fixed, $params] = $this->fixedFilter($s);
         return (bool)$this->update(
-            "UPDATE {$s['tabla']} SET estado = ?, updated_by = ?, updated_at = NOW() WHERE {$s['pk']} = ? AND estado != 0",
-            [$active ? 2 : 1, $userId, $id]
+            "UPDATE {$s['tabla']} SET estado = ?, updated_by = ?, updated_at = NOW() WHERE {$s['pk']} = ? AND estado != 0{$fixed}",
+            [$active ? 2 : 1, $userId, $id, ...$params]
         );
     }
 
     private function parentFilter(array $section, ?int $parentId): array
     {
-        return $section['padre'] === null ? ['1 = 1', []] : ["{$section['padre']} = ?", [(int)$parentId]];
+        [$fixed, $params] = $this->fixedFilter($section);
+        return $section['padre'] === null ? ['1 = 1', []] : ["{$section['padre']} = ?{$fixed}", [(int)$parentId, ...$params]];
+    }
+
+    /** Condición de las columnas fijas de la sección (el checklist de un reactivo), con sus valores. */
+    private function fixedFilter(array $section): array
+    {
+        $fixed = $section['fijo'] ?? [];
+        return [implode('', array_map(static fn(string $column): string => " AND {$column} = ?", array_keys($fixed))),
+            array_values($fixed)];
     }
 }

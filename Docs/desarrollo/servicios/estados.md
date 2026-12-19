@@ -21,8 +21,8 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 ## Acciones que cambian el estatus (`Srv_accionEnum`, string)
 | Acción | Desde | Hacia | Permiso | Condiciones (si no se cumplen: 422 o 409) | AuditAction |
 | --- | --- | --- | --- | --- | --- |
-| `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` disponible en el catálogo. Congela `config_servicio` | CREATED |
-| `inspeccionar` | `registrada` | `inspeccionada` | w | Checklist `inspeccion_inicial` completo en los reactivos obligatorios; al menos 1 foto | UPDATED |
+| `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` disponible en el catálogo (con los dos checklists). Congela `config_servicio`, versión 2 con `checklist_inicial` | CREATED |
+| `inspeccionar` | `registrada` | `inspeccionada` | w | Checklist de inspección inicial (versión 2: el congelado; versión 1: los 9 puntos) completo en los reactivos obligatorios; al menos 1 foto en total; de 1 a 3 fotos en cada reactivo `con_observacion` | UPDATED |
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
 | `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
@@ -32,11 +32,13 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
 | `enviar_calidad` | `en_proceso` | `en_calidad` | w | Toda actividad original o adicional autorizada tiene `fecha_fin` y `horas_reales`; ningún adicional pendiente; ningún tramo de tiempo abierto (409) | UPDATED |
 | `aprobar_calidad` | `en_calidad` | `liberada` | u | Checklist congelado en la OT completo y **sin reactivos en `rechazado`**; **PDI cargado** en ese mismo dictamen | APPROVED |
-| `rechazar_calidad` | `en_calidad` | `en_proceso` | u | Observaciones obligatorias; foto en cada reactivo `rechazado` que la requiera. Queda el dictamen con su `intento` | REJECTED |
+| `rechazar_calidad` | `en_calidad` | `en_proceso` | u | Al menos un reactivo en `rechazado`, aunque sea opcional (si no, 422); de 1 a 3 fotos en cada reactivo `rechazado`, en cualquier versión. Observaciones opcionales, sin mínimo (D42). Queda el dictamen con su `intento` | REJECTED |
 | `cerrar` | `liberada` | `finalizada` | u | Costos reales capturados en actividades y consumos en materiales; al menos 1 foto de etapa `cierre`. Fija `total_real` | FINALIZED |
 | `cancelar` | Cualquiera excepto `finalizada` y `cancelada` | `cancelada` | d | Motivo obligatorio (mínimo 10 caracteres). Cierra los tramos abiertos con el motivo "OT cancelada" | CANCELED |
 
-Ambos dictámenes responden 409 si la OT no tiene `config_servicio` (ver `habilitacion.md`, paso 5).
+Ambos dictámenes responden 409 si la OT no tiene `config_servicio` (ver `habilitacion.md`, paso 5). Inspección y dictamen admiten máximo 20 archivos y 100 MB por envío (422).
+
+Nombres visibles: el checklist de calidad se llama "Checklist de inspección final"; el estatus `en_calidad`, la pestaña y los botones siguen diciendo "Calidad" (D40). En pantalla, aprobar y rechazar salen de un solo botón "Dictamen de calidad"; el resultado se deriva del checklist (D42).
 
 `iniciar`, `enviar_calidad`, `cancelar` y Registrar ejecución responden **503** si falta la migración `srv_005`.
 

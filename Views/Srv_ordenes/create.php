@@ -24,7 +24,7 @@
 <div class="srv-card">
     <h2 class="srv-card-titulo">Datos de la orden</h2>
     <div class="srv-card-body"><div class="row g-3">
-        <div class="col-md-6"><label for="tipo_servicio" class="form-label">Tipo de servicio *</label><select id="tipo_servicio" name="tipo_servicio" class="form-select" required><option value="">Seleccionar</option></select></div>
+        <div class="col-md-6"><label for="tipo_servicio" class="form-label">Tipo de servicio *</label><select id="tipo_servicio" name="tipo_servicio" class="form-select" required aria-describedby="tipos-aviso"><option value="">Seleccionar</option></select><div id="tipos-aviso" class="alert alert-warning d-none mt-2 mb-0" role="status"></div></div>
         <div class="col-md-6"><label for="responsableid" class="form-label">Responsable</label><select id="responsableid" name="responsableid" class="form-select"><option value="">Seleccionar</option></select></div>
         <div class="col-md-4"><label for="ubicacion" class="form-label">Ubicación</label><input id="ubicacion" name="ubicacion" type="text" class="form-control"></div>
         <div class="col-md-4"><label for="kilometraje" class="form-label">Kilometraje</label><input id="kilometraje" name="kilometraje" type="number" class="form-control" min="0" step="1"></div>

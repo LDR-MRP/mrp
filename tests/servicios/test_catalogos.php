@@ -22,16 +22,18 @@ trait Loggable
 class Mysql
 {
     public static array $queries = [];
+    public static array $params = [];
     public function __construct() {}
     private function record(string $sql, array $params): void
     {
         self::$queries[] = $sql;
+        self::$params[] = $params;
         if (substr_count($sql, '?') !== count($params)) {
             throw new LogicException('Marcadores y parámetros no coinciden: ' . $sql);
         }
     }
     public function insert(string $query, array $arrValues) { $this->record($query, $arrValues); return '1'; }
-    public function select(string $query, array $arrValues = []) { $this->record($query, $arrValues); return ['siguiente' => 1]; }
+    public function select(string $query, array $arrValues = []) { $this->record($query, $arrValues); return ['siguiente' => 1, 'checklist' => 'calidad']; }
     public function select_all(string $query, array $arrValues = []) { $this->record($query, $arrValues); return []; }
     public function update(string $query, array $arrValues) { $this->record($query, $arrValues); return true; }
 }
@@ -96,9 +98,14 @@ class CatalogoPDO extends PDO
 /** Mismas firmas que el modelo real, en memoria. */
 class CatalogoModelFake extends Srv_catalogoModel
 {
-    private const PK = ['tipo' => 'idtipo_servicio', 'campo' => 'idcampo', 'opcion' => 'idopcion', 'reactivo' => 'idreactivo'];
-    private const PARENT = ['campo' => 'idtipo_servicio', 'opcion' => 'idcampo', 'reactivo' => 'idtipo_servicio'];
-    private const LABEL = ['tipo' => 'nombre', 'campo' => 'etiqueta', 'opcion' => 'etiqueta', 'reactivo' => 'descripcion'];
+    private const PK = ['tipo' => 'idtipo_servicio', 'campo' => 'idcampo', 'opcion' => 'idopcion', 'reactivo' => 'idreactivo',
+        'reactivo_inicial' => 'idreactivo'];
+    private const PARENT = ['campo' => 'idtipo_servicio', 'opcion' => 'idcampo', 'reactivo' => 'idtipo_servicio',
+        'reactivo_inicial' => 'idtipo_servicio'];
+    private const LABEL = ['tipo' => 'nombre', 'campo' => 'etiqueta', 'opcion' => 'etiqueta', 'reactivo' => 'descripcion',
+        'reactivo_inicial' => 'descripcion'];
+    /** Los dos checklists comparten tabla (e identificadores), como en srv_cat_checklist. */
+    private const CHECKLIST = ['reactivo' => 'calidad', 'reactivo_inicial' => 'inicial'];
     public bool $failAudit = false;
     public bool $failUnique = false;
     public function __construct(public CatalogoPDO $pdo) {}
@@ -116,9 +123,23 @@ class CatalogoModelFake extends Srv_catalogoModel
             'reactivos_activos' => count($this->children('reactivo', $t['idtipo_servicio'], true)),
             'reactivos_obligatorios' => count(array_filter($this->children('reactivo', $t['idtipo_servicio'], true),
                 fn(array $r): bool => $r['obligatorio'] === 1)),
+            'reactivos_inicial_activos' => count($this->children('reactivo_inicial', $t['idtipo_servicio'], true)),
+            'reactivos_inicial_obligatorios' => count(array_filter($this->children('reactivo_inicial', $t['idtipo_servicio'], true),
+                fn(array $r): bool => $r['obligatorio'] === 1)),
         ], $this->pdo->rows['tipo'] ?? []));
     }
-    public function find(string $section, int $id): array|false { return $this->pdo->rows[$section][$id] ?? false; }
+    private function table(string $section): string { return isset(self::CHECKLIST[$section]) ? 'reactivo' : $section; }
+    private function rowsOf(string $section): array
+    {
+        return array_filter($this->pdo->rows[$this->table($section)] ?? [],
+            fn(array $r): bool => !isset(self::CHECKLIST[$section]) || $r['checklist'] === self::CHECKLIST[$section]);
+    }
+    public function find(string $section, int $id): array|false { return $this->rowsOf($section)[$id] ?? false; }
+    public function checklistOf(int $id): ?string
+    {
+        $row = $this->pdo->rows['reactivo'][$id] ?? null;
+        return $row === null || $row['estado'] === 0 ? null : $row['checklist'];
+    }
     public function lockType(int $id): array|false
     {
         if (!$this->pdo->inTransaction()) { throw new LogicException('Bloqueo fuera de transacción.'); }
@@ -128,13 +149,13 @@ class CatalogoModelFake extends Srv_catalogoModel
     { return current(array_filter($this->pdo->rows['tipo'] ?? [], fn(array $r): bool => $r['clave'] === $clave)); }
     public function children(string $section, int $parentId, bool $onlyActive = false, bool $share = false): array
     {
-        $rows = array_values(array_filter($this->pdo->rows[$section] ?? [], fn(array $r): bool =>
+        $rows = array_values(array_filter($this->rowsOf($section), fn(array $r): bool =>
             $r[self::PARENT[$section]] === $parentId && (!$onlyActive || $r['estado'] === 2)));
         usort($rows, fn(array $a, array $b): int => [$a['orden'], $a[self::PK[$section]]] <=> [$b['orden'], $b[self::PK[$section]]]);
         return $rows;
     }
     private function siblings(string $section, ?int $parentId): array
-    { return $parentId === null ? ($this->pdo->rows[$section] ?? []) : $this->children($section, $parentId); }
+    { return $parentId === null ? $this->rowsOf($section) : $this->children($section, $parentId); }
     public function findByLabel(string $section, ?int $parentId, string $label, int $exceptId = 0): array|false
     {
         $fold = fn(string $v): string => strtr(mb_strtolower($v), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u']);
@@ -152,18 +173,21 @@ class CatalogoModelFake extends Srv_catalogoModel
             $e->errorInfo = ['23000', 1062, 'Duplicate entry'];
             throw $e;
         }
-        $id = count($this->pdo->rows[$section] ?? []) + 1;
-        $this->pdo->rows[$section][$id] = [self::PK[$section] => $id, 'estado' => 2] + $data;
+        $table = $this->table($section);
+        $id = count($this->pdo->rows[$table] ?? []) + 1;
+        $fixed = isset(self::CHECKLIST[$section]) ? ['checklist' => self::CHECKLIST[$section]] : [];
+        $this->pdo->rows[$table][$id] = [self::PK[$section] => $id, 'estado' => 2] + $fixed + $data;
         return $id;
     }
     public function updateRow(string $section, int $id, array $data, int $userId): bool
     {
-        unset($data['clave'], $data['tipo_dato']);
-        $this->pdo->rows[$section][$id] = array_replace($this->pdo->rows[$section][$id], $data);
+        unset($data['clave'], $data['tipo_dato'], $data['checklist']);
+        $table = $this->table($section);
+        $this->pdo->rows[$table][$id] = array_replace($this->pdo->rows[$table][$id], $data);
         return true;
     }
     public function setActive(string $section, int $id, bool $active, int $userId): bool
-    { $this->pdo->rows[$section][$id]['estado'] = $active ? 2 : 1; return true; }
+    { $this->pdo->rows[$this->table($section)][$id]['estado'] = $active ? 2 : 1; return true; }
 }
 
 $checks = 0;
@@ -207,7 +231,6 @@ try {
         }
         return $response;
     };
-    $errors = static fn(ServiceResponse $r): array => (array)$r->data;
     $config = static function (string $clave) use ($service): array|string {
         try {
             return $service->configFor($clave);
@@ -220,20 +243,36 @@ try {
     $type = $expect(201, fn() => $service->storeType(['nombre' => 'Herrería'], $admin), 'CAT-01 tipo')->data;
     $tid = $type['idtipo_servicio'];
     verify($type['clave'] === 'herreria' && $type['activo'] && !$type['disponible'], 'CAT-02: tipo incompleto disponible.');
-    verify(is_string($config('herreria')), 'CAT-02: se pudo abrir una OT sin checklist.');
-    $item = ['descripcion' => 'Soldadura uniforme', 'obligatorio' => true, 'requiere_foto' => true];
-    $expect(201, fn() => $service->storeChecklistItem($tid, ['obligatorio' => false, 'descripcion' => 'Opcional', 'requiere_foto' => false], $admin), 'CAT-02');
+    verify($config('herreria') === 'Falta configurar el Checklist de inspección inicial y el Checklist de inspección final de este tipo de servicio.',
+        'CAT-02: se pudo abrir una OT sin checklists.');
+    verify($type['checklists_faltantes'] === ['inicial', 'calidad'], 'CAT-02: faltantes de un tipo nuevo.');
+    $item = ['descripcion' => 'Soldadura uniforme', 'obligatorio' => true];
+    $expect(201, fn() => $service->storeChecklistItem($tid, ['obligatorio' => false, 'descripcion' => 'Opcional'], $admin), 'CAT-02');
     verify(is_string($config('herreria')), 'CAT-02: basta un reactivo opcional.');
     $type = $expect(201, fn() => $service->storeChecklistItem($tid, $item, $admin), 'CAT-01 reactivo')->data;
-    verify($type['disponible'] && $type['checklist'][1]['clave'] === 'soldadura_uniforme', 'CAT-01: no quedó disponible.');
+    verify(!$type['disponible'] && $type['checklists_faltantes'] === ['inicial'] && $type['checklist_inicial'] === []
+        && $type['checklist'][1]['clave'] === 'soldadura_uniforme', 'CHK: disponible sin inspección inicial.');
+    verify(!array_key_exists('requiere_foto', $type['checklist'][1]), 'CHK: el detalle aún devuelve requiere_foto.');
+    verify($config('herreria') === 'Falta configurar el Checklist de inspección inicial de este tipo de servicio.',
+        'CHK: se pudo abrir una OT sin inspección inicial.');
+    $list = $service->index($admin)->data;
+    verify(!$list[0]['disponible'] && $list[0]['checklists_faltantes'] === ['inicial'] && $list[0]['reactivos_inicial_activos'] === 0
+        && !$service->typeOptions()[0]['disponible'], 'CHK: el listado ofrece un tipo sin inspección inicial.');
+    // La misma descripción (y clave) puede estar en los dos checklists del tipo.
+    $type = $expect(201, fn() => $service->storeChecklistItem($tid, ['checklist' => 'inicial'] + $item, $admin), 'CHK inicial')->data;
+    verify($type['disponible'] && $type['checklists_faltantes'] === [] && count($type['checklist']) === 2
+        && $type['checklist_inicial'][0]['clave'] === 'soldadura_uniforme' && $pdo->rows['reactivo'][3]['checklist'] === 'inicial',
+        'CAT-01: no quedó disponible con los dos checklists.');
     $field = ['etiqueta' => 'Tipo de unión', 'tipo_dato' => 'lista', 'obligatorio' => true,
         'opciones' => [['etiqueta' => 'Soldada'], ['etiqueta' => 'Atornillada']]];
     $type = $expect(201, fn() => $service->storeField($tid, $field, $admin), 'CAT-01 campo')->data;
     $fid = $type['campos'][0]['idcampo'];
     verify($type['campos'][0]['clave'] === 'tipo_de_union' && count($type['campos'][0]['opciones']) === 2, 'CAT-01: campo incorrecto.');
     $list = $service->index($admin)->data;
-    verify($list[0]['disponible'] && $list[0]['campos_activos'] === 1 && $list[0]['reactivos_activos'] === 2, 'CAT-01: listado incorrecto.');
-    verify(count($pdo->audit) === 6 && $pdo->audit[0][2] === AuditAction::CREATED && $pdo->audit[0][4] === 7, 'Cada alta debe auditarse.');
+    verify($list[0]['disponible'] && $list[0]['campos_activos'] === 1 && $list[0]['reactivos_activos'] === 2
+        && $list[0]['reactivos_inicial_activos'] === 1 && $list[0]['checklists_faltantes'] === [], 'CAT-01: listado incorrecto.');
+    verify(str_contains($pdo->audit[3][3], 'reactivo de inspección inicial'), 'CHK: auditoría sin el checklist.');
+    verify(count($pdo->audit) === 7 && $pdo->audit[0][2] === AuditAction::CREATED && $pdo->audit[0][4] === 7, 'Cada alta debe auditarse.');
 
     // CAT-03: permisos separados de operar OT.
     foreach ([
@@ -270,6 +309,16 @@ try {
     $expect(200, fn() => $service->updateChecklistItem(2, $item, $admin), 'CAT-05 conservar su propia etiqueta');
     $expect(409, fn() => $service->checklistStatus(2, false, $admin), 'CAT-05 inactivar último obligatorio');
     $expect(409, fn() => $service->updateChecklistItem(2, ['obligatorio' => false] + $item, $admin), 'CAT-05 quitar último obligatorio');
+    // Cada checklist conserva su propio reactivo obligatorio.
+    $r = $expect(409, fn() => $service->checklistStatus(3, false, $admin), 'CHK inactivar último obligatorio inicial');
+    verify(str_contains($r->message, 'inspección inicial'), 'CHK: el mensaje no nombra el checklist.');
+    $expect(409, fn() => $service->updateChecklistItem(3, ['obligatorio' => false] + $item, $admin), 'CHK quitar obligatorio inicial');
+    $expect(409, fn() => $service->storeChecklistItem($tid, ['checklist' => 'inicial', 'descripcion' => 'SOLDADURA UNIFORME'] + $item, $admin), 'CHK duplicado inicial');
+    $expect(201, fn() => $service->storeChecklistItem($tid, ['checklist' => 'inicial', 'descripcion' => 'Opcional', 'obligatorio' => false], $admin), 'CHK opcional inicial');
+    $expect(200, fn() => $service->checklistStatus(4, false, $admin), 'CHK inactivar opcional inicial');
+    $data = $expect(200, fn() => $service->updateChecklistItem(3, ['descripcion' => 'Soldadura pareja'] + $item, $admin), 'CHK editar inicial')->data;
+    verify($data['checklist_inicial'][0]['descripcion'] === 'Soldadura pareja' && $data['checklist'][1]['descripcion'] === 'Soldadura uniforme',
+        'CHK: la edición tocó el otro checklist.');
     $expect(409, fn() => $service->typeStatus($tid, true, $admin), 'CAT-05 ya activo');
     $expect(200, fn() => $service->fieldStatus($fid, false, $admin), 'Inactivar campo');
     $expect(409, fn() => $service->fieldStatus($fid, false, $admin), 'CAT-05 ya inactivo');
@@ -364,7 +413,9 @@ try {
     // CAT-07 y CAT-08: la configuración entregada es una copia; lo inactivo deja de ofrecerse.
     $frozen = $config('herreria');
     verify(array_column($frozen['campos'][0]['opciones'], 'etiqueta') === ['Soldada', 'Atornillada']
-        && $frozen['checklist'] === [['clave' => 'soldadura_uniforme', 'descripcion' => 'Soldadura uniforme', 'obligatorio' => true, 'requiere_foto' => true]],
+        && $frozen['version'] === 2
+        && $frozen['checklist'] === [['clave' => 'soldadura_uniforme', 'descripcion' => 'Soldadura uniforme', 'obligatorio' => true]]
+        && $frozen['checklist_inicial'] === [['clave' => 'soldadura_uniforme', 'descripcion' => 'Soldadura pareja', 'obligatorio' => true]],
         'CAT-07: configuración incorrecta.');
     $copy = json_encode($frozen);
     $data = $expect(200, fn() => $service->updateField($fid, ['etiqueta' => 'Unión', 'opciones' => [
@@ -387,13 +438,18 @@ try {
     $data = $expect(201, fn() => $service->storeType(['nombre' => '3M ' . str_repeat('largo ', 10)], $admin), 'Clave larga')->data;
     verify(strlen($data['clave']) <= 20 && str_starts_with($data['clave'], 'c_3m_'), 'Clave fuera de límite.');
 
-    // Máximo de reactivos con foto.
-    for ($i = 2; $i <= 9; $i++) {
-        $service->storeChecklistItem($tid, ['descripcion' => "Foto {$i}"] + $item, $admin);
+    // Máximo de 15 reactivos activos por checklist; cuenta cada checklist por separado.
+    for ($i = 2; $i <= 15; $i++) {
+        $expect(201, fn() => $service->storeChecklistItem($tid, ['descripcion' => "Final {$i}"] + $item, $admin), "Reactivo final {$i}");
     }
-    $r = $expect(422, fn() => $service->storeChecklistItem($tid, ['descripcion' => 'Foto 10'] + $item, $admin), 'Máximo de fotos');
-    verify(isset($errors($r)['requiere_foto']), 'Falta el error de requiere_foto.');
-    $expect(200, fn() => $service->updateChecklistItem(2, $item, $admin), 'Editar uno de los nueve');
+    $r = $expect(409, fn() => $service->storeChecklistItem($tid, ['descripcion' => 'Final 16'] + $item, $admin), 'Máximo de reactivos');
+    verify(str_contains($r->message, '15') && str_contains($r->message, 'inspección final'), 'Mensaje del máximo de reactivos.');
+    $expect(409, fn() => $service->checklistStatus(1, true, $admin), 'Reactivar por encima del máximo');
+    $expect(201, fn() => $service->storeChecklistItem($tid, ['checklist' => 'inicial', 'descripcion' => 'Final 16'] + $item, $admin), 'El máximo es por checklist');
+    $expect(200, fn() => $service->updateChecklistItem(2, $item, $admin), 'Editar con el checklist lleno');
+    $last = max(array_keys($pdo->rows['reactivo'])) - 1;
+    $expect(200, fn() => $service->checklistStatus($last, false, $admin), 'Inactivar uno de los quince');
+    $expect(200, fn() => $service->checklistStatus(1, true, $admin), 'Reactivar bajo el máximo');
 
     // Atomicidad: si la auditoría falla no queda nada.
     $model->failAudit = true;
@@ -405,7 +461,8 @@ try {
     $tipo = fn() => new Requests\Srv_catalogos\TipoRequest();
     $alta = fn() => new Requests\Srv_catalogos\CampoRequest(true);
     $edicion = fn() => new Requests\Srv_catalogos\CampoRequest(false);
-    $reactivo = fn() => new Requests\Srv_catalogos\ReactivoRequest();
+    $reactivo = fn() => new Requests\Srv_catalogos\ReactivoRequest(true);
+    $reactivoEdicion = fn() => new Requests\Srv_catalogos\ReactivoRequest(false);
     $estado = fn() => new Requests\Srv_catalogos\EstadoRequest();
     verify(requestErrors($tipo, ['nombre' => '  Hojalatería   fina ', 'extra' => 1], $clean) === []
         && $clean === ['nombre' => 'Hojalatería fina'], 'TipoRequest no limpia el payload.');
@@ -420,7 +477,10 @@ try {
         [$alta, ['etiqueta' => 'A', 'tipo_dato' => 'lista', 'obligatorio' => true, 'opciones' => 'x'], 'opciones'],
         [$edicion, ['etiqueta' => 'A', 'obligatorio' => true, 'tipo_dato' => 'texto'], 'tipo_dato'],
         [$edicion, ['etiqueta' => 'A', 'obligatorio' => true, 'clave' => 'x'], 'clave'],
-        [$reactivo, ['descripcion' => 'A', 'obligatorio' => true], 'requiere_foto'],
+        [$reactivo, ['descripcion' => 'A'], 'obligatorio'],
+        [$reactivo, ['descripcion' => 'A', 'obligatorio' => true, 'checklist' => 'final'], 'checklist'],
+        [$reactivo, ['descripcion' => 'A', 'obligatorio' => true, 'checklist' => ['inicial']], 'checklist'],
+        [$reactivoEdicion, ['descripcion' => 'A', 'obligatorio' => true, 'checklist' => 'inicial'], 'checklist'],
         [$estado, [], 'activo'], [$estado, ['activo' => 'no'], 'activo'],
     ] as $n => [$make, $input, $key]) {
         verify(isset(requestErrors($make, $input)[$key]), "CAT-06 Request {$n}: falta el error de {$key}.");
@@ -428,13 +488,21 @@ try {
     verify(requestErrors($alta, ['etiqueta' => 'A', 'tipo_dato' => 'lista', 'obligatorio' => '0',
         'opciones' => [['etiqueta' => ' Uno ']]], $clean) === [] && $clean['obligatorio'] === false
         && $clean['opciones'][0]['etiqueta'] === 'Uno', 'CampoRequest no limpia el payload.');
+    verify(requestErrors($reactivo, ['descripcion' => ' A ', 'obligatorio' => 1, 'requiere_foto' => true], $clean) === []
+        && $clean === ['descripcion' => 'A', 'obligatorio' => true, 'checklist' => 'calidad'], 'ReactivoRequest: requiere_foto o checklist por omisión.');
+    verify(requestErrors($reactivo, ['descripcion' => 'A', 'obligatorio' => false, 'checklist' => 'inicial'], $clean) === []
+        && $clean['checklist'] === 'inicial', 'ReactivoRequest: checklist inicial.');
+    verify(requestErrors($reactivoEdicion, ['descripcion' => 'A', 'obligatorio' => true, 'requiere_foto' => 'x'], $clean) === []
+        && !isset($clean['requiere_foto']) && !isset($clean['checklist']), 'ReactivoRequest de edición.');
 
     // Modelo real: marcadores completos, bloqueos y columnas inmutables. No ejecuta SQL.
     $real = new Srv_catalogoModel();
+    $typesAt = count(Mysql::$queries);
     $real->types();
     $real->lockType(1);
     $real->typeByClaveForShare('pintura');
-    foreach (['tipo', 'campo', 'opcion', 'reactivo'] as $section) {
+    foreach (['tipo', 'campo', 'opcion', 'reactivo', 'reactivo_inicial'] as $section) {
+        $from = count(Mysql::$queries);
         $real->find($section, 1);
         $real->findByLabel($section, $section === 'tipo' ? null : 1, 'x', 2);
         $real->nextOrder($section, $section === 'tipo' ? null : 1);
@@ -446,11 +514,23 @@ try {
         if ($section !== 'tipo') { $real->children($section, 1, true, true); }
         if ($section !== 'opcion') { $real->claveExists($section, $section === 'tipo' ? null : 1, 'x'); }
         verify($real->audit($section, 1, AuditAction::UPDATED, 'Prueba', 7), 'Auditoría del modelo.');
+        if (str_starts_with($section, 'reactivo')) {
+            // Toda consulta del reactivo filtra por su checklist; ninguna escribe requiere_foto.
+            $value = $section === 'reactivo' ? 'calidad' : 'inicial';
+            foreach (array_slice(Mysql::$queries, $from, null, true) as $n => $sql) {
+                verify(str_contains($sql, 'checklist') && in_array($value, Mysql::$params[$n], true) && !str_contains($sql, 'requiere_foto'),
+                    "El {$section} no filtra por checklist: {$sql}");
+            }
+        }
     }
+    $real->checklistOf(1);
+    verify(str_contains(end(Mysql::$queries), 'SELECT checklist FROM srv_cat_checklist'), 'checklistOf sin consulta.');
+    $types = Mysql::$queries[$typesAt];
+    verify(substr_count($types, "r.checklist = 'calidad'") === 2 && substr_count($types, "r.checklist = 'inicial'") === 2, 'types() no separa los checklists.');
     verify(!str_contains(implode(' ', Mysql::$queries), 'ajena'), 'El modelo aceptó una columna desconocida.');
-    verify(count(preg_grep('/FOR UPDATE$/', Mysql::$queries)) === 1 && count(preg_grep('/FOR SHARE$/', Mysql::$queries)) === 4, 'Faltan bloqueos.');
+    verify(count(preg_grep('/FOR UPDATE$/', Mysql::$queries)) === 1 && count(preg_grep('/FOR SHARE$/', Mysql::$queries)) === 5, 'Faltan bloqueos.');
     verify(array_column(LogAuditModel::$rows, 'table_name') === ['srv_cat_tipos_servicio', 'srv_cat_campos',
-        'srv_cat_campo_opciones', 'srv_cat_checklist'], 'La auditoría no apunta a la tabla afectada.');
+        'srv_cat_campo_opciones', 'srv_cat_checklist', 'srv_cat_checklist'], 'La auditoría no apunta a la tabla afectada.');
 
     echo "OK: catálogos de servicio, {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {

@@ -340,9 +340,11 @@ class Srv_ordenesService
             $data['actividades'][] = $item;
         }
         $data['actividades'] = $this->withWorkshop($id, $data['actividades']);
-        // Los dictámenes del MVP1 no guardaron etiqueta: se resuelve con el checklist de la OT.
+        // Las respuestas anteriores no guardaron etiqueta: se resuelve con el checklist de la OT
+        // (los 9 puntos fijos en las OT de versión 1).
         $labels = [
-            'inicial' => array_column(Srv_checklistEnum::items(Srv_checklistEnum::INSPECCION_INICIAL->value), 'descripcion', 'clave'),
+            'inicial' => array_column($config['checklist_inicial']
+                ?? Srv_checklistEnum::items(Srv_checklistEnum::INSPECCION_INICIAL->value), 'descripcion', 'clave'),
             'calidad' => array_column($config['checklist'] ?? [], 'descripcion', 'clave'),
         ];
         $data['inspecciones'] = array_map(function (array $i) use ($labels): array {
