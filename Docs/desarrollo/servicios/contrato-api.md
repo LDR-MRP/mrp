@@ -113,3 +113,27 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 - **Fotos por reactivo:** cada respuesta negativa (`con_observacion` o `rechazado`) exige de 1 a 3 en `foto_reactivo[clave][]`. Más de 3, foto en otra respuesta, clave ajena al checklist o fotos por reactivo en una inspección de versión 1: 422 en `foto_reactivo.<clave>`. `requiere_foto` se ignora.
 - **Aprobar con cualquier reactivo en `rechazado` es 422**, sea obligatorio u opcional. Un opcional sin contestar no se envía.
 - `respuestas` se guarda como `[{"clave","valor","comentario"}]`; en calidad y en la inicial de versión 2 agrega `etiqueta`, tomada de la configuración y no del cliente. En los dictámenes anteriores se resuelve al leer. Una clave que no pertenece al checklist es 422.
+
+## Tarifas de técnicos (MVP4, bloque 2)
+
+Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso independiente SRV_TARIFAS. En `/technicians/{id}`, el ID es siempre **tecnicoid** (usuarios.idusuario); en `/periods/{id}` es idperiodo.
+
+| Método | Ruta | Permiso | Entrada |
+| --- | --- | --- | --- |
+| GET | `/technicians` | r | — |
+| GET | `/technicians/{id}/history` | r | — |
+| POST | `/technicians` | w | tecnicoid, idperiodo, salario_neto |
+| PUT | `/technicians/{id}` | u | idperiodo, salario_neto |
+| POST | `/technicians/{id}/status` | d | activo (booleano) |
+| GET | `/periods` | r | — |
+| POST | `/periods/{id}/preview` | r | horas |
+| PUT | `/periods/{id}` | u | horas |
+
+- Técnicos elegibles según D23: usuarios activos de la planta con SRV_BANDEJA r. El listado incluye los técnicos elegibles sin salario configurado (campos de tarifa nulos). Devuelve tecnicoid, nombre, idtarifa, idperiodo, salario_neto, horas_periodo, tarifa_hora y estado.
+- Periodos: idperiodo, clave, nombre, horas, estado. Semanal 48, quincenal 96 y mensual 208 son valores iniciales configurables globalmente.
+- Enviar salario_neto y horas como cadenas decimales con hasta dos decimales. Salario no negativo (hasta 12 dígitos enteros), horas positivas (hasta 6 dígitos enteros). Los importes salariales salen como cadenas decimales. El servicio calcula tarifa = salario / horas mediante BCMath con una cifra adicional y redondeo half-up a 4 decimales. El costo de actividad se calcula mediante multiplicación exacta y redondeo half-up a 2 decimales al final.
+- Alta 201; cambios 200. Devuelven idtarifa, tecnicoid e idhistorial_tarifa de la versión creada. Un cambio de estado sin cambio efectivo devuelve los IDs de tarifa y técnico. Alta duplicada 409; técnico no elegible, periodo no activo o valor fuera de rango 422.
+- Historial: versiones completas e inmutables ordenadas por idhistorial_tarifa descendente, con idtarifa, tecnicoid, idperiodo, salario_neto, horas_periodo, tarifa_hora, estado_tarifa, accion, motivo, created_at y created_by. Acciones: alta, cambio_salario, baja, reactivacion y recalculo_periodo. Reactivar recalcula con las horas vigentes.
+- Vista previa y aplicación de horas devuelven `{"tecnicos_afectados":2}`. La vista previa cuenta tarifas activas del periodo en todas las plantas; aplicar vuelve a calcular bajo bloqueo, actualiza cada tarifa y escribe su versión en la misma transacción. Si las horas no cambian, devuelve cero. Las actividades congeladas se conservan.
+- Las escrituras bloquean periodos y tarifas, con historial y auditoría atómicos. log_audit registra tabla, IDs y acción, sin importes. 403 y 422 carecen de valores salariales. Salarios, tarifa e historial salarial se consultan exclusivamente mediante SRV_TARIFAS r. Las escrituras devuelven IDs o conteo.
+- Integración interna para bloque 3: `Srv_tarifasService::lockActiveRate($tecnicoid)` exige transacción abierta, bloquea tarifa y versión y devuelve `tarifa_hora` e `idhistorial_tarifa`. Si no hay tarifa activa con versión lanza 422 con mensaje claro; el llamador controla la transacción y la elegibilidad. `calculateActivityCost($horas, $tarifa)` recibe cadenas y devuelve el costo redondeado.

@@ -1,6 +1,6 @@
 # Procedimiento de habilitación por ambiente
 
-Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller y bandeja del técnico) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`).
+Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller y bandeja del técnico) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`), más proveedores y tarifas de MVP4 (`srv_008` y `srv_009`).
 
 **Importa el orden:** la base y las constantes van **antes** de publicar el código. Por eso los pasos 1 a 3 se hacen antes de integrar el PR. El código anterior sigue funcionando con la base ya migrada.
 
@@ -25,13 +25,15 @@ Corre los scripts de `migrations/` en este orden. Todos se pueden repetir: no du
 | 5 | `srv_005_agenda.sql` | 4 tablas del taller: lugares, programación, tramos y correcciones | Sin errores |
 | 6 | `srv_006_modulos_taller.sql` | Módulos Agenda del taller y Bandeja del técnico | Imprime los cinco `idmodulo`; ninguno sale `NULL` |
 | 7 | `srv_007_checklist_inicial.sql` | Columna `checklist` en `srv_cat_checklist` (`inicial` o `calidad`) y llaves únicas por checklist. No carga reactivos | Muestra la columna y las dos llaves con `checklist` |
+| 8 | `srv_008_proveedores_tarifas.sql` | Cinco tablas de proveedores, periodos, tarifas e historial; columnas de actividades y evidencias | Sin errores, periodos iniciales 48/96/208 horas |
+| 9 | `srv_009_modulo_tarifas.sql` | Módulo Tarifas y permisos del rol local | Imprime SRV_TARIFAS y sus permisos |
 
-- Si el ambiente ya tiene los primeros, basta con los que falten, en orden. Con el MVP2 ya habilitado: `srv_005` a `srv_007`. Con el MVP3 ya habilitado: `srv_007`.
+- Si el ambiente ya tiene los primeros, basta con los que falten, en orden. Con el MVP2 ya habilitado: `srv_005` a `srv_007`. Con el MVP3 ya habilitado: `srv_007` a `srv_009`. Con checklists configurados: `srv_008` y `srv_009`.
 - Si un script falla, corrige la causa y vuelve a correrlo completo.
 - Los archivos `*_rollback_local.sql` son solo para equipos locales. No se usan en staging ni en producción.
 
 ## 3. Constantes
-Define en la configuración del ambiente los `idmodulo` que imprimió `srv_006`:
+Define en la configuración del ambiente los `idmodulo` que imprimieron `srv_006` y `srv_009`:
 
 | Constante | Módulo |
 | --- | --- |
@@ -40,6 +42,9 @@ Define en la configuración del ambiente los `idmodulo` que imprimió `srv_006`:
 | `SRV_CATALOGOS` | Servicios - Catálogos |
 | `SRV_AGENDA` | Servicios - Agenda del taller |
 | `SRV_BANDEJA` | Servicios - Bandeja del técnico |
+| `SRV_TARIFAS` | Servicios - Tarifas |
+
+Consulta para obtener Tarifas: `SELECT idmodulo AS SRV_TARIFAS FROM modulo WHERE titulo = '<strong>Servicios - </strong> Tarifas' LIMIT 1;`. Asignar SRV_TARIFAS exclusivamente a los roles autorizados a consultar y administrar salarios.
 
 Opcional: `SRV_TRAMO_MAX_HORAS`, horas de un tramo de trabajo a partir de las cuales pide revisión. Si no se define, son 10.
 
@@ -48,6 +53,7 @@ Opcional: `SRV_TRAMO_MAX_HORAS`, horas de un tramo de trabajo a partir de las cu
 ## 4. Publicar el código
 - Publica backend y frontend juntos.
 - `composer dump-autoload` manual: **no aplica**. El autoload del proyecto localiza las clases `Srv_` por ruta.
+- Tarifas requiere la extensión BCMath (disponible en mrp-app).
 - Límites de PHP: el módulo depende de `max_file_uploads = 20` y `post_max_size = 100M` (y `upload_max_filesize` de al menos 10M). Con valores menores, PHP descarta sin avisar los archivos que sobran o el envío completo; la pantalla avisa antes de enviar con esos mismos límites. Subirlos sería un cambio de infraestructura aparte.
 - El usuario de PHP debe poder escribir en `storage/`: ahí se guardan las evidencias, en `storage/srv_evidencias/`. La carpeta no está en el repositorio y debe conservarse entre despliegues.
 

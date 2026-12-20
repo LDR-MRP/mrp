@@ -8,6 +8,26 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 15:04 (America/Mexico_City) · A · MVP4 bloque 2, regresión de arranque
+- CLI reprodujo 500 en periods e index: SRV_TARIFAS ausente en configuración local; el permiso 81/213 existía. Cristian corrigió la constante local y confirmó ambos 200 en navegador.
+- Ampliado test_tarifas.php: proceso separado con arranque local real, validación de constante y módulo, SQL del modelo acotado con LIMIT 1, caché de permisos reales consultados por módulo; dos endpoints 200 y ocho 403 con rol de usuario activo sin permiso, sin exponer datos.
+- Lint correcto, nueve suites en mrp-app, 1,657 comprobaciones en memoria y diez respuestas de regresión local, cero fallos. Git diff --check correcto.
+- Diagnóstico mediante CLI sin archivo temporal, sin cambios en código productivo, Config, Logs ni BD. Pendiente: bloque 3.
+
+## 2026-12-20 12:25 (America/Mexico_City) · A · MVP4 bloque 2 (proveedores y tarifas)
+- Creados srv_009_modulo_tarifas.sql y srv_009_rollback_local.sql; Cristian confirmó dos ejecuciones exitosas y SRV_TARIFAS = 213, r/w/u/d rol 81.
+- Proveedores: Srv_proveedorModel, Srv_proveedoresService, ProveedorRequest, TipoRequest y EstadoRequest reutilizados; RFC normal único salvo genéricos, bloqueo GET_LOCK 5 s y baja lógica.
+- Tarifas: Srv_tarifaModel, Srv_tarifasService, Requests/Srv_tarifas y Srv_tarifasController; BCMath half-up, historial y auditoría transaccionales, vista previa, recálculo, baja/reactivación y método lockActiveRate para bloque 3.
+- Routes/api.php: 21 inserciones aprobadas, 18 endpoints con AuthMiddleware; sin ruta genérica de catálogos. Contratos, habilitación y README D65 actualizados.
+- Verificación mrp-app: lint de 12 PHP, enums 241, costos 3, catálogos 336, evidencias 145, integración 164, agenda 440, bandeja 273, proveedores 18, tarifas 37; todas sin fallos. Git diff --check correcto. Pruebas con dobles, sin BD/HTTP real.
+- Pendiente: Cristian realiza autoload si hace falta; prueba de API y concurrencia con MySQL real en entorno local, bloque 3. Las migraciones SQL están ignoradas por Git; no se agregó nada al índice.
+
+## 2026-12-19 21:19 (America/Mexico_City) · A · MVP4 bloque 1 (diseño y migración srv_008)
+- Creados srv_008_proveedores_tarifas.sql y srv_008_rollback_local.sql (solo local). Cinco tablas nuevas, actividades y evidencias ampliadas; semillas por periodo e idempotencia por estructura.
+- README: D45–D48 y D52–D64, precisión, RFC genéricos, versionado de evidencia, permisos, tarifas, costos y planificación de bloques 2–4.
+- Rollback protegido ante datos MVP4; migración sin ejecución. Verificación estática y git diff --check.
+- Pendiente: Cristian ejecuta migración con respaldo; bloque 2 incluye srv_009_modulo_tarifas.sql y constante SRV_TARIFAS en Config, que define Cristian.
+
 ## 2026-12-18 10:14 (America/Mexico_City) · B · Bloque 7, ajuste D44 y cierre de D43 (Costos)
 - D44, solo textos visibles: KPI y pestaña "Tiempos por validar", enlace "Validar en la agenda", Revisión y motivo por omisión "Por validar" (`show.php`, `Srv_agenda/index.php`, `ordenes/show.js`, `agenda/index.js`). Sin cambios en `por_revisar`, ids, API, enums ni `SRV_TRAMO_MAX_HORAS`; la bandeja no tenía textos de revisión.
 - D43: tabla `.srv-costos` en `--srv-fs-sm` (13px); a 1366px vuelve a verse como antes del ajuste.
