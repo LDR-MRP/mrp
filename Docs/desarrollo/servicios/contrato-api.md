@@ -47,7 +47,7 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
   {"idevidencia":5,"etapa":"inspeccion","tipo_archivo":"foto","idinspeccion":2,"reactivo_clave":"golpes","nombre_original":"puerta.jpg",
    "mime":"image/jpeg","tamano":180224,"created_at":"2026-12-14 15:10:00","url":"api/v1/service-orders/evidences/5/file"}],
  "historial":[{"accion":"abrir","estatus_anterior":null,"estatus_nuevo":"registrada","comentario":null,"usuario":"Ana López","created_at":"2026-12-14 15:02:10"}],
- "costos":{"estimado":{"mano_obra":800.00,"materiales":900.00,"total":1700.00},"real":{"mano_obra":0,"materiales":0,"total":0}}}
+ "costos":{"estimado":{"mano_obra":800.00,"servicios_externos":0.00,"materiales":900.00,"total":1700.00},"real":{"mano_obra":0,"servicios_externos":0,"materiales":0,"total":0}}}
 ```
 `vehiculo` se consulta en vivo al WMS (solo lectura); si no responde, `null`. `acciones_permitidas` la calcula el backend (ver `estados.md`): el frontend solo muestra los botones que vienen ahí.
 
@@ -153,4 +153,13 @@ Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso inde
 - #24, `POST /{id}/evidences`: multipart `etapa`, `archivos[]`, más `tipo_documento=cotizacion|factura` e `idactividad` para documentos externos. El servidor fija tipo_archivo=documento y verifica actividad vigente de proveedor de la misma OT. Cotización mientras la actividad está pendiente de autorización; factura durante ejecución, Calidad o Liberada, también durante la autorización de otro adicional cuando la actividad ya está autorizada. Permiso SRV_ORDENES w; operaciones auditadas. #25 y detalle incluyen idactividad y tipo_documento, sin ruta física.
 - #13 y #18 exigen cotización vigente y proveedor activo (422); congela razón social y RFC cuando se autoriza. #15 asigna únicamente actividades técnicas. #16 registra inicio/fin del proveedor (usuario con w), observaciones e importe de factura (costo_real); horas reales de proveedor dan 422. En en_proceso se exige la fecha de inicio guardada o incluida en el payload; intentar registrar fin sin inicio devuelve 422. Para en_calidad y liberada, el cuerpo se limita a actividades con idactividad y costo_real de proveedor autorizado, y materiales vacío. Se conserva el estatus y se registra auditoría.
 - #20 exige inicio y fin de proveedores y conserva la validación de fin y horas reales de técnicos. #22 exige factura vigente e importe real por actividad de proveedor autorizada, además de las condiciones actuales de cierre. Reproceso externo con cobro extra se solicita por #17 y se autoriza por #18 con su propia cotización y factura.
-- La agenda, sus empalmes, la bandeja y los tramos excluyen proveedores. Los tres renglones de costos y visibilidad de costos internos corresponden a 3c.
+- La agenda, sus empalmes, la bandeja y los tramos excluyen proveedores. Los tres renglones de costos y los permisos se describen en 3c.
+
+
+### MVP4 — 3c: costos y visibilidad
+
+- En detalle y ejecución, `costos.estimado` y `costos.real` contienen `mano_obra`, `servicios_externos`, `materiales` y `total`. El total suma los tres conceptos con BCMath a dos decimales. Los productos de materiales se acumulan con siete decimales y se redondean half-up a dos al final. Los adicionales solo se incluyen en el estimado una vez autorizados; el real conserva los importes capturados en actividades vigentes. Las actividades anteriores al MVP4 se contabilizan como mano de obra interna.
+- SRV_ORDENES r permite consultar los agregados de costos de la OT, costos externos por actividad y materiales. En actividades técnicas con tarifa_hora no nula, las claves existentes `costo_estimado` y `costo_real` se devuelven en null si falta SRV_TARIFAS r. Los importes manuales (tarifa_hora nula, incluidas actividades anteriores al MVP4) son visibles con SRV_ORDENES r. Los agregados se calculan antes de proteger el detalle, por lo que no dependen del permiso de tarifas.
+- Con ambos permisos, la actividad técnica incluye también `tarifa_hora` (decimal de cuatro cifras como cadena), `idhistorial_tarifa` y `tarifa_asignada_at`. Una asignación anterior sin tarifa conserva los importes manuales y tiene estos campos nulos. Sin SRV_TARIFAS r esas claves se omiten. La OT no incluye salario_neto; agenda y bandeja conservan sus proyecciones sin salarios, tarifas ni costos internos.
+- Las escrituras autorizadas por w/u conservan sus permisos. Si el usuario no tiene SRV_ORDENES r, los importes financieros de sus respuestas se devuelven en null conservando las claves. El cálculo y la persistencia no dependen de sus permisos de consulta.
+- `config_servicio` versiones 1 y 2 se conserva intacto.

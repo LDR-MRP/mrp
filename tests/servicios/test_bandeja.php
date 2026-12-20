@@ -575,12 +575,15 @@ try {
     $plan($o5, $running, 21, '2026-12-30 08:00:00', '2026-12-30 10:00:00');
     $expect($bandeja->start($running, $ana), 200, 'Iniciar antes de su fecha');
     $at('12:30', '2026-12-17');
+    $pdo->t['actividades'][$late]['tarifa_hora'] = '100.0000';
+    $pdo->t['actividades'][$late]['salario_neto'] = '9600.00';
     $groups = $expect($bandeja->index($ana), 200, 'Bandeja');
     $ids = array_map(fn(array $rows): array => array_column($rows, 'idactividad'), $groups);
     verify($ids === ['hoy' => [$late, $today, $running], 'proximas' => [$tomorrow], 'sin_fecha' => [$none]], 'Grupos de la bandeja: ' . json_encode($ids));
     verify(array_column($groups['hoy'], 'atrasada') === [true, false, false] && $groups['hoy'][2]['horas_hombre'] === 0.5, 'Atraso o tiempo corriendo.');
     verify($groups['proximas'][0]['acciones'] === [] && $groups['sin_fecha'][0]['acciones'] === ['iniciar'], 'Acciones según el estatus de la OT.');
     verify(!preg_match('/costo|total_|precio/', json_encode($groups)), 'La bandeja expone costos.');
+    verify(!preg_match('/"(salario_neto|tarifa_hora)"\s*:/', json_encode($groups)), 'La bandeja expone salarios o tarifas.');
     verify(count($expect($bandeja->index($beto), 200, 'Bandeja de otro técnico')['sin_fecha']) === 1, 'Cada técnico ve lo suyo.');
     $expect($bandeja->index($lector), 200, 'Bandeja de solo lectura');
     $expect($bandeja->index($nadie), 403, 'Bandeja sin permiso');

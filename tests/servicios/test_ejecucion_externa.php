@@ -12,7 +12,8 @@ class ExternalPolicy extends Srv_permisosService
 {
     public function can(array $user, string $permiso, ?int $modulo = null): bool
     {
-        return !($permiso === 'w' && !empty($user['deny_write'])) && parent::can($user, $permiso, $modulo);
+        return !($permiso === 'w' && !empty($user['deny_write']))
+            && !($permiso === 'r' && !empty($user['deny_read'])) && parent::can($user, $permiso, $modulo);
     }
 }
 
@@ -172,7 +173,13 @@ try {
     } catch (Exception $e) {
         verify($e->getCode() === 403, 'La evidencia requiere permiso w.');
     }
-    $expect(200, fn() => $execute([['idactividad' => $act, 'costo_real' => '150.00']]), 'Factura en Calidad');
+    $response = $expect(200, fn() => $execute([['idactividad' => $act, 'costo_real' => '150.00']]), 'Factura en Calidad');
+    verify($response['costos']['real'] === ['mano_obra' => 0.0, 'servicios_externos' => 150.0, 'materiales' => 0.0, 'total' => 150.0],
+        'La ejecución externa devuelve su renglón y total.');
+    $response = $expect(200, fn() => $service->saveExecution($id, ['actividades' => [['idactividad' => $act, 'costo_real' => '150.00']],
+        'materiales' => []], ['deny_read' => true] + $user), 'Factura con w sin OT r');
+    verify($response['costos']['real'] === ['mano_obra' => null, 'servicios_externos' => null, 'materiales' => null, 'total' => null]
+        && (float)$scope->getActivity($id, $act)['costo_real'] === 150.0, 'La operación conserva su escritura y protege agregados.');
     verify($orders->get($id)['estatus'] === 'en_calidad', 'Factura sin transición.');
     $rejectUpload($id, $act, 'cotizacion', 409);
 

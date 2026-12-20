@@ -83,6 +83,14 @@ class Srv_flujoService
             $this->persisted($this->ordenModel->logAudit(
                 $idorden, $accion->auditAction(), $comentario, (int)$user['id']
             ));
+            if ((array_key_exists('total_estimado', $data) || array_key_exists('total_real', $data))
+                && !$this->policy->can($user, 'r')) {
+                foreach (['total_estimado', 'total_real'] as $key) {
+                    if (array_key_exists($key, $data)) {
+                        $data[$key] = null;
+                    }
+                }
+            }
             $this->persisted($this->db->commit());
             return ServiceResponse::success(array_merge($data, ['estatus' => $nuevo->value]));
         } catch (InvalidArgumentException $e) {

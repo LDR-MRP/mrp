@@ -8,6 +8,18 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 17:31 (America/Mexico_City) · A · Revisión 3c
+- Costos manuales de técnicos sin tarifa congelada, incluidos históricos, visibles con SRV_ORDENES r. Solo importes de actividades con tarifa no nula (también cero) requieren SRV_TARIFAS r.
+- Srv_costosService acumula importes con BCMath a dos decimales. Materiales: productos y acumulación a siete, half-up a dos al final; conserva números JSON. Regresiones de precisión y visibilidad actualizadas.
+- Suites afectadas mrp-app: costos 6, tarifas 81, integración 165, agenda 470, bandeja 300, ejecución externa 104; cero fallos. Lint de cuatro PHP y git diff --check correctos. E2E sin ejecutar.
+
+## 2026-12-20 17:24 (America/Mexico_City) · A · MVP4 bloque 3c: costos y visibilidad
+- Srv_costosService separa mano_obra, servicios_externos y materiales en estimado/real; conserva total, criterio de adicionales y captura histórica.
+- Srv_ordenesService calcula agregados con datos originales, protege costos internos por actividad y metadatos de tarifa con SRV_TARIFAS r; Srv_flujoService y escrituras de OT devuelven importes nulos cuando falta SRV_ORDENES r, preservando permisos de operación.
+- Pruebas de tarifas con config_servicio v1/v2, permisos, totales no afectados por ocultamiento, escritura sin lectura; agenda/bandeja con filas sensibles y ejecución externa verificadas. Contrato API actualizado.
+- mrp-app: lint 8 PHP; diez suites (enums 241, costos 5, catálogos 336, evidencias 145, integración 165, agenda 470, bandeja 300, proveedores 18, tarifas 77, ejecución externa 104), 1,861 comprobaciones/casos, cero fallos. Regresión de arranque de tarifas correcta.
+- Git diff --check correcto. E2E sin modificar ni ejecutar por decisión de Cristian; validación funcional al terminar MVP4. Pendiente: revisión, commit y pantallas 4.
+
 ## 2026-12-20 17:14 (America/Mexico_City) · A · Revisión 3b
 - La validación contextual de ejecución exige inicio guardado o enviado; 422 al terminar sin inicio. La captura exclusiva de factura en Calidad/Liberada no exige reenviar fechas. Se rechaza inicio nulo explícito.
 - E2E exige SRV_E2E=1, host mrp-db y base db_mrp. Sin hostname fijo. Ejecución: `docker exec -e SRV_E2E=1 mrp-app php tests/servicios/test_e2e_mvp4.php`.

@@ -237,7 +237,7 @@ class Srv_ordenesService
             $this->persisted($this->ordenModel->updateTotals($idorden, $costs['estimado']['total'],
                 $order['total_real'] === null ? null : (float)$order['total_real'], $uid));
             $this->audit($idorden, $uid, AuditAction::UPDATED, 'Reemplazo de alcance original.');
-            return ['total_estimado' => $costs['estimado']['total']];
+            return ['total_estimado' => $this->policy->can($user, 'r') ? $costs['estimado']['total'] : null];
         }, true);
     }
 
@@ -323,8 +323,15 @@ class Srv_ordenesService
                     $this->fields($material, 'cantidad_consumida costo_unitario_real'), $uid));
             }
             $this->audit($idorden, $uid, AuditAction::UPDATED, $invoiceOnly ? 'Registro de importe de factura de proveedor.' : 'Registro de ejecución.');
-            return ['costos' => $this->costs($idorden)];
+            return ['costos' => $this->visibleCosts($this->costs($idorden), $this->policy->can($user, 'r'))];
         }, true);
+    }
+
+    private function visibleCosts(array $costs, bool $canRead): array
+    {
+        return $canRead ? $costs : array_map(
+            static fn(array $row): array => array_fill_keys(array_keys($row), null), $costs
+        );
     }
 
     private function summaries(array $filters, array $user): array
@@ -367,13 +374,24 @@ class Srv_ordenesService
         $config = $this->camposService->configOf($order);
         $data['config_servicio'] = $config;
         $data['acciones_permitidas'] = $this->policy->allowedActions($user, $order);
+        $canReadCosts = $this->policy->can($user, 'r');
+        $canReadRates = $canReadCosts && defined('SRV_TARIFAS') && $this->policy->can($user, 'r', SRV_TARIFAS);
+        $activities = $this->activities($id);
         $materials = $this->materials($id);
+        // Los totales se calculan con los registros originales antes de proteger importes individuales.
+        $costs = $this->costService->calculate($activities, $materials);
+        if (!$canReadCosts) {
+            $data['total_estimado'] = $data['total_real'] = null;
+        }
         $data['actividades'] = [];
         $data['materiales_generales'] = [];
         $grouped = [];
         foreach ($materials as $material) {
             $item = $this->fields($material, 'idmaterial descripcion unidad cantidad_estimada cantidad_consumida costo_unitario_estimado costo_unitario_real');
             $item = $this->numbers($item, ['idmaterial'], ['cantidad_estimada', 'cantidad_consumida', 'costo_unitario_estimado', 'costo_unitario_real']);
+            if (!$canReadCosts) {
+                $item['costo_unitario_estimado'] = $item['costo_unitario_real'] = null;
+            }
             if ($material['idactividad'] === null) {
                 $data['materiales_generales'][] = $item;
             } else {
@@ -385,10 +403,18 @@ class Srv_ordenesService
             $values[(int)$value['idactividad']][] = $this->numbers(
                 $this->fields($value, 'clave etiqueta tipo_dato valor idopcion'), ['idopcion']);
         }
-        foreach ($this->activities($id) as $activity) {
+        foreach ($activities as $activity) {
             $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion tipo_ejecutor idproveedor proveedor_razon_social proveedor_rfc');
             $item = $this->numbers($item, ['idactividad', 'tecnicoid'], ['horas_estimadas', 'costo_estimado', 'horas_reales', 'costo_real']);
             $item['tipo_ejecutor'] ??= 'tecnico';
+            if (!$canReadCosts || ($item['tipo_ejecutor'] === 'tecnico' && isset($activity['tarifa_hora']) && !$canReadRates)) {
+                $item['costo_estimado'] = $item['costo_real'] = null;
+            }
+            if ($item['tipo_ejecutor'] === 'tecnico' && $canReadRates) {
+                $item['tarifa_hora'] = isset($activity['tarifa_hora']) ? (string)$activity['tarifa_hora'] : null;
+                $item['idhistorial_tarifa'] = isset($activity['idhistorial_tarifa']) ? (int)$activity['idhistorial_tarifa'] : null;
+                $item['tarifa_asignada_at'] = $activity['tarifa_asignada_at'] ?? null;
+            }
             $item['idproveedor'] = isset($item['idproveedor']) ? (int)$item['idproveedor'] : null;
             $item['campos'] = $values[(int)$activity['idactividad']] ?? [];
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
@@ -417,7 +443,7 @@ class Srv_ordenesService
         $data['historial'] = array_map(fn(array $h): array => $this->fields($h,
             'accion estatus_anterior estatus_nuevo comentario usuario created_at'),
             $this->pages(fn(int $offset): array => $this->ordenModel->getHistory($id, 500, $offset)));
-        $data['costos'] = $this->costService->calculate($data['actividades'], $data['materiales_generales']);
+        $data['costos'] = $this->visibleCosts($costs, $canReadCosts);
         return $data;
     }
 

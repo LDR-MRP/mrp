@@ -159,6 +159,17 @@ class TarifaPolicy extends Srv_permisosService
         return $modulo === SRV_TARIFAS && ($user['tarifas'] ?? false);
     }
 }
+class OtVisibilityPolicy extends Srv_permisosService
+{
+    public function can(array $user, string $permiso, ?int $modulo = null): bool
+    {
+        if ($modulo === SRV_TARIFAS) {
+            return $permiso === 'r' && ($user['permiso_tarifas'] ?? null) === 'r';
+        }
+        return $modulo === null && ($permiso !== 'r' || ($user['leer_ot'] ?? true));
+    }
+}
+
 class TarifaFake extends Srv_tarifaModel
 {
     public bool $failVersion = false;
@@ -228,6 +239,115 @@ try {
     foreach ([$orderController->catalogs(), $orderController->show($id)] as $response) {
         verify($response->success && !preg_match('/"(salario_neto|tarifa_hora)"\s*:/', json_encode($response->data)), 'OT expone salarios o tarifas');
     }
+    // Detalle real con ambas versiones congeladas y todas las combinaciones de lectura.
+    $visibilityDb = new IntegracionPDO();
+    $visibilityOrders = new OrdenFake($visibilityDb);
+    $visibilityScope = new AlcanceFake($visibilityDb);
+    $visibilityPolicy = new OtVisibilityPolicy();
+    $visibility = new Srv_ordenesService($visibilityOrders, $visibilityScope,
+        new InspeccionFake($visibilityDb), new EvidenciaFake($visibilityDb), $visibilityPolicy, null,
+        new Srv_vinService(), new Srv_catalogosService(new CatalogoFake($visibilityDb), $visibilityPolicy),
+        null, new AgendaFake($visibilityDb));
+    $reader = ['id' => 7, 'plantaid' => 1];
+    $rateReader = ['permiso_tarifas' => 'r'] + $reader;
+    $rateWriter = ['permiso_tarifas' => 'w'] + $reader;
+    $noOrderRead = ['leer_ot' => false, 'permiso_tarifas' => 'r'] + $reader;
+    foreach ([1, 2] as $version) {
+        $config = ['version' => $version, 'clave' => 'mecanica', 'nombre' => 'Mecánica', 'campos' => [],
+            'checklist' => [['clave' => 'pruebas', 'descripcion' => 'Pruebas', 'obligatorio' => true]]];
+        if ($version === 2) {
+            $config['checklist_inicial'] = [['clave' => 'llantas', 'descripcion' => 'Llantas', 'obligatorio' => true]];
+        }
+        $orderId = (int)$visibilityOrders->insert(['estatus' => 'inspeccionada', 'plantaid' => 1, 'usuarioid' => 7,
+            'tipo_servicio' => 'mecanica', 'vin' => str_repeat('X', 17), 'config_servicio' => json_encode($config),
+            'total_estimado' => 350, 'total_real' => 400]);
+        $internalId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'descripcion' => 'Interna',
+            'tipo_ejecutor' => 'tecnico', 'horas_estimadas' => '2.00', 'costo_estimado' => '100.00',
+            'horas_reales' => '3.00', 'costo_real' => '150.00', 'tarifa_hora' => '50.0000',
+            'idhistorial_tarifa' => 7, 'tarifa_asignada_at' => '2026-12-20 08:00:00', 'salario_neto' => '9600.00'], 7);
+        $externalId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'descripcion' => 'Externa',
+            'tipo_ejecutor' => 'proveedor', 'idproveedor' => 8, 'costo_estimado' => '200.00', 'costo_real' => '225.00'], 7);
+        // Una asignación histórica conserva el costo manual; la tarifa puede ser nula.
+        $legacyId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'descripcion' => 'Histórica',
+            'costo_estimado' => '25.00', 'costo_real' => '10.00'], 7);
+        $manualId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'tipo_ejecutor' => 'tecnico',
+            'descripcion' => 'Manual sin tarifa', 'tarifa_hora' => null, 'costo_estimado' => '0.00', 'costo_real' => '0.00'], 7);
+        $zeroRateId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'tipo_ejecutor' => 'tecnico',
+            'descripcion' => 'Tarifa congelada cero', 'tarifa_hora' => '0.0000', 'costo_estimado' => '0.00', 'costo_real' => '0.00'], 7);
+        $visibilityDb->t['materiales'][count($visibilityDb->t['materiales']) + 1] = [
+            'idorden' => $orderId, 'idmaterial' => count($visibilityDb->t['materiales']) + 1,
+            'idactividad' => $internalId, 'estado' => 2, 'cantidad_estimada' => '1.00', 'costo_unitario_estimado' => '25.00',
+            'cantidad_consumida' => '1.00', 'costo_unitario_real' => '15.00',
+        ];
+        $expected = [
+            'estimado' => ['mano_obra' => 125.0, 'servicios_externos' => 200.0, 'materiales' => 25.0, 'total' => 350.0],
+            'real' => ['mano_obra' => 160.0, 'servicios_externos' => 225.0, 'materiales' => 15.0, 'total' => 400.0],
+        ];
+        foreach ([$reader, $rateWriter] as $withoutPermission) {
+            $response = $visibility->show($orderId, $withoutPermission);
+            verify($response->success && $response->data['config_servicio'] === $config, 'Detalle compatible con versión congelada');
+            $detail = $response->data;
+            $rows = array_column($detail['actividades'], null, 'idactividad');
+            foreach ([$internalId, $zeroRateId] as $hiddenId) {
+                verify(array_key_exists('costo_estimado', $rows[$hiddenId]) && $rows[$hiddenId]['costo_estimado'] === null
+                    && array_key_exists('costo_real', $rows[$hiddenId]) && $rows[$hiddenId]['costo_real'] === null,
+                    'Costo interno por actividad restringido, claves conservadas');
+            }
+            verify($rows[$externalId]['costo_estimado'] === 200.0 && $rows[$externalId]['costo_real'] === 225.0,
+                'Costo de proveedor visible con OT r');
+            verify($rows[$legacyId]['costo_estimado'] === 25.0 && $rows[$legacyId]['costo_real'] === 10.0
+                && $rows[$manualId]['costo_estimado'] === 0.0 && $rows[$manualId]['costo_real'] === 0.0,
+                'Costos manuales actuales e históricos visibles con OT r');
+            verify($detail['costos'] === $expected, 'Totales reales independientes de la máscara de permisos');
+            verify(!preg_match('/"(salario_neto|tarifa_hora|idhistorial_tarifa|tarifa_asignada_at)"\s*:/', json_encode($detail)),
+                'Detalle sin salario ni metadatos de tarifa');
+        }
+        $response = $visibility->show($orderId, $rateReader);
+        verify($response->success && $response->data['config_servicio'] === $config && $response->data['costos'] === $expected,
+            'Detalle autorizado conserva versión y agregados');
+        $rows = array_column($response->data['actividades'], null, 'idactividad');
+        verify($rows[$internalId]['costo_estimado'] === 100.0 && $rows[$internalId]['costo_real'] === 150.0
+            && $rows[$internalId]['tarifa_hora'] === '50.0000' && $rows[$internalId]['idhistorial_tarifa'] === 7
+            && $rows[$internalId]['tarifa_asignada_at'] === '2026-12-20 08:00:00',
+            'Permiso r de tarifas habilita desglose congelado');
+        verify($rows[$legacyId]['costo_estimado'] === 25.0 && $rows[$legacyId]['costo_real'] === 10.0
+            && array_key_exists('tarifa_hora', $rows[$legacyId]) && $rows[$legacyId]['tarifa_hora'] === null,
+            'Costo histórico manual visible también con permiso de tarifas');
+        verify(!array_key_exists('tarifa_hora', $rows[$externalId]) && !str_contains(json_encode($response->data), '"salario_neto"'),
+            'Proveedor no tiene tarifa y la OT no expone salario');
+        verify($visibility->show($orderId, $noOrderRead)->code === 403, 'Tarifas r no sustituye OT r');
+        $updated = $visibility->update($orderId, ['descripcion_solicitud' => 'Cambio de prueba'], $noOrderRead);
+        verify($updated->success && $updated->data['total_estimado'] === null && $updated->data['total_real'] === null
+            && $updated->data['costos']['estimado'] === array_fill_keys(array_keys($expected['estimado']), null)
+            && $updated->data['costos']['real'] === array_fill_keys(array_keys($expected['real']), null),
+            'Respuesta de actualización protege agregados sin OT r');
+        verify(!preg_match('/"(salario_neto|tarifa_hora|idhistorial_tarifa|tarifa_asignada_at)"\s*:/', json_encode($updated->data)),
+            'Respuesta de actualización no expone tarifa sin OT r');
+    }
+
+    $writeOnlyOrder = (int)$visibilityOrders->insert(['estatus' => 'inspeccionada', 'plantaid' => 1, 'usuarioid' => 7,
+        'tipo_servicio' => 'mecanica', 'vin' => str_repeat('Y', 17), 'config_servicio' => json_encode($config)]);
+    $scopeResponse = $visibility->saveScope($writeOnlyOrder, [
+        'fecha_compromiso' => '2026-12-30', 'actividades' => [
+            ['descripcion' => 'Interna', 'horas_estimadas' => 1, 'costo_estimado' => 75, 'materiales' => [], 'campos' => []],
+        ], 'materiales_generales' => [],
+    ], $noOrderRead);
+    verify($scopeResponse->success && array_key_exists('total_estimado', $scopeResponse->data)
+        && $scopeResponse->data['total_estimado'] === null && (float)$visibilityOrders->get($writeOnlyOrder)['total_estimado'] === 75.0,
+        'Guardar alcance con w sin OT r conserva escritura y protege presupuesto');
+
+    $extraOrder = (int)$visibilityOrders->insert(['estatus' => 'adicional_por_autorizar', 'plantaid' => 1, 'usuarioid' => 7,
+        'tipo_servicio' => 'mecanica', 'vin' => str_repeat('Z', 17), 'config_servicio' => json_encode($config)]);
+    $visibilityScope->insertActivity($extraOrder, ['origen' => 'original', 'costo_estimado' => 100], 7);
+    $extraId = $visibilityScope->insertActivity($extraOrder,
+        ['origen' => 'adicional', 'estatus_autorizacion' => 'pendiente', 'costo_estimado' => 25], 7);
+    $visibilityFlow = new Srv_flujoService($visibilityOrders, $visibilityScope, new InspeccionFake($visibilityDb),
+        new EvidenciaFake($visibilityDb), $visibilityPolicy, null, null, new AgendaFake($visibilityDb));
+    $approved = $visibilityFlow->approveExtra($extraOrder, $extraId, $noOrderRead);
+    verify($approved->success && array_key_exists('total_estimado', $approved->data)
+        && $approved->data['total_estimado'] === null && (float)$visibilityOrders->get($extraOrder)['total_estimado'] === 125.0,
+        'Autorización con u sin OT r conserva el presupuesto sin devolverlo');
+
     $model = new TarifaFake(new IntegracionPDO());
     $db = $model->getConexion();
     $rates = new Srv_tarifasService($model, new TarifaPolicy());

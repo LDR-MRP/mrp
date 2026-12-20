@@ -773,6 +773,16 @@ try {
     $missing = $activity($order('autorizada', 20));
     $expect($agenda->store($slot(31, '20:00', '21:00', ['idactividad' => $missing]), $otraPlanta), 422, 'Sin salario', $pdo->t);
 
+    // La proyección pública protege incluso columnas sensibles presentes en la fila.
+    $pdo->t['programacion'][$event['idprogramacion']]['tarifa_hora'] = '10.1250';
+    $pdo->t['programacion'][$event['idprogramacion']]['salario_neto'] = '9600.00';
+    $publicEvents = $expect($agenda->index(['desde' => '2026-12-18', 'hasta' => '2026-12-18'], $jefe), 200, 'Agenda con columnas sensibles');
+    verify(in_array($event['idprogramacion'], array_column($publicEvents['eventos'], 'idprogramacion'), true), 'La reserva de prueba aparece en la agenda.');
+    $publicHistory = $expect($agenda->history($act, $jefe), 200, 'Historial de programación');
+    $publicPending = $expect($agenda->pending($jefe), 200, 'Pendientes públicos');
+    verify(!preg_match('/"(salario_neto|tarifa_hora)"\s*:/', json_encode([$publicEvents, $publicHistory, $publicPending])),
+        'La agenda no expone salarios ni tarifas.');
+
     // Opcional: guarda el SQL para revisarlo con EXPLAIN en MySQL, fuera del repositorio.
     if (isset($argv[1])) { file_put_contents($argv[1], json_encode(Mysql::$queries, JSON_UNESCAPED_UNICODE)); }
 
