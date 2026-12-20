@@ -32,6 +32,14 @@ class Srv_proveedorModel extends Mysql
         return $this->select_all("SELECT * FROM " . $this->table($table) . " WHERE estado != 0 ORDER BY $order");
     }
 
+    public function activeOptions(int $limit = 500, int $offset = 0): array
+    {
+        $limit = max(1, min(500, $limit));
+        $offset = max(0, $offset);
+        return $this->select_all("SELECT idproveedor, razon_social, rfc FROM srv_cat_proveedores
+            WHERE estado = 2 ORDER BY razon_social, idproveedor LIMIT {$limit} OFFSET {$offset}");
+    }
+
     public function find(string $table, int $id, bool $lock = false): array|false
     {
         $pk = self::KEYS[$table];

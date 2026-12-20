@@ -8,6 +8,20 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 17:14 (America/Mexico_City) · A · Revisión 3b
+- La validación contextual de ejecución exige inicio guardado o enviado; 422 al terminar sin inicio. La captura exclusiva de factura en Calidad/Liberada no exige reenviar fechas. Se rechaza inicio nulo explícito.
+- E2E exige SRV_E2E=1, host mrp-db y base db_mrp. Sin hostname fijo. Ejecución: `docker exec -e SRV_E2E=1 mrp-app php tests/servicios/test_e2e_mvp4.php`.
+- Suites afectadas en mrp-app: bandeja 299, ejecución externa 99, integración 165, cero fallos. E2E 11 escenarios y rollback en 25 tablas (7,479 registros antes/después); sin variable aborta. Lint de 5 PHP y git diff --check correctos.
+- El borrado físico solo revierte archivos recién escritos en la operación fallida; versionar alcance conserva los archivos compartidos. Pendiente: revisión y commit, después 3c.
+
+## 2026-12-20 17:04 (America/Mexico_City) · A · MVP4 bloque 3b: ejecución externa
+- Alcance, adicionales, autorización y ejecución con proveedor activo, cotización/factura, identidad congelada, inicio/fin sin horas, reproceso con adicional autorizado; agenda, bandeja y tramos excluyen proveedor.
+- Documentos externos con idactividad, tipo_documento y auditoría; al versionar con el mismo proveedor se conserva archivo privado mediante vínculos históricos/nuevos. Factura tardía en Calidad/Liberada con permiso w y sin transición.
+- Actualizados contrato-api, contrato-taller, estados y guion. Ajustados dobles de integración sin reducir sus 165 comprobaciones; nueva suite de ejecución externa (98).
+- Verificación mrp-app: lint 19 PHP, diez suites (enums 241, costos 3, catálogos 336, evidencias 145, integración 165, agenda 462, bandeja 292, proveedores 18, tarifas 37, ejecución externa 98), 1,797 comprobaciones/casos, cero fallos.
+- E2E 3a+3b: 11 escenarios de servicios reales, archivos ficticios en directorio temporal eliminado, auditoría real de factura; rollback y conteos idénticos en 25 tablas (7,479 registros antes/después). Git diff --check correcto.
+- Pendiente: revisión y commit de Cristian, 3c (tres renglones y visibilidad de costos internos) y pantallas 4. Sin rutas nuevas, migraciones, infraestructura ni modificación de config_servicio.
+
 ## 2026-12-20 16:15 (America/Mexico_City) · A · MVP4 bloque 3a: asignación y tarifas
 - Srv_tarifasService, Srv_agendaService, Srv_flujoService, Srv_ordenesService, Srv_tiemposService, Srv_tallerService; modelos Srv_agenda y Srv_alcance: congelamiento transaccional, estimado previo, costo real automático, captura manual histórica, 422 sin salario y 409 con trabajo.
 - Agenda en por_autorizar con empalmes; cancelación, rechazo y nueva versión de alcance liberan reservas con historial y auditoría. Reasignación posterior a autorizar conserva estimado.

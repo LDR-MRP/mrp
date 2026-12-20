@@ -16,6 +16,8 @@ Agenda por planta, lugares, revisión de tiempos y bandeja del técnico. Complem
 
 ## Reglas
 
+Desde MVP4 3b, las actividades de proveedor quedan fuera de agenda, empalmes, bandeja y tramos. Su ejecución se registra en la OT con permiso SRV_ORDENES w.
+
 MVP4 3a: la nueva asignación congela tarifa activa (422 si no hay salario). Cambiar de técnico con cualquier trabajo registrado devuelve 409, incluso en reproceso. Las reservas previas a autorizar generan empalmes; cancelar, no autorizar o reemplazar el alcance libera las reservas, conservando el historial. El detalle de OT muestra el estimado recalculado antes de autorización.
 
 1. Programar es opcional. Se puede en `por_autorizar`, `autorizada` y `en_proceso`.
@@ -29,7 +31,7 @@ MVP4 3a: la nueva asignación congela tarifa activa (422 si no hay salario). Cam
 9. Un tramo de trabajo que rebasa el máximo de horas (10, o `SRV_TRAMO_MAX_HORAS`) queda `por_revisar`. Sigue sumando.
 10. Una actividad con horas capturadas a mano se termina en Ejecución: no se inicia en la bandeja (409).
 11. Con un adicional por autorizar no se inicia ni se reanuda; sí se pausa y se termina.
-12. Tras un rechazo de calidad, las actividades vuelven a la bandeja hasta enviar otra vez a calidad. Se conservan los tiempos del ciclo anterior.
+12. Tras un rechazo de calidad, las actividades técnicas vuelven a la bandeja hasta enviar otra vez a calidad. Se conservan los tiempos del ciclo anterior.
 
 ## Agenda: objetos
 **Evento**

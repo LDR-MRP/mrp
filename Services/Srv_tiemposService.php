@@ -28,6 +28,10 @@ class Srv_tiemposService
     /** $data: idorden, idactividad, ciclo, tecnicoid, tipo y, en una espera, motivo y motivo_detalle. */
     public function open(array $data, string $now, int $userId): int
     {
+        $activity = $this->alcanceModel->getActivity((int)$data['idorden'], (int)$data['idactividad']);
+        if (($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor') {
+            throw new Exception('Las actividades de proveedor no registran tramos.', 409);
+        }
         $id = $this->tramoModel->create($data + ['inicio' => $now], $now, $userId);
         $this->persisted($id);
         return $id;

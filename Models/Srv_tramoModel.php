@@ -16,7 +16,7 @@ class Srv_tramoModel extends Mysql
                 a.descripcion AS actividad, o.folio, o.estatus, o.plantaid, o.usuarioid,
                 CONCAT(u.nombres, ' ', u.apellidos) AS tecnico
          FROM srv_tra_tramos t
-         INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad
+         INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico'
          INNER JOIN srv_tra_ordenes o ON o.idorden = t.idorden
          LEFT JOIN usuarios u ON u.idusuario = t.tecnicoid " . self::VIGENTE;
 
@@ -65,7 +65,8 @@ class Srv_tramoModel extends Mysql
     public function openByOrder(int $orderId): array
     {
         return $this->select_all(
-            'SELECT * FROM srv_tra_tramos WHERE idorden = ? AND fin IS NULL AND estado != 0 ORDER BY idtramo', [$orderId]
+            "SELECT t.* FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico'
+             WHERE t.idorden = ? AND t.fin IS NULL AND t.estado != 0 ORDER BY t.idtramo", [$orderId]
         );
     }
 
@@ -73,7 +74,8 @@ class Srv_tramoModel extends Mysql
     public function measuredActivities(int $orderId): array
     {
         return array_map('intval', array_column($this->select_all(
-            'SELECT DISTINCT idactividad FROM srv_tra_tramos WHERE idorden = ? AND estado != 0', [$orderId]
+            "SELECT DISTINCT t.idactividad FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico'
+             WHERE t.idorden = ? AND t.estado != 0", [$orderId]
         ), 'idactividad'));
     }
 
@@ -91,7 +93,7 @@ class Srv_tramoModel extends Mysql
                     MIN(COALESCE(c.inicio_nuevo, t.inicio)) AS inicio, MAX(COALESCE(c.fin_nuevo, t.fin)) AS fin,
                     COALESCE(SUM(IF(t.tipo = 'trabajo' AND t.fin IS NOT NULL,
                         TIMESTAMPDIFF(SECOND, COALESCE(c.inicio_nuevo, t.inicio), COALESCE(c.fin_nuevo, t.fin)), 0)), 0) AS segundos_trabajo
-             FROM srv_tra_tramos t " . self::VIGENTE . '
+             FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico' " . self::VIGENTE . '
              WHERE t.idactividad = ? AND t.estado != 0' . ($cycle === null ? '' : ' AND t.ciclo = ?'),
             $cycle === null ? [$activityId] : [$activityId, $cycle]
         );
@@ -100,7 +102,8 @@ class Srv_tramoModel extends Mysql
     public function hasOpenWork(int $activityId): bool
     {
         return (bool)$this->select(
-            "SELECT idtramo FROM srv_tra_tramos WHERE actividad_abierta = ? AND tipo = 'trabajo' LIMIT 1", [$activityId]
+            "SELECT t.idtramo FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad
+             WHERE t.actividad_abierta = ? AND t.tipo = 'trabajo' AND a.tipo_ejecutor = 'tecnico' LIMIT 1", [$activityId]
         );
     }
 
@@ -108,7 +111,7 @@ class Srv_tramoModel extends Mysql
     public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool
     {
         return (bool)$this->select(
-            'SELECT t.idtramo FROM srv_tra_tramos t ' . self::VIGENTE . "
+            "SELECT t.idtramo FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico' " . self::VIGENTE . "
              WHERE t.estado != 0 AND t.tipo = 'trabajo' AND t.tecnicoid = ? AND t.idtramo != ?
                AND COALESCE(c.inicio_nuevo, t.inicio) < ?
                AND (t.fin IS NULL OR COALESCE(c.fin_nuevo, t.fin) > ?) LIMIT 1",

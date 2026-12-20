@@ -70,13 +70,13 @@ class Srv_vinService
     public function lookup(string $vin): ?array { return ['vin' => $vin, 'marca' => null, 'modelo' => 'Demo', 'anio' => null, 'color' => null]; }
 }
 
-foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel'] as $model) {
+foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel', 'Srv_proveedorModel', 'Srv_tramoModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService'] as $file) {
+foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedoresService'] as $file) {
     require_once $project . '/Services/' . $file . '.php';
 }
-foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest'] as $file) {
+foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest', 'StoreExecutionRequest', 'UploadEvidenceRequest'] as $file) {
     require_once $project . '/Requests/Srv_ordenes/' . $file . '.php';
 }
 
@@ -134,10 +134,25 @@ class AgendaFake extends Srv_agendaModel
     { $this->pdo->t['programacion'][$id]['estado'] = 1; return true; }
     public function logAudit(int $resourceId, AuditAction $action, ?string $comment = '', ?int $userId = null): bool { return true; }
 }
+class ProveedorScopeFake extends Srv_proveedorModel
+{
+    use EnMemoria;
+    public function activeOptions(int $limit = 500, int $offset = 0): array { return []; }
+}
 class AlcanceFake extends Srv_alcanceModel
 {
     use EnMemoria;
     public function getActivities(int $orderId, int $limit = 100, int $offset = 0): array { return $this->of('actividades', $orderId, $offset); }
+    public function getActivity(int $orderId, int $activityId): array|false
+    {
+        $row = $this->pdo->t['actividades'][$activityId] ?? false;
+        return $row && $row['idorden'] === $orderId && $row['estado'] !== 0 ? $row : false;
+    }
+    public function resolveExtra(int $orderId, int $activityId, bool $approved, int $userId): bool
+    {
+        return $this->updateActivity($orderId, $activityId,
+            ['estatus_autorizacion' => $approved ? 'autorizada' : 'no_autorizada'], $userId);
+    }
     public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array { return $this->of('materiales', $orderId, $offset); }
     public function insertActivity(int $orderId, array $data, int $userId): int
     { return $this->add('actividades', 'idactividad', ['idorden' => $orderId] + $data + ['estatus_autorizacion' => null]); }
@@ -226,7 +241,7 @@ try {
     $inspeccion = new InspeccionFake($pdo);
     $evidencia = new EvidenciaFake($pdo);
     $service = new Srv_ordenesService($orden, $alcance, $inspeccion, $evidencia, $policy, null, new Srv_vinService(),
-        new Srv_catalogosService($catalogo, $policy), null, new AgendaFake($pdo));
+        new Srv_catalogosService($catalogo, $policy), null, new AgendaFake($pdo), null, new ProveedorScopeFake($pdo));
     $flow = new Srv_flujoService($orden, $alcance, $inspeccion, $evidencia, $policy);
     $user = ['id' => 7, 'plantaid' => 1];
 

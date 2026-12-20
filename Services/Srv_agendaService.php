@@ -289,6 +289,9 @@ class Srv_agendaService extends Srv_tallerService
         if (!$activity) {
             throw new Exception('Actividad no encontrada.', 404);
         }
+        if (($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor') {
+            throw new Exception('Las actividades de proveedor no se programan en la agenda.', 409);
+        }
         if ($activity['origen'] !== 'original' && $activity['estatus_autorizacion'] !== 'autorizada') {
             throw new Exception('El trabajo adicional no está autorizado.', 409);
         }

@@ -124,3 +124,15 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | 3a-06 | Cancelar o rechazar autorización de OT programada. | Reserva histórica, horario disponible. |
 | 3a-07 | Guardar otra versión de alcance con una reserva vigente previa. | Actividad anterior con estado 0 y reserva histórica; sin reserva vigente huérfana. |
 | 3a-08 | Registrar horas reales con tarifa congelada y corregir un tramo. | Costo automático half-up; para tarifa 10.1250 y una hora, 10.13. Asignación anterior sin tarifa sigue manual. |
+
+
+## MVP4 — pruebas 3b (ejecución externa)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 3b-01 | Crear alcance mixto, proveedor activo sin horas, adjuntar cotización y volver a guardar con idactividad vigente. | Versión nueva con vínculos vigentes, versión anterior y archivo histórico conservados. Documento en actividad técnica o de otra OT da 422. |
+| 3b-02 | Autorizar una OT mixta sin cotización de una actividad externa, agregarla y autorizar; cambiar el catálogo. | 422 antes de adjuntar. Después, razón social y RFC congelados. El inicio exige asignar solo las actividades técnicas. |
+| 3b-03 | Intentar programar proveedor o registrar horas/tramo; ejecutar inicio y fin con w y enviar a Calidad sin factura. | Agenda y tramo 409, horas 422. Calidad acepta proveedores terminados sin factura. |
+| 3b-04 | Rechazar Calidad, solicitar un adicional de proveedor por cobro de reproceso, cargar su cotización y autorizar. | El adicional tiene identidad propia y autorización obligatoria; conserva la actividad original. |
+| 3b-05 | Capturar factura en Calidad o Liberada e intentar editar fechas, horas, costos internos o materiales. | Solo importe real y evidencia de factura externa permitidos; exige w y no cambia estatus. |
+| 3b-06 | Intentar cerrar OT con costo real externo pero sin factura; cargar factura y foto de cierre. | 422 antes de adjuntar; cierre después de cumplir condiciones. |

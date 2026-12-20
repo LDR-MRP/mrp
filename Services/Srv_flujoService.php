@@ -27,7 +27,8 @@ class Srv_flujoService
         ?Srv_agendaModel $agendaModel = null,
         ?Srv_tramoModel $tramoModel = null,
         ?Srv_relojService $reloj = null,
-        private ?Srv_tarifasService $tarifas = null
+        private ?Srv_tarifasService $tarifas = null,
+        private ?Srv_proveedorModel $proveedorModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -249,7 +250,15 @@ class Srv_flujoService
                 ->closeOrder($idorden, 'OT cancelada', ($this->reloj ?? new Srv_relojService())->now(), $userId);
             return [];
         }
-        if (in_array($accion, [Srv_accionEnum::AUTORIZAR, Srv_accionEnum::NO_AUTORIZAR], true)) {
+        if ($accion === Srv_accionEnum::NO_AUTORIZAR) {
+            return [];
+        }
+        if ($accion === Srv_accionEnum::AUTORIZAR) {
+            foreach ($this->allRows('getActivities', $idorden) as $activity) {
+                if ($activity['origen'] === 'original') {
+                    $this->freezeProvider($idorden, $activity, $userId);
+                }
+            }
             return [];
         }
 
@@ -278,7 +287,8 @@ class Srv_flujoService
                 if (!is_array($asignaciones)) {
                     $this->invalid(['asignaciones' => 'Debe ser un arreglo.']);
                 }
-                $porId = array_column($originales, null, 'idactividad');
+                $porId = array_column(array_filter($originales,
+                    static fn(array $activity): bool => ($activity['tipo_ejecutor'] ?? 'tecnico') === 'tecnico'), null, 'idactividad');
                 // Una actividad programada conserva el técnico de la agenda.
                 $programados = array_intersect_key(
                     array_column($this->agenda()->activeByOrder($idorden), 'tecnicoid', 'idactividad'), $porId);
@@ -334,6 +344,9 @@ class Srv_flujoService
                     throw new Exception('El adicional no está pendiente de resolución.', 409);
                 }
                 $aprobado = $accion === Srv_accionEnum::AUTORIZAR_ADICIONAL;
+                if ($aprobado) {
+                    $this->freezeProvider($idorden, $extra, $userId);
+                }
                 $this->persisted($this->alcanceModel->resolveExtra($idorden, $id, $aprobado, $userId));
                 return $aprobado ? $this->updateTotals($orden, $userId, false) : [];
             case Srv_accionEnum::ENVIAR_CALIDAD:
@@ -344,8 +357,14 @@ class Srv_flujoService
                     throw new Exception('Hay actividades con tiempo corriendo. Termínalas antes de enviar a calidad.', 409);
                 }
                 foreach ($actividades as $actividad) {
-                    if ($this->authorized($actividad) && (empty($actividad['fecha_fin'])
-                        || !$this->captured($actividad['horas_reales'] ?? null))) {
+                    if (!$this->authorized($actividad)) {
+                        continue;
+                    }
+                    if (($actividad['tipo_ejecutor'] ?? 'tecnico') === 'proveedor') {
+                        if (empty($actividad['fecha_inicio']) || empty($actividad['fecha_fin'])) {
+                            $this->invalid(['actividades.' . $actividad['idactividad'] => 'Registra inicio y fin del proveedor.']);
+                        }
+                    } elseif (empty($actividad['fecha_fin']) || !$this->captured($actividad['horas_reales'] ?? null)) {
                         $this->invalid(['actividades.' . $actividad['idactividad'] => 'Captura fecha de fin y horas reales.']);
                     }
                 }
@@ -358,6 +377,9 @@ class Srv_flujoService
                         $autorizadas[(int)$actividad['idactividad']] = true;
                         if (!$this->captured($actividad['costo_real'] ?? null)) {
                             $this->invalid(['actividades.' . $actividad['idactividad'] . '.costo_real' => 'Captura el costo real.']);
+                        }
+                        if (($actividad['tipo_ejecutor'] ?? 'tecnico') === 'proveedor') {
+                            $this->requireDocument($idorden, $actividad, 'factura');
                         }
                     }
                 }
@@ -433,6 +455,27 @@ class Srv_flujoService
             + array_intersect_key($r, ['valor' => true, 'comentario' => true]), array_values($respuestas));
     }
 
+    private function requireDocument(int $orderId, array $activity, string $document): void
+    {
+        $id = (int)$activity['idactividad'];
+        if (!$this->evidenciaModel->list($orderId, [
+            'idactividad' => $id, 'tipo_documento' => $document, 'tipo_archivo' => 'documento', 'estado' => 2, 'limit' => 1,
+        ])) {
+            $this->invalid(['actividades.' . $id . '.' . $document => 'Se requiere el documento de ' . $document . '.']);
+        }
+    }
+
+    private function freezeProvider(int $orderId, array $activity, int $userId): void
+    {
+        if (($activity['tipo_ejecutor'] ?? 'tecnico') !== 'proveedor') {
+            return;
+        }
+        $this->requireDocument($orderId, $activity, 'cotizacion');
+        $provider = Srv_proveedoresService::activeProvider((int)$activity['idproveedor'], $this->proveedorModel);
+        $this->persisted($this->alcanceModel->updateActivity($orderId, (int)$activity['idactividad'],
+            ['proveedor_razon_social' => $provider['razon_social'], 'proveedor_rfc' => $provider['rfc']], $userId));
+    }
+
     private function createExtra(array $orden, array $payload, int $userId): array
     {
         $idorden = (int)$orden['idorden'];
@@ -440,7 +483,8 @@ class Srv_flujoService
             || mb_strlen($payload['descripcion'], 'UTF-8') > 500) {
             $this->invalid(['descripcion' => 'Se requiere una descripción de hasta 500 caracteres.']);
         }
-        foreach (['horas_estimadas', 'costo_estimado'] as $campo) {
+        $executor = Srv_proveedoresService::executorFields($payload, $this->proveedorModel);
+        foreach ($executor['tipo_ejecutor'] === 'proveedor' ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado'] as $campo) {
             if (!$this->captured($payload[$campo] ?? null)) {
                 $this->invalid([$campo => 'Se requiere un número mayor o igual a cero.']);
             }
@@ -449,9 +493,9 @@ class Srv_flujoService
             $this->invalid(['materiales' => 'Debe ser un arreglo.']);
         }
         $campos = $this->camposService->rows($this->camposService->configOf($orden), $payload['campos'] ?? null);
-        $id = $this->alcanceModel->insertActivity($idorden, [
+        $id = $this->alcanceModel->insertActivity($idorden, $executor + [
             'origen' => 'adicional', 'estatus_autorizacion' => 'pendiente',
-            'descripcion' => trim($payload['descripcion']), 'horas_estimadas' => $payload['horas_estimadas'],
+            'descripcion' => trim($payload['descripcion']), 'horas_estimadas' => $payload['horas_estimadas'] ?? 0,
             'costo_estimado' => $payload['costo_estimado'],
         ], $userId);
         $this->persisted($id);

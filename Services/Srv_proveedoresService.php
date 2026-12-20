@@ -15,6 +15,38 @@ class Srv_proveedoresService
         $this->db = $this->model->getConexion();
     }
 
+    /** Campos de alcance compartidos por originales y adicionales. */
+    public static function executorFields(array $row, ?Srv_proveedorModel $model = null): array
+    {
+        $type = $row['tipo_ejecutor'] ?? 'tecnico';
+        if (!in_array($type, ['tecnico', 'proveedor'], true)) {
+            throw new InvalidArgumentException(json_encode(['tipo_ejecutor' => 'Selecciona técnico o proveedor.']));
+        }
+        if ($type === 'tecnico') {
+            if (isset($row['idproveedor'])) {
+                throw new InvalidArgumentException(json_encode(['idproveedor' => 'Una actividad interna no tiene proveedor.']));
+            }
+            return ['tipo_ejecutor' => 'tecnico'];
+        }
+        $id = filter_var($row['idproveedor'] ?? null, FILTER_VALIDATE_INT);
+        if (!$id || $id < 1 || isset($row['tecnicoid']) || isset($row['tarifa_hora'])
+            || isset($row['idhistorial_tarifa']) || isset($row['tarifa_asignada_at']) || isset($row['horas_reales']) || (isset($row['horas_estimadas']) && (!is_numeric($row['horas_estimadas']) || (float)$row['horas_estimadas'] !== 0.0))) {
+            throw new InvalidArgumentException(json_encode(['idproveedor' => 'Selecciona un proveedor sin técnico, tarifa ni horas.']));
+        }
+        self::activeProvider($id, $model);
+        return ['tipo_ejecutor' => 'proveedor', 'idproveedor' => $id, 'horas_estimadas' => '0.00'];
+    }
+
+    /** Llamar dentro de la transacción de la OT para congelar la identidad al autorizar. */
+    public static function activeProvider(int $id, ?Srv_proveedorModel $model = null): array
+    {
+        $row = ($model ?? new Srv_proveedorModel())->find(Srv_proveedorModel::PROVEEDOR, $id, true);
+        if (!$row || (int)$row['estado'] !== 2) {
+            throw new InvalidArgumentException(json_encode(['idproveedor' => 'El proveedor no está activo.']));
+        }
+        return $row;
+    }
+
     public function index(string $table, array $user): ServiceResponse
     {
         return $this->run($user, 'r', fn() => array_map([$this, 'present'], $this->model->rows($table)));

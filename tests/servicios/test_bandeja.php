@@ -500,7 +500,17 @@ try {
         'fecha_fin' => '2026-12-17 09:00:00', 'horas_reales' => '1.00', 'costo_real' => 999]], 'materiales' => []], $coord), 200, 'Costo automático');
     verify($pdo->t['actividades'][$rated]['costo_real'] === '10.13', 'Half-up y costo calculado');
     $manual = $activity($o1);
-    $response = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual, 'horas_reales' => 3] + $same], 'materiales' => []], $coord);
+    $before = $pdo->t;
+    $missingStart = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
+        'fecha_fin' => $same['fecha_fin'], 'horas_reales' => 3]], 'materiales' => []], $coord);
+    verify(isset($fail($missingStart, 422, 'Técnico termina sin fecha de inicio', $before)->fecha_inicio),
+        'El error debe señalar la fecha de inicio.');
+    verify($pdo->t['actividades'][$manual]['fecha_inicio'] === null && $pdo->t['actividades'][$manual]['fecha_fin'] === null,
+        'No se guardó el fin de una actividad sin inicio.');
+    $expect($ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
+        'fecha_inicio' => $same['fecha_inicio']]], 'materiales' => []], $coord), 200, 'Registrar inicio técnico');
+    $response = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual, 'horas_reales' => 3,
+        'fecha_fin' => $same['fecha_fin']]], 'materiales' => []], $coord);
     $expect($response, 200, 'Sin tramos: captura manual como hoy');
     verify($pdo->t['actividades'][$manual]['horas_reales'] === 3, 'Horas capturadas a mano.');
     $pdo->t['actividades'][$manual]['fecha_fin'] = null;

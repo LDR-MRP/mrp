@@ -25,7 +25,8 @@ class Srv_evidenciasService
         ?Srv_evidenciaModel $evidenciaModel = null,
         ?Srv_inspeccionModel $inspeccionModel = null,
         ?Srv_permisosService $policy = null,
-        ?Srv_flujoService $workflow = null
+        ?Srv_flujoService $workflow = null,
+        private ?Srv_alcanceModel $alcanceModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -38,7 +39,7 @@ class Srv_evidenciasService
     /** #24. Las rutas devueltas son internas; nunca enviarlas al cliente. */
     public function store(
         int $idorden, string $etapa, array $files, array $user,
-        ?int $idinspeccion = null, string $tipoArchivo = 'foto'
+        ?int $idinspeccion = null, string $tipoArchivo = 'foto', ?int $idactividad = null, ?string $tipoDocumento = null
     ): array {
         $rutas = [];
         if ($this->db->inTransaction()) {
@@ -46,11 +47,18 @@ class Srv_evidenciasService
         }
         try {
             $this->persisted($this->db->beginTransaction());
-            $this->writableOrder($idorden, $user, 'w');
+            $order = $this->writableOrder($idorden, $user, 'w');
+            if ($idactividad !== null || $tipoDocumento !== null) {
+                $this->validateDocument($order, $idactividad, $tipoDocumento, $tipoArchivo, $idinspeccion);
+            }
             $this->validateContext($idorden, $etapa, $tipoArchivo, $idinspeccion);
             $entries = $this->entries($files, $tipoArchivo, 'archivos');
             $validated = $this->validateFiles($entries);
-            $result = $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas);
+            $result = $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas, $idactividad, $tipoDocumento);
+            if ($tipoDocumento !== null) {
+                $this->persisted($this->ordenModel->logAudit($idorden, AuditAction::UPDATED,
+                    'Documento de proveedor: ' . $tipoDocumento . ', actividad ' . $idactividad, (int)$user['id']));
+            }
             $this->persisted($this->db->commit());
             return $result;
         } catch (Throwable $e) {
@@ -123,10 +131,13 @@ class Srv_evidenciasService
             $page = $this->evidenciaModel->list($idorden, ['limit' => 500, 'offset' => $offset]);
             foreach ($page as $row) {
                 $item = array_intersect_key($row, array_flip([
-                    'idevidencia', 'etapa', 'tipo_archivo', 'idinspeccion', 'reactivo_clave', 'nombre_original', 'mime', 'tamano', 'created_at',
+                    'idevidencia', 'etapa', 'tipo_archivo', 'idinspeccion', 'reactivo_clave', 'nombre_original', 'mime', 'tamano', 'created_at', 'idactividad', 'tipo_documento',
                 ]));
                 foreach (['idevidencia', 'tamano', 'idinspeccion'] as $key) {
                     $item[$key] = isset($item[$key]) ? (int)$item[$key] : null;
+                }
+                if (isset($item['idactividad'])) {
+                    $item['idactividad'] = (int)$item['idactividad'];
                 }
                 $item['url'] = 'api/v1/service-orders/evidences/' . $item['idevidencia'] . '/file';
                 $rows[] = $item;
@@ -277,7 +288,8 @@ class Srv_evidenciasService
     }
 
     private function writeFiles(
-        int $idorden, string $etapa, array $entries, array $user, ?int $idinspeccion, array &$rutas
+        int $idorden, string $etapa, array $entries, array $user, ?int $idinspeccion, array &$rutas,
+        ?int $idactividad = null, ?string $tipoDocumento = null
     ): array {
         $result = ['ids_evidencia' => [], 'rutas' => [], 'evidencias' => []];
         if (!$entries) {
@@ -311,12 +323,36 @@ class Srv_evidenciasService
                 'reactivo_clave' => $entry['reactivo'] ?? null,
                 'ruta' => $relative . '/' . $name, 'nombre_original' => $entry['nombre_original'],
                 'mime' => $entry['mime'], 'tamano' => $entry['tamano'],
+                'idactividad' => $idactividad, 'tipo_documento' => $tipoDocumento,
             ], (int)$user['id']);
             $this->persisted($id);
             $result['ids_evidencia'][] = $id;
             $result['evidencias'][] = ['idevidencia' => $id, 'nombre_original' => $entry['nombre_original']];
         }
         return $result;
+    }
+
+    private function validateDocument(array $order, ?int $activityId, ?string $document, string $type, ?int $inspection): void
+    {
+        if (!$activityId || !in_array($document, ['cotizacion', 'factura'], true)
+            || $type !== 'documento' || $inspection !== null) {
+            $this->invalid(['tipo_documento' => 'Se requiere cotización o factura vinculada a una actividad.']);
+        }
+        $activity = ($this->alcanceModel ??= new Srv_alcanceModel())->getActivity((int)$order['idorden'], $activityId);
+        if (!$activity || ($activity['tipo_ejecutor'] ?? 'tecnico') !== 'proveedor') {
+            $this->invalid(['idactividad' => 'Selecciona una actividad vigente de proveedor de esta OT.']);
+        }
+        $pending = $activity['origen'] === 'original'
+            ? in_array($order['estatus'], [Srv_estatusEnum::INSPECCIONADA->value, Srv_estatusEnum::POR_AUTORIZAR->value], true)
+            : $activity['estatus_autorizacion'] === 'pendiente';
+        if ($document === 'cotizacion' && !$pending) {
+            throw new Exception('La cotización se registra antes de autorizar la actividad.', 409);
+        }
+        if ($document === 'factura' && ($pending
+            || ($activity['origen'] !== 'original' && $activity['estatus_autorizacion'] !== 'autorizada')
+            || !in_array($order['estatus'], [Srv_estatusEnum::EN_PROCESO->value, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value, Srv_estatusEnum::EN_CALIDAD->value, Srv_estatusEnum::LIBERADA->value], true))) {
+            throw new Exception('La factura requiere una actividad de proveedor autorizada y en ejecución o cierre.', 409);
+        }
     }
 
     private function validateContext(int $idorden, string $etapa, string $tipo, ?int $idinspeccion): void
@@ -348,13 +384,14 @@ class Srv_evidenciasService
         return $order;
     }
 
-    private function writableOrder(int $idorden, array $user, string $permission): void
+    private function writableOrder(int $idorden, array $user, string $permission): array
     {
         $order = $this->visibleOrder($idorden, $user, true);
         $this->permission($user, $permission);
         if (Srv_estatusEnum::from($order['estatus'])->isFinal()) {
             throw new Exception('No se pueden agregar evidencias a esta orden.', 409);
         }
+        return $order;
     }
 
     private function permission(array $user, string $permission): void
