@@ -62,11 +62,17 @@ class Srv_tiemposService
         if ((int)$totals['tramos'] === 0) {
             return;
         }
-        $this->persisted($this->alcanceModel->updateActivity($orderId, $activityId, [
+        $values = [
             'fecha_inicio' => $totals['inicio'],
             'fecha_fin' => (int)$totals['abiertos'] > 0 ? null : $totals['fin'],
             'horas_reales' => round((int)$totals['segundos_trabajo'] / 3600, 2),
-        ], $userId));
+        ];
+        $activity = $this->alcanceModel->getActivity($orderId, $activityId);
+        if (isset($activity['tarifa_hora'])) {
+            $values['costo_real'] = Srv_tarifasService::calculateActivityCost(
+                (string)$values['horas_reales'], (string)$activity['tarifa_hora']);
+        }
+        $this->persisted($this->alcanceModel->updateActivity($orderId, $activityId, $values, $userId));
     }
 
     private function persisted(mixed $result): void

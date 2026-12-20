@@ -176,6 +176,11 @@ class Srv_ordenesService
             $activities = $this->activities($idorden);
             $originals = array_filter($activities, static fn(array $a): bool => $a['origen'] === 'original');
             $ids = array_column($originals, 'idactividad');
+            // Se liberan las reservas de las versiones que van a quedar históricas.
+            if ($originals) {
+                Srv_agendaService::releaseOrder($this->agendaModel ??= new Srv_agendaModel(), $idorden,
+                    'Reemplazo de alcance original.', (new Srv_relojService())->now(), $uid);
+            }
             // Reemplazo lógico: conserva los registros previos para auditoría.
             foreach ($this->materials($idorden) as $material) {
                 if ($material['idactividad'] === null || in_array($material['idactividad'], $ids)) {
@@ -243,6 +248,12 @@ class Srv_ordenesService
                     $values = $this->withoutMeasured($values, $activities[$id]);
                 }
                 $merged = array_replace($activities[$id], $values);
+                if (isset($merged['tarifa_hora'])) {
+                    $values['costo_real'] = isset($merged['horas_reales'])
+                        ? Srv_tarifasService::calculateActivityCost(
+                            number_format((float)$merged['horas_reales'], 2, '.', ''), (string)$merged['tarifa_hora'])
+                        : null;
+                }
                 foreach (['fecha_inicio', 'fecha_fin'] as $key) {
                     if (isset($merged[$key])) {
                         $this->dateValue($merged[$key], 'Y-m-d H:i:s', $key);

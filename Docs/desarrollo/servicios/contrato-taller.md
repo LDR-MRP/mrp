@@ -15,11 +15,14 @@ Agenda por planta, lugares, revisión de tiempos y bandeja del técnico. Complem
 - **Ciclo:** 1 más los rechazos de calidad de la OT.
 
 ## Reglas
-1. Programar es opcional. Se puede desde que la OT está `autorizada` y mientras siga `en_proceso`.
+
+MVP4 3a: la nueva asignación congela tarifa activa (422 si no hay salario). Cambiar de técnico con cualquier trabajo registrado devuelve 409, incluso en reproceso. Las reservas previas a autorizar generan empalmes; cancelar, no autorizar o reemplazar el alcance libera las reservas, conservando el historial. El detalle de OT muestra el estimado recalculado antes de autorización.
+
+1. Programar es opcional. Se puede en `por_autorizar`, `autorizada` y `en_proceso`.
 2. Técnicos elegibles: usuarios activos de la planta de la OT cuyo rol puede ver la bandeja (`SRV_BANDEJA` r).
 3. El empalme es solo de técnico: avisa con 409 y se puede aceptar con motivo. Los lugares no tienen capacidad ni empalme.
 4. Reprogramar y quitar exigen motivo (10 a 500 caracteres).
-5. No se cambia al técnico de una actividad mientras está trabajando en ella (409).
+5. No se cambia al técnico de una actividad con trabajo registrado, aunque los tramos estén cerrados (409).
 6. Un técnico tiene a lo más un tramo de trabajo abierto (409).
 7. Un tramo no se edita: la corrección se guarda aparte, con valor anterior, nuevo, autor y motivo.
 8. Nadie aprueba, cierra ni corrige sus propios tramos (403).
@@ -51,7 +54,7 @@ Agenda por planta, lugares, revisión de tiempos y bandeja del técnico. Complem
 | # | Método | Ruta | Permiso | Entrada | Devuelve (`data`) |
 | --- | --- | --- | --- | --- | --- |
 | 1 | GET | `/` | `SRV_AGENDA` r | `desde`, `hasta` (AAAA-MM-DD, máximo 62 días), `tecnicoid`?, `idlugar`? | `{"eventos":[Evento],"incompleto"}` |
-| 2 | GET | `/pending` | `SRV_AGENDA` r | — | `{"actividades":[...],"incompleto"}`: autorizadas sin programar en el ciclo actual |
+| 2 | GET | `/pending` | `SRV_AGENDA` r | — | `{"actividades":[...],"incompleto"}`: actividades programables sin reserva en el ciclo actual |
 | 3 | GET | `/catalogs` | `SRV_AGENDA` r | `plantaid`? | `{"plantaid","tecnicos":[{"idusuario","nombre"}],"lugares":[{"idlugar","nombre"}]}` |
 | 4 | GET | `/activities/{id}/history` | `SRV_AGENDA` r | — | `[Evento + vigente, motivos, autores y fechas]` |
 | 5 | POST | `/` | `SRV_AGENDA` w | `{"idactividad","tecnicoid","idlugar"?,"inicio","fin"}` | 201 `{"programacion":Evento,"avisos":[]}` |

@@ -26,7 +26,7 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
 | `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
-| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original con técnico asignado. Si está programada, el técnico es el de la agenda: enviar otro da 422 | UPDATED |
+| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original con técnico asignado. Si está programada, el técnico es el de la agenda: enviar otro da 422. Nueva asignación sin salario activo: 422; reasignación con trabajo: 409 | UPDATED |
 | `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
 | `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
@@ -48,12 +48,15 @@ Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | Editar datos generales | `registrada`, `inspeccionada` | w |
 | Guardar alcance y presupuesto (exige los campos técnicos obligatorios) | `inspeccionada` | w |
 | Registrar ejecución (horas, consumos, costos reales). Los tiempos medidos con tramos no se capturan a mano (422) | `en_proceso` | w |
-| Programar, reprogramar y quitar de la agenda | `autorizada`, `en_proceso` | `SRV_AGENDA` w, u, d |
+| Programar, reprogramar y quitar de la agenda | `por_autorizar`, `autorizada`, `en_proceso` | `SRV_AGENDA` w, u, d |
 | Iniciar y reanudar en la bandeja | `en_proceso` | `SRV_BANDEJA` u |
 | Pausar, poner en proceso y terminar en la bandeja | `en_proceso`, `adicional_por_autorizar` | `SRV_BANDEJA` u |
 | Corregir un tramo | Cualquiera excepto `finalizada` y `cancelada` | `SRV_AGENDA` u |
 | Subir evidencias | Cualquiera excepto `finalizada` y `cancelada` | w |
 | Consultar | Todos | r |
+
+- En por_autorizar, la asignación técnica recalcula el estimado de actividad y OT. Autorizar conserva ese importe; la asignación posterior congela tarifa sin modificar el estimado.
+- Cancelar o no autorizar libera todas las programaciones vigentes. Al reemplazar el alcance se liberan las reservas anteriores, con historial y auditoría.
 
 ## Permisos (provisional hasta P-01)
 Mientras no se definan los roles, **las acciones se autorizan con los permisos del módulo `SRV_ORDENES`** en la tabla `permisos` (los mismos que configura la pantalla de Roles):

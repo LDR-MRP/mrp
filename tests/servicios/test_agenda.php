@@ -92,7 +92,7 @@ class Srv_permisosService
 foreach (['Srv_agendaModel', 'Srv_lugarModel', 'Srv_tramoModel', 'Srv_ordenModel', 'Srv_alcanceModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_lugaresService', 'Srv_tiemposService', 'Srv_tramosService'] as $service) {
+foreach (['Srv_tarifasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_lugaresService', 'Srv_tiemposService', 'Srv_tramosService', 'Srv_costosService'] as $service) {
     require_once $project . '/Services/' . $service . '.php';
 }
 require_once $project . '/Requests/Srv_ordenes/BaseOrdenRequest.php';
@@ -122,16 +122,32 @@ trait EnMemoria
     private function requireTransaction(): void
     { if (!$this->pdo->inTransaction()) { throw new LogicException('Escritura o bloqueo fuera de transacción.'); } }
 }
+class RateFake extends Srv_tarifasService
+{
+    public string $rate21 = '10.1250';
+    public function __construct(private PDO $pdo) {}
+    public function lockActiveRate(int $technician): array
+    {
+        if (!$this->pdo->inTransaction()) { throw new LogicException('Tarifa fuera de transacción.'); }
+        if ($technician === 31) { throw new Exception('El técnico no tiene salario activo configurado.', 422); }
+        return ['tarifa_hora' => $technician === 21 ? $this->rate21 : '20.1250', 'idhistorial_tarifa' => $technician];
+    }
+}
 class OrdenFake extends Srv_ordenModel
 {
     use EnMemoria;
     public function get(int $id): array|false { return $this->pdo->t['ordenes'][$id] ?? false; }
     public function getForUpdate(int $id): array|false { $this->requireTransaction(); return $this->get($id); }
+    public function updateTotals(int $id, float $estimated, ?float $actual, int $userId): bool
+    { $this->requireTransaction(); $this->pdo->t['ordenes'][$id]['total_estimado'] = $estimated; return true; }
 }
 class AlcanceFake extends Srv_alcanceModel
 {
     use EnMemoria;
     public function getTableName(): string { return 'srv_tra_actividades'; }
+    public function getActivities(int $orderId, int $limit = 100, int $offset = 0): array
+    { return array_slice(array_values(array_filter($this->pdo->t['actividades'], fn($a) => $a['idorden'] === $orderId && ($a['estado'] ?? 2) !== 0)), $offset, $limit); }
+    public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array { return []; }
     public function getActivity(int $orderId, int $activityId): array|false
     { $a = $this->pdo->t['actividades'][$activityId] ?? false; return $a && $a['idorden'] === $orderId ? $a : false; }
     public function updateActivity(int $orderId, int $activityId, array $data, int $userId): bool
@@ -231,7 +247,7 @@ class AgendaFake extends Srv_agendaModel
         return array_values(array_map($this->joined(...), array_filter($this->pdo->t['programacion'], fn(array $p): bool =>
             $p['estado'] === 2 && $p['tecnicoid'] === $technicianId && $p['idactividad'] !== $exceptActivityId
             && $p['inicio'] < $end && $p['fin'] > $start && $this->pending($p)
-            && in_array($this->pdo->t['ordenes'][$p['idorden']]['estatus'], ['autorizada', 'en_proceso', 'adicional_por_autorizar'], true))));
+            && in_array($this->pdo->t['ordenes'][$p['idorden']]['estatus'], ['por_autorizar', 'autorizada', 'en_proceso', 'adicional_por_autorizar'], true))));
     }
     public function create(array $data, string $now, int $userId): int
     {
@@ -278,6 +294,8 @@ class TramoFake extends Srv_tramoModel
             'inicio' => min(array_column($rows, 'inicio_vigente')), 'fin' => max(array_column($rows, 'fin_vigente')),
             'segundos_trabajo' => array_sum(array_map(fn(array $t): int => strtotime($t['fin_vigente']) - strtotime($t['inicio_vigente']), $work))];
     }
+    public function measuredActivities(int $orderId): array
+    { return array_values(array_unique(array_column(array_filter($this->pdo->t['tramos'], fn($t) => $t['idorden'] === $orderId), 'idactividad'))); }
     public function hasOpenWork(int $activityId): bool
     { return (bool)array_filter($this->pdo->t['tramos'], fn(array $t): bool => $t['idactividad'] === $activityId && $t['tipo'] === 'trabajo' && $t['fin'] === null); }
     public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool
@@ -337,7 +355,8 @@ try {
     $policy = new Srv_permisosService();
     $agendaModel = new AgendaFake($pdo);
     $tramoModel = new TramoFake($pdo);
-    $agenda = new Srv_agendaService($agendaModel, new OrdenFake($pdo), new AlcanceFake($pdo), new LugarFake($pdo), $tramoModel, $policy, $clock);
+    $rates = new RateFake($pdo);
+    $agenda = new Srv_agendaService($agendaModel, new OrdenFake($pdo), new AlcanceFake($pdo), new LugarFake($pdo), $tramoModel, $policy, $clock, $rates);
     $lugares = new Srv_lugaresService(new LugarFake($pdo), $policy, $clock);
     $tramos = new Srv_tramosService($tramoModel, $agendaModel, new OrdenFake($pdo), $policy, $clock,
         new Srv_tiemposService($tramoModel, new AlcanceFake($pdo)));
@@ -434,7 +453,7 @@ try {
     $expect($try($terminada), 409, 'Actividad terminada', $before);
     $expect($try($pendiente), 409, 'Adicional sin autorizar', $before);
     foreach ($porEstatus as $status => $id) {
-        if (!in_array($status, ['autorizada', 'en_proceso'], true)) { $expect($try($id), 409, "Programar en {$status}", $before); }
+        if (!in_array($status, ['por_autorizar', 'autorizada', 'en_proceso'], true)) { $expect($try($id), 409, "Programar en {$status}", $before); }
     }
     verify(isset($expect($agenda->store($slot(31, '09:00', '10:00', ['idactividad' => $a2]), $jefe), 422, 'Técnico de otra planta', $before)->tecnicoid), 'Campo del error de técnico.');
     verify(isset($expect($try($a2, ['idlugar' => 2]), 422, 'Lugar de otra planta', $before)->idlugar), 'Campo del error de lugar.');
@@ -551,9 +570,10 @@ try {
     $expect($agenda->remove($p2, 'Se cancela la cita', $jefe), 409, 'Quitar actividad terminada', $pdo->t);
     $pdo->t['ordenes'][$o2]['rechazos'] = 1;
     $expect($agenda->update($p2, $move(), $jefe), 409, 'Reprogramar un ciclo anterior', $pdo->t);
-    $data = $expect($agenda->store($slot(22, '09:00', '10:00', ['idactividad' => $b1]), $jefe), 201, 'Programar reproceso');
+    $expect($agenda->store($slot(22, '09:00', '10:00', ['idactividad' => $b1]), $jefe), 409, 'Reproceso no cambia de técnico', $pdo->t);
+    $data = $expect($agenda->store($slot(21, '09:00', '10:00', ['idactividad' => $b1]), $jefe), 201, 'Programar reproceso');
     verify($data['programacion']['ciclo'] === 2 && !$data['programacion']['terminada'] && $pdo->t['programacion'][$p2]['estado'] === 1, 'El reproceso no conservó el ciclo anterior.');
-    $expect($agenda->store($slot(22, '09:30', '10:30', ['idactividad' => $b2]), $jefe), 409, 'El reproceso ocupa al técnico');
+    $expect($agenda->store($slot(21, '09:30', '10:30', ['idactividad' => $b2]), $jefe), 409, 'El reproceso ocupa al técnico');
     $clock->hora = '2026-12-18 10:30:00';
     $pdo->t['actividades'][$b1]['fecha_fin'] = '2026-12-18 10:15:00';
     verify($agendaModel->find($data['programacion']['idprogramacion'])['terminada'] === '1', 'Reproceso terminado.');
@@ -571,7 +591,7 @@ try {
     $agendaModel->extraRows = 0;
     $expect($agenda->index(['desde' => '2026-12-18', 'hasta' => '2026-12-18'], $nadie), 403, 'Calendario sin permiso');
     $data = $expect($agenda->pending($consulta), 200, 'Sin programar');
-    verify($agendaModel->filters === [['autorizada', 'en_proceso'], ['plantaid' => 10]] && $data['actividades'][0]['reproceso'] === false, 'Alcance de pendientes.');
+    verify($agendaModel->filters === [['por_autorizar', 'autorizada', 'en_proceso'], ['plantaid' => 10]] && $data['actividades'][0]['reproceso'] === false, 'Alcance de pendientes.');
     $expect($agenda->pending($nadie), 403, 'Pendientes sin permiso');
     $data = $expect($agenda->catalogs([], $consulta), 200, 'Catálogos');
     verify($data['plantaid'] === 10 && array_column($data['tecnicos'], 'idusuario') === [21, 22] && array_column($data['lugares'], 'idlugar') === [1], 'Catálogos de la planta.');
@@ -730,6 +750,28 @@ try {
     $sql = implode("\n", array_column(Mysql::$queries, 0));
     verify(!str_contains($sql, 'ajena') && !preg_match('/NOW\(|CURRENT_|CURDATE|SYSDATE|\bDELETE\b/i', $sql), 'SQL con reloj de MySQL, borrado o filtro desconocido.');
     verify(!preg_match('/UPDATE srv_tra_tramos SET[^W]*inicio/', $sql) && !str_contains($sql, 'UPDATE srv_tra_tramo_correcciones'), 'El modelo edita marcas o correcciones.');
+
+    // MVP4: asignación antes y después de autorizar, con tarifa congelada.
+    $pre = $order('por_autorizar');
+    $act = $activity($pre, ['costo_estimado' => '7.00']);
+    $event = $expect($agenda->store($slot(21, '20:00', '21:00', ['idactividad' => $act]), $jefe), 201, 'Asignación previa')['programacion'];
+    verify($pdo->t['actividades'][$act]['costo_estimado'] === '20.25' && $pdo->t['ordenes'][$pre]['total_estimado'] === 20.25, 'Estimado previo y total de OT');
+    verify($pdo->t['actividades'][$act]['idhistorial_tarifa'] === 21 && $pdo->t['actividades'][$act]['tarifa_asignada_at'] === $clock->hora, 'Historial y fecha congelados');
+    $rates->rate21 = '15.0000';
+    $event = $expect($agenda->update($event['idprogramacion'], $slot(21, '20:00', '21:00', ['motivo' => 'Sin cambio de técnico']), $jefe), 200, 'Mover con salario actualizado')['programacion'];
+    verify($pdo->t['actividades'][$act]['tarifa_hora'] === '10.1250' && $pdo->t['ordenes'][$pre]['total_estimado'] === 20.25, 'Mismo técnico conserva tarifa congelada');
+    $rates->rate21 = '10.1250';
+    $other = $activity($order('autorizada'));
+    $expect($agenda->store($slot(21, '20:00', '21:00', ['idactividad' => $other]), $jefe), 409, 'Reserva por autorizar causa empalme', $pdo->t);
+    $event = $expect($agenda->update($event['idprogramacion'], $slot(22, '20:00', '21:00', ['motivo' => 'Cambio previo a autorización']), $jefe), 200, 'Reasignar previo')['programacion'];
+    verify($pdo->t['actividades'][$act]['costo_estimado'] === '40.25' && $pdo->t['ordenes'][$pre]['total_estimado'] === 40.25, 'Reasignación recalcula importe y total');
+    $pdo->t['ordenes'][$pre]['estatus'] = 'autorizada';
+    $event = $expect($agenda->update($event['idprogramacion'], $slot(21, '20:00', '21:00', ['motivo' => 'Cambio posterior a autorización']), $jefe), 200, 'Reasignar autorizado')['programacion'];
+    verify($pdo->t['actividades'][$act]['tarifa_hora'] === '10.1250' && $pdo->t['actividades'][$act]['costo_estimado'] === '40.25' && $pdo->t['ordenes'][$pre]['total_estimado'] === 40.25, 'Estimado autorizado conservado');
+    $pdo->add('tramos', 'idtramo', ['idorden' => $pre, 'idactividad' => $act, 'tipo' => 'trabajo', 'tecnicoid' => 21, 'inicio' => '2026-12-18 20:00:00', 'fin' => '2026-12-18 20:05:00'] + tramoBase());
+    $expect($agenda->update($event['idprogramacion'], $slot(22, '20:00', '21:00', ['motivo' => 'Cambio con trabajo cerrado']), $jefe), 409, 'Reasignación con tramo cerrado', $pdo->t);
+    $missing = $activity($order('autorizada', 20));
+    $expect($agenda->store($slot(31, '20:00', '21:00', ['idactividad' => $missing]), $otraPlanta), 422, 'Sin salario', $pdo->t);
 
     // Opcional: guarda el SQL para revisarlo con EXPLAIN en MySQL, fuera del repositorio.
     if (isset($argv[1])) { file_put_contents($argv[1], json_encode(Mysql::$queries, JSON_UNESCAPED_UNICODE)); }

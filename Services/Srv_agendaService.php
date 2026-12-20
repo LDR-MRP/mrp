@@ -19,7 +19,8 @@ class Srv_agendaService extends Srv_tallerService
         ?Srv_lugarModel $lugarModel = null,
         ?Srv_tramoModel $tramoModel = null,
         ?Srv_permisosService $policy = null,
-        ?Srv_relojService $reloj = null
+        ?Srv_relojService $reloj = null,
+        private ?Srv_tarifasService $tarifas = null
     ) {
         $this->agendaModel = $agendaModel ?? new Srv_agendaModel();
         $this->db = $this->agendaModel->getConexion();
@@ -182,8 +183,11 @@ class Srv_agendaService extends Srv_tallerService
                 $this->invalid(['idlugar' => 'El lugar no está activo en la planta de la OT.']);
             }
         }
-        if ((int)($activity['tecnicoid'] ?? 0) !== $technicianId && $this->tramoModel->hasOpenWork($activityId)) {
-            throw new Exception('El técnico actual está trabajando en esta actividad. Cierra su tramo antes de cambiarlo.', 409);
+        $now = $this->reloj->now();
+        $values = [];
+        if ((int)($activity['tecnicoid'] ?? 0) !== $technicianId) {
+            $values = ($this->tarifas ??= new Srv_tarifasService())->assignment(
+                $activity, $technicianId, $order, $this->tramoModel, $now);
         }
         $conflicts = $this->agendaModel->conflicts($technicianId, $payload['inicio'], $payload['fin'], $activityId);
         $accepted = array_map('intval', $payload['empalmes_aceptados'] ?? []);
@@ -196,7 +200,6 @@ class Srv_agendaService extends Srv_tallerService
             ], $conflicts)], 'El técnico ya tiene otra actividad en ese horario.', 409);
         }
 
-        $now = $this->reloj->now();
         $userId = (int)$user['id'];
         if ($previous) {
             $this->persisted($this->agendaModel->archive((int)$previous['idprogramacion'], $reason, $now, $userId));
@@ -209,9 +212,27 @@ class Srv_agendaService extends Srv_tallerService
             'motivo_empalme' => $conflicts ? $payload['motivo_empalme'] : null,
         ], $now, $userId);
         $this->persisted($id);
-        $this->persisted($this->alcanceModel->updateActivity(
-            (int)$order['idorden'], $activityId, ['tecnicoid' => $technicianId], $userId
-        ));
+        if ($values) {
+            $this->persisted($this->alcanceModel->updateActivity((int)$order['idorden'], $activityId, $values, $userId));
+            if (isset($values['costo_estimado'])) {
+                $idorden = (int)$order['idorden'];
+                $cost = new Srv_costosService();
+                $rows = [];
+                foreach (['getActivities', 'getMaterials'] as $method) {
+                    $rows[$method] = [];
+                    for ($offset = 0; ; $offset += 500) {
+                        $page = $this->alcanceModel->$method($idorden, 500, $offset);
+                        $rows[$method] = array_merge($rows[$method], $page);
+                        if (count($page) < 500) {
+                            break;
+                        }
+                    }
+                }
+                $totals = $cost->calculate($rows['getActivities'], $rows['getMaterials']);
+                $this->persisted($this->ordenModel->updateTotals($idorden, $totals['estimado']['total'],
+                    isset($order['total_real']) ? (float)$order['total_real'] : null, $userId));
+            }
+        }
         $comment = $previous
             ? "Reprogramación de la actividad {$activityId}; reemplaza a {$previous['idprogramacion']}. Motivo: {$reason}"
             : "Programación de la actividad {$activityId}.";
@@ -226,6 +247,18 @@ class Srv_agendaService extends Srv_tallerService
             'programacion' => $this->event($this->agendaModel->find($id)),
             'avisos' => $late ? ['La programación termina después de la fecha compromiso de la OT.'] : [],
         ];
+    }
+
+    /** Libera reservas vigentes con la OT bloqueada, conservando el historial. */
+    public static function releaseOrder(Srv_agendaModel $agenda, int $orderId, string $reason, string $now, int $userId): void
+    {
+        foreach ($agenda->activeByOrder($orderId) as $row) {
+            $id = (int)$row['idprogramacion'];
+            if (!$agenda->archive($id, $reason, $now, $userId)
+                || !$agenda->logAudit($id, AuditAction::DELETED, $reason, $userId)) {
+                throw new RuntimeException('No se pudo liberar la programación.');
+            }
+        }
     }
 
     private function orderOf(int $activityId, array $user): array
@@ -245,7 +278,7 @@ class Srv_agendaService extends Srv_tallerService
             throw new Exception('Orden no encontrada.', 404);
         }
         if (!in_array(Srv_estatusEnum::tryFrom((string)$order['estatus']), self::PROGRAMABLES, true)) {
-            throw new Exception('Solo se puede cambiar la agenda de una OT autorizada o en proceso.', 409);
+            throw new Exception('Solo se puede cambiar la agenda de una OT por autorizar, autorizada o en proceso.', 409);
         }
         return $order;
     }

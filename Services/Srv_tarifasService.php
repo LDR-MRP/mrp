@@ -139,6 +139,25 @@ class Srv_tarifasService
         return ['tarifa_hora' => $version['tarifa_hora'], 'idhistorial_tarifa' => (int)$version['idhistorial_tarifa']];
     }
 
+    /** La OT debe estar bloqueada por el llamador; una asignación existente conserva su tarifa. */
+    public function assignment(array $activity, int $technician, array $order, Srv_tramoModel $segments, string $now): array
+    {
+        if ((int)($activity['tecnicoid'] ?? 0) === $technician) {
+            return [];
+        }
+        if (!empty($activity['fecha_inicio']) || !empty($activity['fecha_fin'])
+            || isset($activity['horas_reales']) || in_array((int)$activity['idactividad'],
+                $segments->measuredActivities((int)$order['idorden']), true)) {
+            throw new Exception('La actividad ya tiene trabajo registrado; no se puede cambiar de técnico.', 409);
+        }
+        $values = $this->lockActiveRate($technician) + ['tecnicoid' => $technician, 'tarifa_asignada_at' => $now];
+        if ($order['estatus'] === Srv_estatusEnum::POR_AUTORIZAR->value) {
+            $values['costo_estimado'] = self::calculateActivityCost(
+                (string)$activity['horas_estimadas'], (string)$values['tarifa_hora']);
+        }
+        return $values;
+    }
+
     private function eligible(int $technician, array $user): void
     {
         if (!$this->model->eligible($technician, (int)($user['plantaid'] ?? 0), SRV_BANDEJA)) {

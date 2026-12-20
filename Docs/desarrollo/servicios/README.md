@@ -69,6 +69,8 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D63 | Reproceso de proveedor con cobro extra se registra como nueva actividad autorizada |
 | D64 | srv_008 amplía actividades y evidencias y crea catálogos e historial salarial. Las actividades existentes quedan como tecnico, sin recálculo retroactivo. config_servicio conserva su versión; materiales siguen asociados a OT y opcionalmente a actividad para MVP6 |
 | D65 | Tarifas con BCMath y redondeo half-up a 4 decimales; costo de actividad a 2 al final. Baja y reactivación de tarifa con historial, ID de ruta = tecnicoid. Escrituras de proveedores serializadas con GET_LOCK propio y timeout de 5 s (409). |
+| D66 | Agenda desde por_autorizar. Al cancelar, rechazar la autorización o versionar el alcance se liberan las reservas afectadas con baja lógica y auditoría. Reasignar antes de autorizar recalcula estimado y total de OT; luego se conserva el presupuesto autorizado. |
+| D67 | Se admite registrar importe y evidencia de factura de proveedor en en_calidad y liberada, con auditoría y sin transición de estatus (implementación en 3b). |
 
 ### MVP4 — planificación de los bloques siguientes
 

@@ -110,3 +110,17 @@ Los demás pasos siguen el mismo formato con los cuerpos de `contrato-api.md`. G
 ```bash
 docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anterior, estatus_nuevo, created_at FROM srv_tra_historial WHERE idorden=$ID ORDER BY idhistorial; SELECT action, COUNT(*) FROM log_audit WHERE table_name='srv_tra_ordenes' AND resource_id=$ID GROUP BY action;" 2>&1 | tee /tmp/srv-pruebas/bd-$ID.txt
 ```
+
+
+## MVP4 — pruebas 3a (tarifa y asignación)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 3a-01 | Crear alcance, enviar a autorización y programar técnico con salario activo. | Estimado de actividad = horas estimadas × tarifa; total de OT actualizado. El horario genera empalme. |
+| 3a-02 | Cambiar de técnico en por_autorizar; luego autorizar y volver a cambiar antes de trabajar. | Antes de autorizar cambia estimado y total; después se conserva el estimado aprobado. |
+| 3a-03 | Cambiar salario del técnico asignado y mover horario con el mismo técnico. | Se conserva la tarifa e historial de la asignación. |
+| 3a-04 | Programar o iniciar una nueva asignación a técnico sin salario activo. | 422, sin cambios en la OT, reserva ni costos. |
+| 3a-05 | Iniciar, registrar y cerrar un tramo; intentar reasignar. | 409, incluso después de cerrar el tramo. |
+| 3a-06 | Cancelar o rechazar autorización de OT programada. | Reserva histórica, horario disponible. |
+| 3a-07 | Guardar otra versión de alcance con una reserva vigente previa. | Actividad anterior con estado 0 y reserva histórica; sin reserva vigente huérfana. |
+| 3a-08 | Registrar horas reales con tarifa congelada y corregir un tramo. | Costo automático half-up; para tarifa 10.1250 y una hora, 10.13. Asignación anterior sin tarifa sigue manual. |

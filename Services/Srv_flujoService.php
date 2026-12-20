@@ -26,7 +26,8 @@ class Srv_flujoService
         ?Srv_camposService $camposService = null,
         ?Srv_agendaModel $agendaModel = null,
         ?Srv_tramoModel $tramoModel = null,
-        ?Srv_relojService $reloj = null
+        ?Srv_relojService $reloj = null,
+        private ?Srv_tarifasService $tarifas = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -94,7 +95,7 @@ class Srv_flujoService
                 : ServiceResponse::error('Falla crítica de persistencia. Operación revertida.', 500);
         } catch (Exception $e) {
             $this->revert($rutas);
-            $negocio = $e->getCode() >= 400 && $e->getCode() <= 409;
+            $negocio = ($e->getCode() >= 400 && $e->getCode() <= 409 || $e->getCode() === 422);
             $this->logMessage($e, $negocio ? LogLevel::WARNING : LogLevel::CRITICAL, [
                 'idorden' => $idorden, 'accion' => $accion->value,
             ]);
@@ -238,6 +239,10 @@ class Srv_flujoService
                 $accion === Srv_accionEnum::APROBAR_CALIDAD ? 'pdi' : null, $payload, $rutas, $checklist, 'rechazado');
             return ['idinspeccion' => $id, 'intento' => $intento];
         }
+        if (in_array($accion, [Srv_accionEnum::CANCELAR, Srv_accionEnum::NO_AUTORIZAR], true)) {
+            Srv_agendaService::releaseOrder($this->agenda(), $idorden, $accion->value,
+                ($this->reloj ?? new Srv_relojService())->now(), $userId);
+        }
         if ($accion === Srv_accionEnum::CANCELAR) {
             // Un tramo abierto en una OT cancelada dejaría al técnico sin poder trabajar en otra.
             (new Srv_tiemposService($this->tramos(), $this->alcanceModel))
@@ -289,13 +294,21 @@ class Srv_flujoService
                         $this->invalid(['asignaciones.' . $index =>
                             'La actividad está programada con otro técnico. Cámbialo en la agenda del taller.']);
                     }
-                    $this->persisted($this->alcanceModel->updateActivity($idorden, $id, ['tecnicoid' => $tecnico], $userId));
-                    $porId[$id]['tecnicoid'] = $tecnico;
+                    if ((int)($porId[$id]['tecnicoid'] ?? 0) !== $tecnico) {
+                        $values = ($this->tarifas ??= new Srv_tarifasService())->assignment(
+                            $porId[$id], $tecnico, $orden, $this->tramos(),
+                            ($this->reloj ?? new Srv_relojService())->now());
+                        $this->persisted($this->alcanceModel->updateActivity($idorden, $id, $values, $userId));
+                        $porId[$id] = $values + $porId[$id];
+                    }
                 }
                 foreach ($programados as $id => $tecnico) {
                     if ((int)($porId[$id]['tecnicoid'] ?? 0) !== (int)$tecnico) {
-                        $this->persisted($this->alcanceModel->updateActivity($idorden, $id, ['tecnicoid' => (int)$tecnico], $userId));
-                        $porId[$id]['tecnicoid'] = (int)$tecnico;
+                        $values = ($this->tarifas ??= new Srv_tarifasService())->assignment(
+                            $porId[$id], (int)$tecnico, $orden, $this->tramos(),
+                            ($this->reloj ?? new Srv_relojService())->now());
+                        $this->persisted($this->alcanceModel->updateActivity($idorden, $id, $values, $userId));
+                        $porId[$id] = $values + $porId[$id];
                     }
                 }
                 foreach ($porId as $id => $actividad) {

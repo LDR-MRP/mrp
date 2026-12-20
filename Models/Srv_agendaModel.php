@@ -148,10 +148,10 @@ class Srv_agendaModel extends Mysql
     {
         return $this->select_all(
             self::EVENTO . ' WHERE p.estado = 2 AND p.tecnicoid = ? AND p.idactividad != ? AND p.inicio < ? AND p.fin > ?
-                AND a.estado != 0 AND o.estado != 0 AND o.estatus IN (?, ?, ?) AND ' . self::SIN_TERMINAR . '
+                AND a.estado != 0 AND o.estado != 0 AND o.estatus IN (?, ?, ?, ?) AND ' . self::SIN_TERMINAR . '
              ORDER BY p.inicio, p.idprogramacion',
             [$technicianId, $exceptActivityId, $end, $start, Srv_estatusEnum::AUTORIZADA->value,
-                Srv_estatusEnum::EN_PROCESO->value, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value]
+                Srv_estatusEnum::EN_PROCESO->value, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value, Srv_estatusEnum::POR_AUTORIZAR->value]
         );
     }
 

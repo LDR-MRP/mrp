@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 16:15 (America/Mexico_City) · A · MVP4 bloque 3a: asignación y tarifas
+- Srv_tarifasService, Srv_agendaService, Srv_flujoService, Srv_ordenesService, Srv_tiemposService, Srv_tallerService; modelos Srv_agenda y Srv_alcance: congelamiento transaccional, estimado previo, costo real automático, captura manual histórica, 422 sin salario y 409 con trabajo.
+- Agenda en por_autorizar con empalmes; cancelación, rechazo y nueva versión de alcance liberan reservas con historial y auditoría. Reasignación posterior a autorizar conserva estimado.
+- Ampliadas pruebas agenda, bandeja, integración y tarifas; README D66-D67, contrato-api, contrato-taller, estados y guion de pruebas actualizados.
+- Verificación mrp-app: lint 12 PHP, nueve suites (enums 241, costos 3, catálogos 336, evidencias 145, integración 165, agenda 462, bandeja 292, proveedores 18, tarifas 37), 1,699 comprobaciones/casos, cero fallos.
+- Arranque local real: 2 respuestas 200, 8 respuestas 403, asignación sin salario 422 con bloqueo real y consulta de columnas congeladas, transacción revertida. Consultas limitadas, sin datos expuestos. Git diff --check correcto.
+- Pendiente: validación de Cristian en navegador y commit; bloque 3b proveedor/evidencias, 3c costos/visibilidad. Sin cambios de pantallas, rutas, config_servicio, infraestructura ni migraciones.
+
 ## 2026-12-20 15:04 (America/Mexico_City) · A · MVP4 bloque 2, regresión de arranque
 - CLI reprodujo 500 en periods e index: SRV_TARIFAS ausente en configuración local; el permiso 81/213 existía. Cristian corrigió la constante local y confirmó ambos 200 en navegador.
 - Ampliado test_tarifas.php: proceso separado con arranque local real, validación de constante y módulo, SQL del modelo acotado con LIMIT 1, caché de permisos reales consultados por módulo; dos endpoints 200 y ocho 403 con rol de usuario activo sin permiso, sin exponer datos.

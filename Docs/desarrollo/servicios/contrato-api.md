@@ -137,3 +137,10 @@ Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso inde
 - Vista previa y aplicación de horas devuelven `{"tecnicos_afectados":2}`. La vista previa cuenta tarifas activas del periodo en todas las plantas; aplicar vuelve a calcular bajo bloqueo, actualiza cada tarifa y escribe su versión en la misma transacción. Si las horas no cambian, devuelve cero. Las actividades congeladas se conservan.
 - Las escrituras bloquean periodos y tarifas, con historial y auditoría atómicos. log_audit registra tabla, IDs y acción, sin importes. 403 y 422 carecen de valores salariales. Salarios, tarifa e historial salarial se consultan exclusivamente mediante SRV_TARIFAS r. Las escrituras devuelven IDs o conteo.
 - Integración interna para bloque 3: `Srv_tarifasService::lockActiveRate($tecnicoid)` exige transacción abierta, bloquea tarifa y versión y devuelve `tarifa_hora` e `idhistorial_tarifa`. Si no hay tarifa activa con versión lanza 422 con mensaje claro; el llamador controla la transacción y la elegibilidad. `calculateActivityCost($horas, $tarifa)` recibe cadenas y devuelve el costo redondeado.
+
+
+### MVP4 — 3a: asignación técnica
+
+- Una asignación nueva en agenda o al iniciar congela tarifa_hora, idhistorial_tarifa y tarifa_asignada_at en la misma transacción. Sin salario activo el endpoint responde 422 con el mensaje correspondiente. Reasignar una actividad con trabajo registrado, incluso con tramos cerrados, responde 409. Mantener el mismo técnico conserva su tarifa, incluidas asignaciones anteriores sin tarifa.
+- La agenda admite por_autorizar. Reasignar antes de autorizar recalcula costo_estimado y total_estimado de la OT. Tras autorizar, el estimado permanece autorizado. Cancelar, no autorizar o reemplazar el alcance libera la programación mediante baja lógica.
+- En ejecución, para actividades con tarifa congelada se calcula costo_real a partir de horas_reales (medidas o capturadas, según corresponda) y tarifa_hora con BCMath y half-up a dos decimales. Las asignaciones anteriores sin tarifa conservan su costo manual. La API conserva las claves previas en 3a; la visibilidad de costos por actividad se modifica en 3c.

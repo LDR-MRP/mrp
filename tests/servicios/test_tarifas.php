@@ -85,8 +85,40 @@ if (in_array('--arranque-local', $argv, true)) {
         if ($model->reads !== 2) {
             throw new RuntimeException('Un rol sin permiso accedió al modelo de tarifas.');
         }
+        // Regresión 3a: asignación y bloqueo reales, sin persistir datos.
+        class TramoModelLocal extends Srv_tramoModel
+        {
+            public function select_all(string $query, array $arrValues = [])
+            {
+                return parent::select_all($query . ' LIMIT 1', $arrValues);
+            }
+        }
+        $segments = new TramoModelLocal();
+        $db = $model->getConexion();
+        $db->beginTransaction();
+        try {
+            $missing = $model->select('SELECT tecnicoid FROM srv_cat_tarifas_tecnico WHERE tecnicoid = ? LIMIT 1', [2147483647]);
+            if ($missing) {
+                throw new RuntimeException('El identificador sintético de prueba está ocupado.');
+            }
+            try {
+                $service->assignment(
+                    ['idactividad' => 0, 'horas_estimadas' => '2.00'], 2147483647,
+                    ['idorden' => 0, 'estatus' => 'por_autorizar'], $segments, '2026-12-20 12:00:00'
+                );
+                throw new RuntimeException('Se aceptó una asignación sin salario.');
+            } catch (Exception $e) {
+                if ($e->getCode() !== 422) {
+                    throw $e;
+                }
+            }
+            // Comprueba también que las columnas de congelamiento existen en el esquema aplicado.
+            $model->select('SELECT tarifa_hora, idhistorial_tarifa, tarifa_asignada_at FROM srv_tra_actividades WHERE 1 = 0 LIMIT 1');
+        } finally {
+            $db->rollBack();
+        }
         ob_end_clean();
-        echo "OK: arranque local, 2 respuestas 200 y 8 respuestas 403; SQL real limitado, sin datos expuestos.\n";
+        echo "OK: arranque local, 2 respuestas 200 y 8 respuestas 403; SQL real limitado, bloqueo sin salario 422 y columnas de congelamiento; sin datos expuestos.\n";
         exit(0);
     } catch (Throwable $e) {
         ob_end_clean();
