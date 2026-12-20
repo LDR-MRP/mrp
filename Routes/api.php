@@ -12,6 +12,7 @@ use Controllers\Api\V1\SupplierController;
 use Controllers\Api\V1\RequisitionController;
 use Controllers\Api\V1\Srv_ordenesController;
 use Controllers\Api\V1\Srv_catalogosController;
+use Controllers\Api\V1\Srv_tarifasController;
 use Controllers\Api\V1\Srv_agendaController;
 use Controllers\Api\V1\Srv_bandejaController;
 use Controllers\Api\V1\PurchaseOrderController;
@@ -272,6 +273,26 @@ Route::post('api/v1/service-catalogs/fields/{id}/status', [Srv_catalogosControll
 Route::post('api/v1/service-catalogs/types/{id}/checklist', [Srv_catalogosController::class, 'storeChecklistItem'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-catalogs/checklist/{id}', [Srv_catalogosController::class, 'updateChecklistItem'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-catalogs/checklist/{id}/status', [Srv_catalogosController::class, 'checklistStatus'])->middleware([AuthMiddleware::class]);
+// Servicios: proveedores
+Route::get('api/v1/service-catalogs/provider-types', [Srv_catalogosController::class, 'providerTypes'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-catalogs/provider-types/{id}', [Srv_catalogosController::class, 'showProviderType'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/provider-types', [Srv_catalogosController::class, 'storeProviderType'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-catalogs/provider-types/{id}', [Srv_catalogosController::class, 'updateProviderType'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/provider-types/{id}/status', [Srv_catalogosController::class, 'providerTypeStatus'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-catalogs/providers', [Srv_catalogosController::class, 'providers'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-catalogs/providers/{id}', [Srv_catalogosController::class, 'showProvider'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/providers', [Srv_catalogosController::class, 'storeProvider'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-catalogs/providers/{id}', [Srv_catalogosController::class, 'updateProvider'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-catalogs/providers/{id}/status', [Srv_catalogosController::class, 'providerStatus'])->middleware([AuthMiddleware::class]);
+// Servicios: tarifas
+Route::get('api/v1/service-rates/technicians', [Srv_tarifasController::class, 'index'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-rates/technicians/{id}/history', [Srv_tarifasController::class, 'history'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-rates/technicians', [Srv_tarifasController::class, 'store'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-rates/technicians/{id}', [Srv_tarifasController::class, 'update'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-rates/technicians/{id}/status', [Srv_tarifasController::class, 'status'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-rates/periods', [Srv_tarifasController::class, 'periods'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-rates/periods/{id}/preview', [Srv_tarifasController::class, 'preview'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-rates/periods/{id}', [Srv_tarifasController::class, 'updatePeriod'])->middleware([AuthMiddleware::class]);
 // Servicios: agenda del taller
 Route::get('api/v1/service-schedule', [Srv_agendaController::class, 'index'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-schedule/pending', [Srv_agendaController::class, 'pending'])->middleware([AuthMiddleware::class]);
