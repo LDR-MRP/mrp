@@ -23,12 +23,17 @@ class Srv_movimientosService
     {
         return $this->write($user, 'w', $request, function (array $data, int $actor): array {
             $warehouse = (int)$data['idalmacen'];
-            $origin = $this->model->catalog('almacen', $warehouse);
-            if (!$origin) {
-                $this->invalid('idalmacen', 'Almacén no encontrado.');
-            }
-            $plant = (int)$origin['plantaid'];
             $type = $data['tipo'];
+            if (in_array($type, ['salida_ot', 'devolucion_ot'], true)) {
+                // Primer bloqueo de la transacción, también al devolver una salida.
+                $plant = $this->validateOrder((int)$data['idorden'], $type);
+            } else {
+                $origin = $this->model->catalog('almacen', $warehouse);
+                if (!$origin) {
+                    $this->invalid('idalmacen', 'Almacén no encontrado.');
+                }
+                $plant = (int)$origin['plantaid'];
+            }
             $series = MovimientoRequest::SERIES[$type];
             $header = $this->folio($plant, $series, $actor) + $data;
             $destination = isset($data['idalmacen_destino']) ? (int)$data['idalmacen_destino'] : null;
@@ -46,15 +51,22 @@ class Srv_movimientosService
             // Las referencias deben existir antes del upsert por sus llaves foráneas.
             // Bloqueos compartidos impiden la baja de catálogos durante el movimiento.
             [$warehouses, $supplies] = $this->lockReferences($pairs);
-            $stocks = $this->lockStocks($pairs, $actor);
             $this->validateHeader($header, $warehouses);
-            $lines = [];
+            $prepared = [];
             foreach ($data['lineas'] as $line) {
                 $supply = $supplies[(int)$line['idinsumo']];
                 $this->active($supply, 'idinsumo');
-                $stock = $stocks[$this->key($warehouse, (int)$line['idinsumo'])];
+                $prepared[] = $this->prepareLine($line, $supply);
+            }
+            $stocks = $this->lockStocks($pairs, $actor);
+            $lines = [];
+            foreach ($prepared as $line) {
+                $supply = $supplies[(int)$line['idinsumo']];
+                $key = $this->key($warehouse, (int)$line['idinsumo']);
+                $stock = $stocks[$key];
                 $movement = $this->calculateLine($header, $line, $supply, $stock);
                 $lines[] = $movement;
+                $stocks[$key] = ['cantidad' => $movement['existencia_resultante'], 'valor_total' => $movement['valor_resultante']];
                 if ($destination !== null) {
                     $incoming = $movement;
                     $incoming['idalmacen'] = $destination;
@@ -75,7 +87,8 @@ class Srv_movimientosService
             if (!$original) {
                 throw new Exception('Vale no encontrado.', 404);
             }
-            if ($original['serie'] === 'R' || !isset(MovimientoRequest::SERIES[$original['tipo']])) {
+            if ($original['serie'] === 'R' || !isset(MovimientoRequest::SERIES[$original['tipo']])
+                || in_array($original['tipo'], ['salida_ot', 'devolucion_ot'], true)) {
                 throw new Exception('Este vale no admite reverso.', 409);
             }
             $header = $this->folio((int)$original['plantaid'], 'R', $actor) + [
@@ -107,7 +120,7 @@ class Srv_movimientosService
                 $lines[] = $this->balance($line, $stocks[$this->key($warehouse, $supply)]);
             }
             return $this->persist($header, $lines, $actor);
-        });
+        }, $id);
     }
 
     public function show(array $user, int $id): ServiceResponse
@@ -197,7 +210,7 @@ class Srv_movimientosService
         }
     }
 
-    private function write(array $user, string $permission, ReversoRequest $request, Closure $operation): ServiceResponse
+    private function write(array $user, string $permission, ReversoRequest $request, Closure $operation, ?int $reverseId = null): ServiceResponse
     {
         $uuid = null;
         $started = false;
@@ -210,7 +223,7 @@ class Srv_movimientosService
             $uuid = $request->uuid();
             $existing = $uuid === null ? false : $this->model->byUuid($uuid);
             if ($existing) {
-                return ServiceResponse::success($this->detail($existing));
+                return $this->replay($existing, $reverseId);
             }
             if ($permission !== 'u') {
                 $request->validate();
@@ -229,7 +242,7 @@ class Srv_movimientosService
                 try {
                     $existing = $this->model->byUuid($uuid);
                     if ($existing) {
-                        return ServiceResponse::success($this->detail($existing));
+                        return $this->replay($existing, $reverseId);
                     }
                 } catch (Throwable $lookupError) {
                     return $this->failure($lookupError);
@@ -244,6 +257,14 @@ class Srv_movimientosService
         if (!$this->policy->can($user, $permission, SRV_ALMACEN)) {
             throw new Exception('No tienes permiso para esta acción.', 403);
         }
+    }
+
+    private function replay(array $document, ?int $reverseId): ServiceResponse
+    {
+        if ($reverseId !== null && (int)($document['iddocumento_revertido'] ?? 0) !== $reverseId) {
+            return ServiceResponse::error('El UUID corresponde a otro movimiento.', 409);
+        }
+        return ServiceResponse::success($this->detail($document));
     }
 
     private function failure(Throwable $e): ServiceResponse
@@ -312,6 +333,25 @@ class Srv_movimientosService
         }
     }
 
+    private function validateOrder(int $id, string $type): int
+    {
+        $order = $this->model->lockOrder($id);
+        if (!$order) {
+            $this->invalid('idorden', 'Orden no encontrada.');
+        }
+        if ((int)$order['materiales_historicos'] === 1) {
+            $this->invalid('idorden', 'La orden histórica conserva su captura manual de materiales.');
+        }
+        $allowed = [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR];
+        if ($type === 'devolucion_ot') {
+            $allowed = [...$allowed, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA, Srv_estatusEnum::CANCELADA];
+        }
+        if (!in_array(Srv_estatusEnum::tryFrom($order['estatus']), $allowed, true)) {
+            throw new Exception('El movimiento no está permitido en el estatus actual de la OT.', 409);
+        }
+        return (int)$order['plantaid'];
+    }
+
     private function validateHeader(array $header, array $warehouses): void
     {
         foreach ($warehouses as $id => $warehouse) {
@@ -329,7 +369,7 @@ class Srv_movimientosService
                 $this->invalid('idcentro', 'El centro debe pertenecer a la misma planta.');
             }
         }
-        if (($type === 'salida_centro_consumo' || isset($header['idtecnico']))
+        if ((in_array($type, ['salida_centro_consumo', 'salida_ot'], true) || isset($header['idtecnico']))
             && !$this->model->activeReceiver((int)($header['idtecnico'] ?? 0))) {
             $this->invalid('idtecnico', 'El usuario que recibe debe estar activo.');
         }
@@ -348,9 +388,8 @@ class Srv_movimientosService
         }
     }
 
-    private function calculateLine(array $header, array $line, array $supply, array $stock): array
+    private function prepareLine(array $line, array $supply): array
     {
-        $warehouse = (int)$header['idalmacen'];
         $id = (int)$line['idinsumo'];
         $unit = (int)$line['idunidad_capturada'];
         $baseId = (int)$supply['idunidad'];
@@ -376,6 +415,15 @@ class Srv_movimientosService
         if (bccomp($quantity, '0', 4) <= 0 || bccomp($quantity, '9999999999.9999', 4) > 0) {
             $this->invalid('cantidad_capturada', 'Cantidad base fuera del rango permitido.');
         }
+        return ['cantidad_base' => $quantity, 'factor_usado' => $factor] + $line;
+    }
+
+    private function calculateLine(array $header, array $line, array $supply, array $stock): array
+    {
+        $warehouse = (int)$header['idalmacen'];
+        $id = (int)$line['idinsumo'];
+        $quantity = $line['cantidad_base'];
+        $factor = $line['factor_usado'];
         $type = $header['tipo'];
         $previous = $this->average($stock['valor_total'], $stock['cantidad']);
         $empty = bccomp($stock['cantidad'], '0', 4) === 0;
@@ -389,6 +437,8 @@ class Srv_movimientosService
             }
             $cost = $this->round(bcdiv($line['costo_capturado'], $factor, 5), 4);
             $amount = $this->round(bcmul($line['cantidad_capturada'], $line['costo_capturado'], 8), 2);
+        } elseif ($type === 'devolucion_ot') {
+            [$cost, $amount] = $this->returnCost($header, $line);
         } elseif ($type === 'ajuste_positivo') {
             $cost = $previous;
             $amount = $this->round(bcdiv(bcmul($quantity, $stock['valor_total'], 6), $stock['cantidad'], 3), 2);
@@ -405,7 +455,8 @@ class Srv_movimientosService
         $movement = $this->balance([
             'idalmacen' => $warehouse, 'idinsumo' => $id, 'tipo' => $type === 'traspaso' ? 'traspaso_salida' : $type,
             'cantidad_base' => $quantity, 'importe' => $amount, 'costo_unitario_base' => $cost,
-            'cantidad_capturada' => $line['cantidad_capturada'], 'idunidad_capturada' => $unit,
+            'cantidad_capturada' => $line['cantidad_capturada'], 'idunidad_capturada' => (int)$line['idunidad_capturada'],
+            'idlinea_origen' => $line['idlinea_origen'] ?? null,
             'factor_usado' => $factor, 'umbral_variacion_pct' => null, 'alerta_variacion_confirmada' => 0,
         ], $stock);
         if ($captured) {
@@ -422,6 +473,30 @@ class Srv_movimientosService
             $movement['alerta_variacion_confirmada'] = (int)$exceeded;
         }
         return $movement;
+    }
+
+    private function returnCost(array $header, array $line): array
+    {
+        // La OT permanece bloqueada desde antes del folio. La primera lectura
+        // consistente de esta transacción ocurre después de obtener ese bloqueo.
+        $origin = $this->model->returnOrigin((int)$line['idlinea_origen'], (int)$header['idorden'],
+            (int)$header['idalmacen'], (int)$line['idinsumo']);
+        if (!$origin) {
+            $this->invalid('idlinea_origen', 'Selecciona una salida de la misma OT, almacén e insumo.');
+        }
+        $pending = bcsub(bcsub('0', $origin['cantidad_base'], 4), $origin['cantidad_devuelta'], 4);
+        $quantity = $line['cantidad_base'];
+        if (bccomp($quantity, $pending, 4) > 0) {
+            $this->invalid('cantidad_capturada', 'La cantidad supera lo pendiente de devolver.');
+        }
+        $remaining = bcsub(bcsub('0', $origin['importe'], 2), $origin['importe_devuelto'], 2);
+        $cost = $origin['costo_unitario_base'];
+        $amount = bccomp($quantity, $pending, 4) === 0 ? $remaining
+            : $this->round(bcmul($quantity, $cost, 8), 2);
+        if (bccomp($amount, $remaining, 2) > 0) {
+            $amount = $remaining;
+        }
+        return [$cost, $amount];
     }
 
     private function balance(array $line, array $stock): array

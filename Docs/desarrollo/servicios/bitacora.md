@@ -8,6 +8,13 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 11:12 (America/Mexico_City) · A backend · MVP6 4a: movimientos de OT
+- Modificados `Srv_movimientosService`, `Srv_movimientoModel`, `MovimientoRequest`, `test_almacen_movimientos.php`, README (D77/D78) y contrato API. Ruta POST y permiso w existentes.
+- Salidas y devoluciones por OT con bloqueo FOR UPDATE → folio → catálogos → existencias; saldo por devolver consultado en la misma transacción. Se validan planta, estatus, OT histórica, técnico y línea de origen. Reversos de OT rechazados.
+- Reutilizado costeo de salida; devolución sin alerta al costo original, half-up limitado al importe pendiente y saldo exacto final. Pruebas de 3 piezas por 0.02 y 5 por 0.03, incluso con parciales que agotan el importe.
+- Lint de cuatro PHP y git diff --check correctos. Suites sin fallos ni BD: movimientos 208, almacén catálogos 227, enums 241, costos 6 casos, catálogos 336, evidencias 145, integración 165, agenda 470, bandeja 300, ejecución externa 104, proveedores 18.
+- Pendiente 4b y validación de concurrencia real en MySQL/HTTP; pruebas de orden y saldo con dobles. Sin migraciones, cambios en archivos compartidos ni commit.
+
 ## 2026-12-21 10:51 (America/Mexico_City) · A backend · MVP6 3b: cursor y rutas
 - Movimientos por cursor de fecha/iddocumento y kárdex por idlinea; limit=50 (máx. 500), next_cursor nulo al final, total solo con con_total=1. Actualizados modelo, servicio, Request, contrato y ambas suites.
 - DDL srv_010 revisado: índice de kárdex cubierto y documentos con índices por almacén/fecha y destino/fecha; falta índice global de documentos por created_at/iddocumento. Migración intacta.

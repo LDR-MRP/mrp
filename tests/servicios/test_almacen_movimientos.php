@@ -2,7 +2,7 @@
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 $root = dirname(__DIR__, 2);
-foreach (['AuditAction', 'LogLevel'] as $file) {
+foreach (['AuditAction', 'LogLevel', 'Srv_estatusEnum'] as $file) {
     require_once "$root/Enums/$file.php";
 }
 foreach (['Auditable', 'ServiceResponse', 'Requests', 'ApiResponser'] as $file) {
@@ -71,6 +71,7 @@ class MovementMemory extends Srv_movimientoModel
     public bool $missUuidOnce = false;
     public array $stockRows = [];
     public array $receivedFilters = [];
+    public array $orders = [];
     public array $catalogs = [
         'almacen' => [1 => ['plantaid' => 1], 2 => ['plantaid' => 1], 3 => ['plantaid' => 2], 4 => ['plantaid' => 1, 'estado' => 1]],
         'insumo' => [1 => ['idunidad' => 1, 'variacion_pct' => null], 2 => ['idunidad' => 2, 'variacion_pct' => '20.00'], 3 => ['idunidad' => 1, 'estado' => 1]],
@@ -90,10 +91,46 @@ class MovementMemory extends Srv_movimientoModel
     }
     public function catalog(string $name, int $id, bool $lock = false): array|false
     {
+        if ($lock && str_starts_with($this->db->events[0] ?? '', 'ot:')) {
+            $this->writeEvent("catalog:$name:$id");
+        }
         $row = $this->catalogs[$name][$id] ?? false;
         return !$row ? false : $row + ['estado' => 2];
     }
-    public function activeReceiver(int $id): bool { return $id === 2; }
+    public function activeReceiver(int $id): bool
+    {
+        if (str_starts_with($this->db->events[0] ?? '', 'ot:')) {
+            $this->writeEvent("catalog:tecnico:$id");
+        }
+        return $id === 2;
+    }
+    public function lockOrder(int $id): array|false
+    {
+        $this->writeEvent("ot:$id");
+        return $this->orders[$id] ?? false;
+    }
+    public function returnOrigin(int $line, int $order, int $warehouse, int $supply): array|false
+    {
+        $this->writeEvent("saldo:$line");
+        if ($this->db->events[0] !== "ot:$order") {
+            throw new LogicException('Consulta de saldo sin bloqueo previo de la OT.');
+        }
+        $origin = $this->db->lines[$line] ?? false;
+        if (!$origin || $origin['tipo'] !== 'salida_ot' || $origin['idalmacen'] !== $warehouse
+            || $origin['idinsumo'] !== $supply || (int)($this->db->documents[$origin['iddocumento']]['idorden'] ?? 0) !== $order
+            || $this->db->documents[$origin['iddocumento']]['tipo'] !== 'salida_ot') {
+            return false;
+        }
+        $quantity = '0.0000';
+        $amount = '0.00';
+        foreach ($this->db->lines as $returned) {
+            if ($returned['tipo'] === 'devolucion_ot' && (int)($returned['idlinea_origen'] ?? 0) === $line) {
+                $quantity = bcadd($quantity, $returned['cantidad_base'], 4);
+                $amount = bcadd($amount, $returned['importe'], 2);
+            }
+        }
+        return $origin + ['cantidad_devuelta' => $quantity, 'importe_devuelto' => $amount];
+    }
     public function conversion(int $supply, int $unit): array|false
     {
         return $unit === 3 ? ['factor' => '3.785411', 'estado' => 2] : false;
@@ -174,7 +211,7 @@ class MovementMemory extends Srv_movimientoModel
             throw $error;
         }
         $id = count($this->db->documents) + 1;
-        $row = array_intersect_key($row, array_flip(['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']));
+        $row = array_intersect_key($row, array_flip(['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idorden', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']));
         $this->db->documents[$id] = ['iddocumento' => $id, 'created_at' => '2026-12-21 10:00:00'] + $row;
         return $id;
     }
@@ -357,11 +394,116 @@ try {
     }
     $threshold = $store(payload('compra', [line(2, '2', '4', 2)], ['proveedor' => 'Prueba']));
     check($threshold->code === 201 && $threshold->data['lineas'][0]['umbral_variacion_pct'] === '20.00', 'Umbral específico del insumo');
-    $otId = count($db->documents) + 1;
-    $db->documents[$otId] = ['iddocumento' => $otId, 'serie' => 'S', 'tipo' => 'salida_ot', 'operacion_uuid' => uuid(), 'created_at' => '2026-12-21 10:00:00'];
-    check($reverse($otId)->code === 409, 'Reverso de salida OT reservado al bloque 4');
-    $db->documents[$otId]['tipo'] = 'devolucion_ot';
-    check($reverse($otId)->code === 409, 'Reverso de devolución OT reservado al bloque 4');
+    // Movimientos de OT con existencias independientes de las pruebas anteriores.
+    $otDb = new MovementPDO();
+    $otModel = new MovementMemory($otDb);
+    $otService = new Srv_movimientosService($otModel);
+    $otStore = static fn(array $data) => $otService->store($user, new MovimientoRequest($data));
+    $otReverse = static fn(int $id) => $otService->reverse($user, $id, new ReversoRequest(['operacion_uuid' => uuid(), 'motivo_texto' => 'Corrección']));
+    $order = ['plantaid' => 1, 'estatus' => Srv_estatusEnum::AUTORIZADA->value, 'materiales_historicos' => 0];
+    $otModel->orders = [1 => $order, 2 => ['materiales_historicos' => 1] + $order,
+        3 => ['plantaid' => 2] + $order, 4 => $order];
+    $otDb->stock['1:1'] = ['cantidad' => '3.0000', 'valor_total' => '1.00'];
+    $outHeader = ['idorden' => 1, 'idtecnico' => 2];
+    $otOut = $otStore(payload('salida_ot', [line(1, '3')], $outHeader));
+    check($otOut->code === 201 && $otOut->data['serie'] === 'S' && $otOut->data['idorden'] === 1, 'Salida OT vinculada a la orden');
+    $original = $otOut->data['lineas'][0];
+    check($original['cantidad_base'] === '-3.0000' && $original['costo_unitario_base'] === '0.3333' && $original['importe'] === '-1.00', 'Salida OT usa promedio y toma valor restante exacto');
+    check(array_slice($otDb->events, 0, 7) === ['ot:1', 'folio', 'catalog:almacen:1', 'catalog:insumo:1', 'catalog:tecnico:2', 'catalog:unidad:1', 'lock:1:1'], 'Bloqueos de salida OT: orden, folio, catálogos y existencia');
+    check($otReverse($otOut->data['iddocumento'])->code === 409, 'Salida OT no admite reverso');
+    check($otService->reverse($user, $otOut->data['iddocumento'], new ReversoRequest([
+        'operacion_uuid' => $otOut->data['operacion_uuid'], 'motivo_texto' => 'Corrección',
+    ]))->code === 409, 'Reusar el UUID de salida OT tampoco admite reverso');
+    $otPurchase = $otStore(payload('compra', [line(1, '1', '10')], ['proveedor' => 'Prueba']));
+    check($otPurchase->code === 201, 'Compra posterior cambia el promedio');
+    $returnLine = static fn(string $quantity, int $origin, int $supply = 1, int $unit = 1) =>
+        line($supply, $quantity, null, $unit) + ['idlinea_origen' => $origin];
+    $returnHeader = ['idorden' => 1];
+    $returnPayload = payload('devolucion_ot', [$returnLine('1', $original['idlinea'])], $returnHeader);
+    $partial = $otStore($returnPayload);
+    check($partial->code === 201 && $partial->data['serie'] === 'E' && $partial->data['idorden'] === 1, 'Devolución OT parcial registrada');
+    check($partial->data['lineas'][0]['importe'] === '0.33' && $partial->data['lineas'][0]['costo_unitario_base'] === '0.3333', 'Devolución parcial usa costo de salida con half-up');
+    check($partial->data['lineas'][0]['idlinea_origen'] === $original['idlinea'], 'Persiste vínculo a la salida');
+    check($partial->data['lineas'][0]['umbral_variacion_pct'] === null && $partial->data['lineas'][0]['alerta_variacion_confirmada'] === 0, 'Devolución no genera alerta pese al cambio de promedio');
+    check(array_slice($otDb->events, 0, 7) === ['ot:1', 'folio', 'catalog:almacen:1', 'catalog:insumo:1', 'catalog:unidad:1', 'lock:1:1', 'saldo:' . $original['idlinea']], 'Consulta de saldo dentro de la transacción, después del bloqueo de OT y existencias');
+    check($otStore($returnPayload)->code === 200, 'Devolución idempotente');
+    check($otReverse($partial->data['iddocumento'])->code === 409, 'Devolución OT no admite reverso');
+    $beforeOt = [$otDb->stock, $otDb->documents, $otDb->lines, $otDb->counters, $otDb->audit];
+    check($otStore(payload('devolucion_ot', [$returnLine('2.0001', $original['idlinea'])], $returnHeader))->code === 422, 'Segunda devolución consulta el saldo actualizado y rechaza exceso');
+    check($beforeOt === [$otDb->stock, $otDb->documents, $otDb->lines, $otDb->counters, $otDb->audit], 'Exceso revierte toda la transacción');
+    $second = $otStore(payload('devolucion_ot', [$returnLine('1', $original['idlinea'])], $returnHeader));
+    $total = $otStore(payload('devolucion_ot', [$returnLine('1', $original['idlinea'])], $returnHeader));
+    check($second->code === 201 && $second->data['lineas'][0]['importe'] === '0.33', 'Segunda parcial al costo original');
+    check($total->code === 201 && $total->data['lineas'][0]['importe'] === '0.34', 'Devolución final toma el importe restante exacto');
+    check($otDb->stock['1:1'] === ['cantidad' => '4.0000', 'valor_total' => '11.00'], 'Devolución total conserva cantidad y valor');
+    check($otStore(payload('devolucion_ot', [$returnLine('0.0001', $original['idlinea'])], $returnHeader))->code === 422, 'Salida totalmente devuelta');
+
+    // Importes pequeños: el acumulado nunca excede la salida y el último ajuste es exacto.
+    foreach ([[3, '0.02', ['0.01', '0.01', '0.00']], [5, '0.03', ['0.01', '0.01', '0.01', '0.00', '0.00']]] as [$pieces, $value, $expected]) {
+        $otDb->stock['1:2'] = ['cantidad' => (string)$pieces, 'valor_total' => $value];
+        $small = $otStore(payload('salida_ot', [line(2, (string)$pieces, null, 2)], $outHeader));
+        check($small->code === 201 && $small->data['lineas'][0]['importe'] === '-' . $value, 'Salida de piezas con importe pequeño');
+        $smallLine = $small->data['lineas'][0]['idlinea'];
+        $accumulated = '0.00';
+        foreach ($expected as $amount) {
+            $returned = $otStore(payload('devolucion_ot', [$returnLine('1', $smallLine, 2, 2)], $returnHeader));
+            check($returned->code === 201 && $returned->data['lineas'][0]['importe'] === $amount, 'Parcial half-up limitada al importe pendiente');
+            $accumulated = bcadd($accumulated, $amount, 2);
+            check(bccomp($accumulated, $value, 2) <= 0, 'El acumulado nunca supera el importe de salida');
+        }
+        check($accumulated === $value && $otDb->stock['1:2'] === ['cantidad' => bcadd((string)$pieces, '0', 4), 'valor_total' => $value], 'Importe y cantidad exactos al devolver todas las piezas');
+    }
+
+    $otDb->stock['1:1'] = ['cantidad' => '30.0000', 'valor_total' => '30.00'];
+    $source = $otStore(payload('salida_ot', [line(1, '6')], $outHeader));
+    $sourceLine = $source->data['lineas'][0]['idlinea'];
+    $allowedOut = [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR];
+    $allowedReturn = [...$allowedOut, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA, Srv_estatusEnum::CANCELADA];
+    foreach (Srv_estatusEnum::cases() as $status) {
+        $otModel->orders[1]['estatus'] = $status->value;
+        $out = $otStore(payload('salida_ot', [line(1, '1')], $outHeader));
+        check($out->code === (in_array($status, $allowedOut, true) ? 201 : 409), 'Salida OT en ' . $status->value);
+        $returned = $otStore(payload('devolucion_ot', [$returnLine('1', $sourceLine)], $returnHeader));
+        check($returned->code === (in_array($status, $allowedReturn, true) ? 201 : 409), 'Devolución OT en ' . $status->value);
+    }
+    $otModel->orders[1]['estatus'] = Srv_estatusEnum::AUTORIZADA->value;
+    $source = $otStore(payload('salida_ot', [line(1, '2')], $outHeader));
+    $sourceLine = $source->data['lineas'][0]['idlinea'];
+    $invalidOt = [
+        payload('salida_ot', [line(1, '1')], ['idorden' => 1]),
+        payload('salida_ot', [line(1, '1')], ['idorden' => 1, 'idtecnico' => 3]),
+        payload('salida_ot', [line(1, '1')], ['idorden' => 999, 'idtecnico' => 2]),
+        payload('salida_ot', [line(1, '1')], ['idorden' => 2, 'idtecnico' => 2]),
+        payload('salida_ot', [line(1, '1')], ['idorden' => 3, 'idtecnico' => 2]),
+        payload('devolucion_ot', [$returnLine('1', $sourceLine)], ['idorden' => 2]),
+        payload('devolucion_ot', [$returnLine('1', $sourceLine)], ['idorden' => 3]),
+        payload('devolucion_ot', [$returnLine('1', $sourceLine)], ['idorden' => 4]),
+        payload('devolucion_ot', [$returnLine('1', $sourceLine)], ['idalmacen' => 2] + $returnHeader),
+        payload('devolucion_ot', [$returnLine('1', $sourceLine, 2, 2)], $returnHeader),
+        payload('devolucion_ot', [$returnLine('1', $otPurchase->data['lineas'][0]['idlinea'])], $returnHeader),
+        payload('devolucion_ot', [line(1, '1')], $returnHeader),
+        payload('devolucion_ot', [$returnLine('1', $sourceLine), $returnLine('1', $sourceLine)], $returnHeader),
+        payload('compra', [line(1, '1', '1')], ['idorden' => 1, 'proveedor' => 'Prueba']),
+    ];
+    foreach ($invalidOt as $index => $data) {
+        check($otStore($data)->code === 422, "Validación de movimiento OT $index");
+    }
+    $otherSource = $otStore(payload('salida_ot', [line(1, '1')], $outHeader));
+    $multiple = $otStore(payload('devolucion_ot', [
+        $returnLine('1', $sourceLine), $returnLine('1', $otherSource->data['lineas'][0]['idlinea']),
+    ], $returnHeader));
+    check($multiple->code === 201 && count($multiple->data['lineas']) === 2, 'Devolución de distintas salidas del mismo insumo en un vale');
+    check(bcsub($multiple->data['lineas'][1]['existencia_resultante'], $multiple->data['lineas'][0]['existencia_resultante'], 4) === '1.0000'
+        && $otDb->stock['1:1']['cantidad'] === $multiple->data['lineas'][1]['existencia_resultante'], 'Saldos acumulados entre líneas del mismo insumo');
+    check($otService->store(['id' => 1, 'permissions' => ['r']], new MovimientoRequest($returnPayload))->code === 403, 'Movimiento OT exige permiso w de almacén');
+
+    $sql->queries = [];
+    $sql->lockOrder(7);
+    check(str_contains($sql->queries[0][0], 'srv_tra_ordenes') && str_contains($sql->queries[0][0], 'FOR UPDATE') && $sql->queries[0][1] === [7], 'SQL bloquea la misma fila de OT que el flujo');
+    $sql->returnOrigin(5, 7, 1, 2);
+    check(str_contains($sql->queries[1][0], "d.tipo = 'salida_ot'") && str_contains($sql->queries[1][0], "r.tipo = 'devolucion_ot'")
+        && str_contains($sql->queries[1][0], 'SUM(r.cantidad_base)') && str_contains($sql->queries[1][0], 'SUM(r.importe)')
+        && $sql->queries[1][1] === [5, 7, 1, 2], 'SQL agrega las devoluciones por línea de origen y exige la misma OT, almacén e insumo');
     $unauthorized = ['id' => 1, 'permissions' => []];
     check($service->store($unauthorized, new MovimientoRequest($purchase))->code === 403, 'Permiso de registrar incluso para reintento');
     check($service->reverse($unauthorized, 1, new ReversoRequest(['operacion_uuid' => uuid()]))->code === 403, 'Permiso de revertir');

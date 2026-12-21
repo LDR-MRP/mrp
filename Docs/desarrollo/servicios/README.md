@@ -80,6 +80,8 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D74 | Almacén y estados de la OT. Salidas en autorizada, en_proceso y adicional_por_autorizar; devoluciones también en en_calidad, liberada y cancelada, al costo de su salida; sin reversa automática al cancelar; cierre con consumo registrado o confirmación de consumo cero; consumo real por OT + insumo. |
 | D75 | Costeo y alerta de variación. Existencia por almacén con cantidad y valor total (promedio = valor ÷ cantidad); la salida que deja cero se lleva el valor restante; devolución a proveedor al promedio actual. % general de variación en srv_cat_parametros (10 %, P-19); la alerta no bloquea, pide confirmación y queda marcada. |
 | D76 | API de almacén: las seis rutas de status usan POST con permiso d, como Catálogos y Tarifas. Las altas POST requieren w. |
+| D77 | Las OT históricas (materiales_historicos = 1) no admiten salidas ni devoluciones del almacén y conservan su captura manual. |
+| D78 | Los vales de OT no se revierten. Una salida equivocada se corrige con una devolución de OT. Las devoluciones parciales usan half-up al costo de la salida, limitadas al importe pendiente; la devolución total pendiente toma el importe restante exacto. |
 
 ### MVP4 — planificación de los bloques siguientes
 

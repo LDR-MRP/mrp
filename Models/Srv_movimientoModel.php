@@ -23,6 +23,29 @@ class Srv_movimientoModel extends Mysql
         return (bool)$this->select('SELECT idusuario FROM usuarios WHERE idusuario = ? AND status = 1 LIMIT 1 FOR SHARE', [$id]);
     }
 
+    public function lockOrder(int $id): array|false
+    {
+        return $this->select('SELECT idorden, plantaid, estatus, materiales_historicos FROM srv_tra_ordenes WHERE idorden = ? AND estado != 0 LIMIT 1 FOR UPDATE', [$id]);
+    }
+
+    // Consultar después de bloquear la OT, dentro de la misma transacción.
+    public function returnOrigin(int $line, int $order, int $warehouse, int $supply): array|false
+    {
+        return $this->select(
+            "SELECT l.cantidad_base, l.costo_unitario_base, l.importe,
+                    COALESCE(SUM(r.cantidad_base), 0) AS cantidad_devuelta,
+                    COALESCE(SUM(r.importe), 0) AS importe_devuelto
+             FROM srv_tra_alm_lineas l
+             JOIN srv_tra_alm_documentos d ON d.iddocumento = l.iddocumento
+             LEFT JOIN srv_tra_alm_lineas r ON r.idlinea_origen = l.idlinea AND r.tipo = 'devolucion_ot'
+             WHERE l.idlinea = ? AND d.idorden = ? AND l.idalmacen = ? AND l.idinsumo = ?
+               AND d.tipo = 'salida_ot' AND l.tipo = 'salida_ot'
+             GROUP BY l.idlinea, l.cantidad_base, l.costo_unitario_base, l.importe
+             LIMIT 1",
+            [$line, $order, $warehouse, $supply]
+        );
+    }
+
     public function conversion(int $supply, int $unit): array|false
     {
         return $this->select('SELECT factor, estado FROM srv_cat_insumo_conversiones WHERE idinsumo = ? AND idunidad = ? LIMIT 1 FOR SHARE', [$supply, $unit]);
@@ -172,7 +195,7 @@ class Srv_movimientoModel extends Mysql
 
     public function createDocument(array $row): int
     {
-        return $this->insertRow('srv_tra_alm_documentos', $row, ['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']);
+        return $this->insertRow('srv_tra_alm_documentos', $row, ['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idorden', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']);
     }
 
     public function createLine(int $document, array $row): int

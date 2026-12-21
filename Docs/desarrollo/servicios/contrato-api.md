@@ -171,9 +171,9 @@ Base `{base_url}/api/v1/service-inventory`, con `AuthMiddleware` y permisos `SRV
 | Método | Ruta | Permiso | Entrada y respuesta |
 | --- | --- | --- | --- |
 | GET | `/movements` | r | Filtros opcionales `idalmacen` (origen o destino), `idinsumo`, `tipo` (tipo del vale o `reverso`), `fecha_desde`, `fecha_hasta` (inclusivas, YYYY-MM-DD), `limit`, `cursor` (iddocumento), `con_total`. Devuelve encabezados paginados. |
-| POST | `/movements` | w | `operacion_uuid`, `tipo`, `idalmacen`, `lineas[]`; cada línea con `idinsumo`, `idunidad_capturada`, `cantidad_capturada` y `costo_capturado` cuando corresponda. Según el tipo: `idalmacen_destino`, `idcentro`, `idtecnico`, `proveedor`, `referencia`, `idmotivo`, `motivo_texto`, `confirmar_variacion`. Devuelve el vale completo (201 o 200 por reintento). |
+| POST | `/movements` | w | `operacion_uuid`, `tipo`, `idalmacen`, `lineas[]`; cada línea con `idinsumo`, `idunidad_capturada`, `cantidad_capturada` y `costo_capturado` cuando corresponda. Según el tipo: `idalmacen_destino`, `idorden` (obligatorio en `salida_ot` y `devolucion_ot`), `idcentro`, `idtecnico` (obligatorio en `salida_ot` y `salida_centro_consumo`), `proveedor`, `referencia`, `idmotivo`, `motivo_texto`, `confirmar_variacion`. Cada línea de `devolucion_ot` requiere `idlinea_origen` de una salida de la misma OT, almacén e insumo. Devuelve el vale completo (201 o 200 por reintento). |
 | GET | `/movements/{id}` | r | Encabezado y `lineas` con valores y saldos históricos. |
-| POST | `/movements/{id}/reverse` | u | `operacion_uuid` y `motivo_texto` obligatorios. Devuelve el vale de serie R (201 o 200 por reintento). |
+| POST | `/movements/{id}/reverse` | u | `operacion_uuid` y `motivo_texto` obligatorios. Devuelve el vale de serie R (201 o 200 por reintento). Los vales de OT devuelven 409. |
 | GET | `/stock` | r | `idalmacen` obligatorio. Devuelve las existencias y los insumos con niveles activos del almacén, con cantidad, valor_total, promedio, mínimo, punto_reorden, máximo y semáforo. |
 | GET | `/kardex` | r | `idalmacen`, `idinsumo` obligatorios; `limit`, `cursor` (idlinea), `con_total` opcionales. Devuelve líneas paginadas con folio, serie, fecha y saldos históricos. |
 

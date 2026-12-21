@@ -6,11 +6,11 @@ class MovimientoRequest extends ReversoRequest
     public const SERIES = [
         'inventario_inicial' => 'E', 'compra' => 'E', 'ajuste_positivo' => 'A',
         'ajuste_negativo' => 'A', 'traspaso' => 'T', 'salida_centro_consumo' => 'S',
-        'devolucion_proveedor' => 'S',
+        'devolucion_proveedor' => 'S', 'salida_ot' => 'S', 'devolucion_ot' => 'E',
     ];
 
     protected array $fields = ['operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino',
-        'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto',
+        'idorden', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto',
         'confirmar_variacion', 'lineas'];
 
     public function rules(): void
@@ -27,7 +27,12 @@ class MovimientoRequest extends ReversoRequest
                 $this->integer($this->input($key), $key);
             }
         }
-        if ($type === 'salida_centro_consumo' && $this->input('idtecnico') === null) {
+        if (in_array($type, ['salida_ot', 'devolucion_ot'], true)) {
+            $this->integer($this->input('idorden'), 'idorden');
+        } elseif ($this->input('idorden') !== null) {
+            $this->addError('idorden', 'La orden corresponde únicamente a movimientos de OT.');
+        }
+        if (in_array($type, ['salida_centro_consumo', 'salida_ot'], true) && $this->input('idtecnico') === null) {
             $this->addError('idtecnico', 'Selecciona el técnico que recibe.');
         }
         $this->optionalText('proveedor', 255);
@@ -49,9 +54,14 @@ class MovimientoRequest extends ReversoRequest
             foreach (['idinsumo', 'idunidad_capturada'] as $key) {
                 $this->integer($line[$key] ?? null, "lineas.$i.$key");
             }
-            $id = $line['idinsumo'] ?? null;
+            $uniqueField = $type === 'devolucion_ot' ? 'idlinea_origen' : 'idinsumo';
+            if ($type === 'devolucion_ot') {
+                $this->integer($line['idlinea_origen'] ?? null, "lineas.$i.idlinea_origen");
+            }
+            $id = $line[$uniqueField] ?? null;
             if (is_scalar($id) && isset($seen[(int)$id])) {
-                $this->addError("lineas.$i.idinsumo", 'El insumo está repetido en el vale.');
+                $this->addError("lineas.$i.$uniqueField", $type === 'devolucion_ot'
+                    ? 'La línea de origen está repetida en el vale.' : 'El insumo está repetido en el vale.');
             }
             if (is_scalar($id)) {
                 $seen[(int)$id] = true;
@@ -70,6 +80,9 @@ class MovimientoRequest extends ReversoRequest
             $lines[$i] = array_intersect_key($this->data, array_flip([
                 'idinsumo', 'idunidad_capturada', 'cantidad_capturada', 'costo_capturado',
             ]));
+            if ($type === 'devolucion_ot') {
+                $lines[$i]['idlinea_origen'] = $line['idlinea_origen'] ?? null;
+            }
             $this->data = $header;
         }
         $this->data['lineas'] = $lines;
