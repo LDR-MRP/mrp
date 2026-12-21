@@ -477,8 +477,7 @@ class Srv_movimientosService
 
     private function returnCost(array $header, array $line): array
     {
-        // La OT permanece bloqueada desde antes del folio. La primera lectura
-        // consistente de esta transacción ocurre después de obtener ese bloqueo.
+        // La OT permanece bloqueada desde antes del folio; FOR SHARE lee el saldo vigente.
         $origin = $this->model->returnOrigin((int)$line['idlinea_origen'], (int)$header['idorden'],
             (int)$header['idalmacen'], (int)$line['idinsumo']);
         if (!$origin) {

@@ -64,6 +64,13 @@ class Srv_ordenesController
         });
     }
 
+    public function consumption(int $id)
+    {
+        return $this->respond(function () use ($id) {
+            return $this->orders()->consumption($id, $this->request['auth_user']);
+        });
+    }
+
     public function store()
     {
         return $this->respond(

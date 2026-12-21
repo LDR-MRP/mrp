@@ -114,6 +114,14 @@ class Srv_ordenModel extends Mysql
         );
     }
 
+    public function confirmZeroConsumption(int $id, int $userId): bool
+    {
+        return (bool)$this->update(
+            "UPDATE {$this->table} SET consumo_cero_por = ?, consumo_cero_fecha = NOW() WHERE idorden = ?",
+            [$userId, $id]
+        );
+    }
+
     /** Sin config_servicio: el JSON solo se lee en get() y getForUpdate(). */
     public function list(array $filters = []): array
     {

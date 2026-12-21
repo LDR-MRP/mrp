@@ -41,7 +41,7 @@ class Srv_movimientoModel extends Mysql
              WHERE l.idlinea = ? AND d.idorden = ? AND l.idalmacen = ? AND l.idinsumo = ?
                AND d.tipo = 'salida_ot' AND l.tipo = 'salida_ot'
              GROUP BY l.idlinea, l.cantidad_base, l.costo_unitario_base, l.importe
-             LIMIT 1",
+             LIMIT 1 FOR SHARE",
             [$line, $order, $warehouse, $supply]
         );
     }

@@ -106,9 +106,13 @@ abstract class BaseOrdenRequest extends \Requests
 
     protected function estimate(array $row, string $path, bool $material = false): void
     {
-        $this->text($row, 'descripcion', $path . '.descripcion', true);
+        $catalogMaterial = $material && isset($row['idinsumo']);
+        $this->text($row, 'descripcion', $path . '.descripcion', !$catalogMaterial);
         if ($material) {
-            $this->text($row, 'unidad', $path . '.unidad', true);
+            $this->text($row, 'unidad', $path . '.unidad', !$catalogMaterial);
+            if ($catalogMaterial) {
+                $this->integer($row['idinsumo'], $path . '.idinsumo');
+            }
         }
         $provider = !$material && ($row['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
         if (!$material) {
@@ -125,6 +129,9 @@ abstract class BaseOrdenRequest extends \Requests
             }
         }
         foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado']) as $key) {
+            if ($catalogMaterial && $key === 'costo_unitario_estimado' && !isset($row[$key])) {
+                continue;
+            }
             $this->number($row[$key] ?? null, $path . '.' . $key);
         }
         $id = $material ? 'idmaterial' : 'idactividad';
