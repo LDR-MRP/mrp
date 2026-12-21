@@ -8,6 +8,18 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 14:47 (America/Mexico_City) · B frontend / A backend · MVP6 5c: ajustes de revisión
+- Detalle y reintento de vale devuelven nombre completo del técnico receptor mediante LEFT JOIN, sin otros datos de usuario. Existencias, detalle y kárdex incluyen decimales de unidad base y, cuando aplica, de captura.
+- Formato compartido es-MX en inventario/index.js: importes y valores con $ y 2 decimales, costos y promedios con $ y 4, cantidades con precisión y clave de su unidad. Aplicado también a vista previa y alerta de variación; payload conserva cadenas originales.
+- Lint de 2 PHP, node --check de 4 JS, 35 comprobaciones JS con dobles y 12 suites autónomas sin fallos; almacén movimientos 218, catálogos 250. Contrato actualizado; git diff --check correcto.
+- Pendiente validación autenticada en navegador y bloque 6. Sin movimientos reales, migraciones ni commit.
+
+## 2026-12-21 14:30 (America/Mexico_City) · B frontend · MVP6 5c: operación de almacén
+- Existencias inicial con selector, indicadores filtrables, semáforo, costo promedio ponderado y enlace al kárdex. Vales con filtros, cursor, detalle y alta de siete tipos sin OT; reverso con motivo. Kárdex con selectores y saldos históricos paginados.
+- JS separados existencias.js, vales.js y kardex.js; utilidades de API y búsqueda de usuarios compartidas. Conversión decimal a cuatro posiciones, UUID conservado y confirmación de variación con promedios. Inserción única de menú SRV_ALMACEN r aprobada por Cristian.
+- Lint de 5 PHP, node --check de 5 JS, HTML generado con dobles (pestañas, IDs y orden de scripts) y 24 comprobaciones JS de tipos, conversiones, UUID, confirmación, reverso y cursores. Las 12 suites autónomas pasan; almacén catálogos 250, movimientos 213.
+- Pendiente validación autenticada en navegador y bloque 6 de consumos OT. Sin operaciones de almacén reales, migraciones ni commit; git diff --check correcto.
+
 ## 2026-12-21 12:57 (America/Mexico_City) · B frontend / A backend · MVP6 5b: ajustes de revisión
 - Srv_almacenModel incorpora nombre del responsable en listado y detalle, sin otros datos de usuario. Configuración muestra nombre en lista, detalle y selector; motivos muestran Aplica a. Contrato actualizado.
 - srv_010 declara SET NAMES utf8mb4 COLLATE utf8mb4_general_ci; habilitación exige mysql --default-character-set=utf8mb4. Verificadas srv_001 a srv_009: todas declaran SET NAMES utf8mb4 antes de cualquier texto SQL acentuado; sin cambios en ellas.

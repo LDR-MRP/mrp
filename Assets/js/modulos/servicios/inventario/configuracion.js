@@ -15,8 +15,7 @@ const SrvInventarioConfiguracion = {
     references: {},
     loadSequence: 0,
     childSequence: 0,
-    userSequence: 0,
-    userTimer: null,
+    cancelUserSearch: null,
     editing: null,
     saving: false,
     init() {
@@ -37,11 +36,11 @@ const SrvInventarioConfiguracion = {
         $('#inv-config-form').on('submit', e => { e.preventDefault(); this.save(); });
         $('#inv-config-modal').on('hide.bs.modal', e => { if (this.saving) e.preventDefault(); });
         $('#inv-config-modal').on('hidden.bs.modal', () => {
-            ++this.userSequence;
-            clearTimeout(this.userTimer);
+            this.cancelUserSearch?.();
+            this.cancelUserSearch = null;
             this.editing = null;
         });
-        this.load();
+        SrvInventario.onTab('configuracion', () => this.load());
     },
     get meta() { return this.sections[this.section]; },
     get record() { return this.rows.find(row => String(row[this.meta.id]) === String(this.selected)); },
@@ -260,27 +259,7 @@ const SrvInventarioConfiguracion = {
         });
         const $status = $('<div>', {class: 'srv-tenue mb-3', role: 'status', 'aria-live': 'polite'});
         $('#inv-config-fields').append($status);
-        $search.on('input', () => {
-            clearTimeout(this.userTimer);
-            const sequence = ++this.userSequence;
-            const query = String($search.val()).trim();
-            if (query.length < 2) { $status.text('Escribe al menos dos caracteres.'); return; }
-            $status.text('Buscando…');
-            this.userTimer = setTimeout(async () => {
-                const data = await SrvInventario.request(`/users?q=${encodeURIComponent(query)}`);
-                if (sequence !== this.userSequence) return;
-                if (!Array.isArray(data)) { $status.text('No se pudo completar la búsqueda.'); return; }
-                const selected = $select.val();
-                const selectedText = $select.find(':selected').text();
-                $select.empty().append($('<option>', {value: ''}).text('Seleccionar'));
-                if (selected && !data.some(user => String(user.id) === selected)) $select.append($('<option>', {value: selected}).text(selectedText));
-                data.forEach(user => {
-                    $select.append($('<option>', {value: user.id}).text(user.nombre));
-                });
-                $select.val(selected || '');
-                $status.text(data.length ? `${data.length} resultado(s)` : 'Sin resultados.');
-            }, 300);
-        });
+        this.cancelUserSearch = SrvInventario.bindUserSearch($search, $select, $status);
     },
     openRecord(row = null) {
         if (!this.can(row ? 'u' : 'w') || (row && this.section === 'reasons') || (!row && this.section === 'parameters')) return;

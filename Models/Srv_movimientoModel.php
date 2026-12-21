@@ -62,26 +62,31 @@ class Srv_movimientoModel extends Mysql
 
     public function byUuid(string $uuid): array|false
     {
-        return $this->select('SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino
+        return $this->select("SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino,
+                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico
             FROM srv_tra_alm_documentos d
             JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
             LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
-            WHERE d.operacion_uuid = ? LIMIT 1', [$uuid]);
+            LEFT JOIN usuarios t ON t.idusuario = d.idtecnico
+            WHERE d.operacion_uuid = ? LIMIT 1", [$uuid]);
     }
 
     public function document(int $id): array|false
     {
-        return $this->select('SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino
+        return $this->select("SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino,
+                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico
             FROM srv_tra_alm_documentos d
             JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
             LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
-            WHERE d.iddocumento = ? LIMIT 1', [$id]);
+            LEFT JOIN usuarios t ON t.idusuario = d.idtecnico
+            WHERE d.iddocumento = ? LIMIT 1", [$id]);
     }
 
     public function lines(int $id): array
     {
         return $this->select_all('SELECT l.*, s.clave, s.descripcion, u.clave AS unidad,
-                   captura.clave AS unidad_capturada, a.nombre AS almacen
+                   captura.clave AS unidad_capturada, u.decimales AS decimales_unidad,
+                   captura.decimales AS decimales_unidad_capturada, a.nombre AS almacen
             FROM srv_tra_alm_lineas l
             JOIN srv_cat_insumos s ON s.idinsumo = l.idinsumo
             JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
@@ -137,7 +142,7 @@ class Srv_movimientoModel extends Mysql
     public function stock(int $warehouse): array
     {
         return $this->select_all('SELECT s.idinsumo, s.clave, s.descripcion, s.estado AS estado_insumo,
-                   s.idunidad, u.clave AS unidad, COALESCE(e.cantidad, 0.0000) AS cantidad,
+                   s.idunidad, u.clave AS unidad, u.decimales AS decimales_unidad, COALESCE(e.cantidad, 0.0000) AS cantidad,
                    COALESCE(e.valor_total, 0.00) AS valor_total, n.minimo, n.punto_reorden, n.maximo
             FROM srv_cat_insumos s
             JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
@@ -161,6 +166,7 @@ class Srv_movimientoModel extends Mysql
         $afterParams = isset($filters['cursor']) ? [(int)$filters['cursor']] : [];
         return $this->page('l.*, d.folio, d.serie, d.tipo AS tipo_documento, d.created_at, d.iddocumento_revertido,
             s.clave, s.descripcion, u.clave AS unidad, captura.clave AS unidad_capturada,
+            u.decimales AS decimales_unidad, captura.decimales AS decimales_unidad_capturada,
             a.nombre AS almacen, origen.nombre AS almacen_origen, destino.nombre AS almacen_destino',
             $from, [$warehouse, $supply], 'l.idlinea DESC', 'idlinea', $filters, $after, $afterParams);
     }
