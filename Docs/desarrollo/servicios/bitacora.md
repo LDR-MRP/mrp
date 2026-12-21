@@ -8,6 +8,24 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 10:51 (America/Mexico_City) · A backend · MVP6 3b: cursor y rutas
+- Movimientos por cursor de fecha/iddocumento y kárdex por idlinea; limit=50 (máx. 500), next_cursor nulo al final, total solo con con_total=1. Actualizados modelo, servicio, Request, contrato y ambas suites.
+- DDL srv_010 revisado: índice de kárdex cubierto y documentos con índices por almacén/fecha y destino/fecha; falta índice global de documentos por created_at/iddocumento. Migración intacta.
+- Aplicado diff previamente aprobado de seis rutas con AuthMiddleware y un import. Lint de seis PHP correcto; movimientos 132 comprobaciones, catálogos 227, sin fallos ni BD. `git diff --check` correcto.
+- Pendiente autoload por Cristian e integración HTTP/MySQL, incluido EXPLAIN del listado global.
+
+## 2026-12-21 10:18 (America/Mexico_City) · A backend · MVP6 correcciones 3a y bloque 3b
+- `Mysql::update()` devuelve booleano; upserts de contador y existencias aceptan cero filas afectadas, con prueba de ambos casos. Técnico obligatorio en salida a centro, motivo obligatorio en reverso y validación de decimales de la unidad capturada. D76 conserva la regla API antes incluida en D70.
+- Creado `Srv_movimientosController` y `ConsultaMovimientoRequest`; modelo y servicio incluyen listados paginados de vales y kárdex, stock con niveles y semáforo, y permisos r/w/u. Contrato API actualizado.
+- Lint de siete PHP correcto; suites movimientos 110 comprobaciones y catálogos 227, sin fallos ni BD; `git diff --check` correcto.
+- Diff de seis rutas con AuthMiddleware y un import en `/tmp/mvp6-bloque-3b-rutas.diff`, verificado con `git apply --check`. Pendiente aprobación de rutas, autoload por Cristian e integración HTTP/MySQL.
+
+## 2026-12-21 10:04 (America/Mexico_City) · A backend · MVP6 bloque 3a
+- Incorporadas D70–D75 de Drive al README; conservada la regla API de D70 del bloque 2c.
+- Creados `Srv_movimientoModel`, `Srv_movimientosService`, `MovimientoRequest`, `ReversoRequest` y `test_almacen_movimientos.php`: vales sin OT, folios, existencias, costeo BCMath, alerta, idempotencia y reverso exacto en transacción.
+- Lint de los cinco PHP correcto en mrp-app; suites movimientos 60 comprobaciones, catálogos 227 y costos 6 casos, sin fallos ni BD; `git diff --check` correcto.
+- Pendiente bloque 3b (API, consultas y aprobación de inserciones en rutas), autoload por Cristian e integración real con MySQL.
+
 ## 2026-12-21 09:44 (America/Mexico_City) · A backend · MVP6 cierre 2c
 - Inserciones de rutas aprobadas por Cristian: 29 endpoints de inventario con `AuthMiddleware`; las seis rutas de status usan POST y permiso d, según D70 y el patrón existente. Núcleo intacto.
 - Suite `test_almacen_catalogos.php`: 227 comprobaciones sin fallos, incluye métodos HTTP, controladores, middleware y permisos. Lint de Routes/api.php y suite correcto; sin BD.

@@ -163,3 +163,20 @@ Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso inde
 - Con ambos permisos, la actividad técnica incluye también `tarifa_hora` (decimal de cuatro cifras como cadena), `idhistorial_tarifa` y `tarifa_asignada_at`. Una asignación anterior sin tarifa conserva los importes manuales y tiene estos campos nulos. Sin SRV_TARIFAS r esas claves se omiten. La OT no incluye salario_neto; agenda y bandeja conservan sus proyecciones sin salarios, tarifas ni costos internos.
 - Las escrituras autorizadas por w/u conservan sus permisos. Si el usuario no tiene SRV_ORDENES r, los importes financieros de sus respuestas se devuelven en null conservando las claves. El cálculo y la persistencia no dependen de sus permisos de consulta.
 - `config_servicio` versiones 1 y 2 se conserva intacto.
+
+### MVP6 — 3b: vales, existencias y kárdex
+
+Base `{base_url}/api/v1/service-inventory`, con `AuthMiddleware` y permisos `SRV_ALMACEN`.
+
+| Método | Ruta | Permiso | Entrada y respuesta |
+| --- | --- | --- | --- |
+| GET | `/movements` | r | Filtros opcionales `idalmacen` (origen o destino), `idinsumo`, `tipo` (tipo del vale o `reverso`), `fecha_desde`, `fecha_hasta` (inclusivas, YYYY-MM-DD), `limit`, `cursor` (iddocumento), `con_total`. Devuelve encabezados paginados. |
+| POST | `/movements` | w | `operacion_uuid`, `tipo`, `idalmacen`, `lineas[]`; cada línea con `idinsumo`, `idunidad_capturada`, `cantidad_capturada` y `costo_capturado` cuando corresponda. Según el tipo: `idalmacen_destino`, `idcentro`, `idtecnico`, `proveedor`, `referencia`, `idmotivo`, `motivo_texto`, `confirmar_variacion`. Devuelve el vale completo (201 o 200 por reintento). |
+| GET | `/movements/{id}` | r | Encabezado y `lineas` con valores y saldos históricos. |
+| POST | `/movements/{id}/reverse` | u | `operacion_uuid` y `motivo_texto` obligatorios. Devuelve el vale de serie R (201 o 200 por reintento). |
+| GET | `/stock` | r | `idalmacen` obligatorio. Devuelve las existencias y los insumos con niveles activos del almacén, con cantidad, valor_total, promedio, mínimo, punto_reorden, máximo y semáforo. |
+| GET | `/kardex` | r | `idalmacen`, `idinsumo` obligatorios; `limit`, `cursor` (idlinea), `con_total` opcionales. Devuelve líneas paginadas con folio, serie, fecha y saldos históricos. |
+
+- Paginación por cursor: `data={items,next_cursor}`, por defecto `limit=50`, máximo 500. La primera página omite `cursor`. Movimientos ordena por `created_at DESC, iddocumento DESC`; la página siguiente envía como cursor el `iddocumento` del último registro recibido y obtiene los anteriores a su fecha e ID. Kárdex ordena por `idlinea DESC` y continúa con las líneas de ID menor al cursor. `next_cursor` es nulo al final. Un cursor de movimiento inexistente devuelve 422. `con_total=1` agrega `total` con el conteo de todos los registros que coinciden con los filtros, independientemente del cursor.
+- Semáforo de existencias: `sin_existencia` si cantidad = 0; `bajo_minimo` si cantidad < mínimo; `sobre_maximo` si cantidad > máximo configurado; `reorden` si cantidad ≤ punto de reorden; `normal` en el intervalo restante; `sin_nivel` si hay existencia y faltan niveles activos. Los niveles sin existencia registrada se muestran con saldo cero.
+- La salida a centro de consumo exige un técnico activo. La cantidad capturada respeta los decimales de la unidad de captura. El reverso exige motivo no vacío. Los vales y saldos se devuelven con sus decimales como cadenas; las operaciones de OT se habilitan en el bloque 4.

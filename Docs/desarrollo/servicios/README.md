@@ -73,7 +73,13 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D67 | Se admite registrar importe y evidencia de factura de proveedor en en_calidad y liberada, con auditoría y sin transición de estatus (implementación en 3b). |
 | D68 | Se restablece en pantalla la solicitud y autorización de adicionales; D41 sigue vigente para materiales generales. |
 | D69 | MVP6: planta inmutable en almacenes y centros de consumo; responsable de almacén con usuario existente y activo (`usuarios.status = 1`). La baja de almacén o insumo requiere saldo cero; la unidad base de un insumo solo cambia sin movimientos, conversiones ni niveles registrados. Los motivos permiten alta, baja y reactivación sin edición. |
-| D70 | API de almacén: las seis rutas de status usan POST con permiso d, como Catálogos y Tarifas. Las altas POST requieren w. |
+| D70 | Todo material sale del almacén con documento. Reemplaza D41 para materiales generales: todo insumo existe en el catálogo y se descuenta del almacén. Las OT anteriores al almacén quedan marcadas como históricas y conservan su captura manual. |
+| D71 | Vale con encabezado y líneas, folio e inmutabilidad. Folio consecutivo sin huecos por planta y serie. Los movimientos no se editan ni se borran: un error se corrige con reverso exacto (si no hay movimientos posteriores) o con ajuste de corrección de captura. Motivo obligatorio en ajustes y devoluciones a proveedor. |
+| D72 | 10 tipos de movimiento. Entradas: inventario inicial, compra, devolución de OT, ajuste positivo y traspaso. Salidas: a OT, a centro de consumo (sin OT), devolución a proveedor, ajuste negativo y traspaso. Motivos por catálogo según la dirección del movimiento. |
+| D73 | Conversiones de unidades por insumo. Se captura en unidad alterna y todo se guarda en la unidad base; el factor se congela en la línea; si la base no admite decimales, la cantidad convertida debe ser entera. |
+| D74 | Almacén y estados de la OT. Salidas en autorizada, en_proceso y adicional_por_autorizar; devoluciones también en en_calidad, liberada y cancelada, al costo de su salida; sin reversa automática al cancelar; cierre con consumo registrado o confirmación de consumo cero; consumo real por OT + insumo. |
+| D75 | Costeo y alerta de variación. Existencia por almacén con cantidad y valor total (promedio = valor ÷ cantidad); la salida que deja cero se lleva el valor restante; devolución a proveedor al promedio actual. % general de variación en srv_cat_parametros (10 %, P-19); la alerta no bloquea, pide confirmación y queda marcada. |
+| D76 | API de almacén: las seis rutas de status usan POST con permiso d, como Catálogos y Tarifas. Las altas POST requieren w. |
 
 ### MVP4 — planificación de los bloques siguientes
 

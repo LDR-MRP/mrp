@@ -1,0 +1,527 @@
+<?php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$root = dirname(__DIR__, 2);
+foreach (['AuditAction', 'LogLevel'] as $file) {
+    require_once "$root/Enums/$file.php";
+}
+foreach (['Auditable', 'ServiceResponse', 'Requests', 'ApiResponser'] as $file) {
+    require_once "$root/Libraries/Core/$file.php";
+}
+foreach (['Srv_ordenes/BaseOrdenRequest', 'Srv_catalogos/BaseCatalogoRequest', 'Srv_inventario/BaseInventarioRequest', 'Srv_inventario/ReversoRequest', 'Srv_inventario/MovimientoRequest', 'Srv_inventario/ConsultaMovimientoRequest'] as $file) {
+    require_once "$root/Requests/$file.php";
+}
+
+use Requests\Srv_inventario\MovimientoRequest;
+use Requests\Srv_inventario\ReversoRequest;
+use Requests\Srv_inventario\ConsultaMovimientoRequest;
+
+const SRV_ALMACEN = 214;
+class Mysql {}
+trait Loggable
+{
+    protected function logMessage(string|Throwable $message, LogLevel $level = LogLevel::ERROR, array $context = []): void {}
+}
+class Srv_permisosService
+{
+    public function can(array $user, string $permission, ?int $module = null): bool
+    {
+        return $module === SRV_ALMACEN && in_array($permission, $user['permissions'], true);
+    }
+}
+require_once "$root/Models/Srv_movimientoModel.php";
+require_once "$root/Services/Srv_movimientosService.php";
+require_once "$root/Controllers/Api/V1/Srv_movimientosController.php";
+
+class MovementControllerFake extends Controllers\Api\V1\Srv_movimientosController
+{
+    public function apiResponse(ServiceResponse $response) { return $response; }
+}
+
+class MovementPDO extends PDO
+{
+    public array $stock = [];
+    public array $documents = [];
+    public array $lines = [];
+    public array $counters = [];
+    public array $audit = [];
+    public array $events = [];
+    private ?array $snapshot = null;
+
+    public function __construct() {}
+    public function beginTransaction(): bool
+    {
+        $this->events = [];
+        $this->snapshot = [$this->stock, $this->documents, $this->lines, $this->counters, $this->audit];
+        return true;
+    }
+    public function inTransaction(): bool { return $this->snapshot !== null; }
+    public function commit(): bool { $this->snapshot = null; return true; }
+    public function rollBack(): bool
+    {
+        [$this->stock, $this->documents, $this->lines, $this->counters, $this->audit] = $this->snapshot;
+        $this->snapshot = null;
+        return true;
+    }
+}
+
+class MovementMemory extends Srv_movimientoModel
+{
+    public bool $failAudit = false;
+    public bool $missUuidOnce = false;
+    public array $stockRows = [];
+    public array $receivedFilters = [];
+    public array $catalogs = [
+        'almacen' => [1 => ['plantaid' => 1], 2 => ['plantaid' => 1], 3 => ['plantaid' => 2], 4 => ['plantaid' => 1, 'estado' => 1]],
+        'insumo' => [1 => ['idunidad' => 1, 'variacion_pct' => null], 2 => ['idunidad' => 2, 'variacion_pct' => '20.00'], 3 => ['idunidad' => 1, 'estado' => 1]],
+        'unidad' => [1 => ['decimales' => 4], 2 => ['decimales' => 0], 3 => ['decimales' => 4], 4 => ['decimales' => 4, 'estado' => 1]],
+        'centro' => [1 => ['plantaid' => 1], 2 => ['plantaid' => 2]],
+        'motivo' => [1 => ['aplica_a' => 'ajuste_positivo', 'requiere_texto' => 1], 2 => ['aplica_a' => 'ajuste_negativo', 'requiere_texto' => 0], 3 => ['aplica_a' => 'devolucion_proveedor', 'requiere_texto' => 0]],
+    ];
+
+    public function __construct(private MovementPDO $db) {}
+    public function getConexion(): PDO { return $this->db; }
+    private function writeEvent(string $event): void
+    {
+        if (!$this->db->inTransaction()) {
+            throw new LogicException('Escritura fuera de transacción.');
+        }
+        $this->db->events[] = $event;
+    }
+    public function catalog(string $name, int $id, bool $lock = false): array|false
+    {
+        $row = $this->catalogs[$name][$id] ?? false;
+        return !$row ? false : $row + ['estado' => 2];
+    }
+    public function activeReceiver(int $id): bool { return $id === 2; }
+    public function conversion(int $supply, int $unit): array|false
+    {
+        return $unit === 3 ? ['factor' => '3.785411', 'estado' => 2] : false;
+    }
+    public function variationThreshold(): string { return '10.00'; }
+    public function byUuid(string $uuid): array|false
+    {
+        if ($this->missUuidOnce) {
+            $this->missUuidOnce = false;
+            return false;
+        }
+        foreach ($this->db->documents as $doc) {
+            if ($doc['operacion_uuid'] === $uuid) { return $doc; }
+        }
+        return false;
+    }
+    public function document(int $id): array|false { return $this->db->documents[$id] ?? false; }
+    public function lines(int $id): array
+    {
+        return array_values(array_filter($this->db->lines, static fn($line) => $line['iddocumento'] === $id));
+    }
+    public function listDocuments(array $filters): array
+    {
+        $this->receivedFilters = $filters;
+        $rows = array_values($this->db->documents);
+        usort($rows, static fn($a, $b) => [$b['created_at'], $b['iddocumento']] <=> [$a['created_at'], $a['iddocumento']]);
+        $total = count($rows);
+        if (isset($filters['cursor'])) {
+            $rows = array_values(array_filter($rows, static fn($row) => [$row['created_at'], $row['iddocumento']] < [$filters['cursor_fecha'], (int)$filters['cursor']]));
+        }
+        return $this->memoryPage($rows, 'iddocumento', $total, $filters);
+    }
+    public function stock(int $warehouse): array { return $this->stockRows; }
+    public function kardex(int $warehouse, int $supply, array $filters): array
+    {
+        $rows = array_values(array_filter($this->db->lines, static fn($line) => $line['idalmacen'] === $warehouse && $line['idinsumo'] === $supply));
+        $total = count($rows);
+        if (isset($filters['cursor'])) {
+            $rows = array_values(array_filter($rows, static fn($line) => $line['idlinea'] < (int)$filters['cursor']));
+        }
+        return $this->memoryPage(array_reverse($rows), 'idlinea', $total, $filters);
+    }
+    private function memoryPage(array $rows, string $key, int $total, array $filters): array
+    {
+        $limit = (int)$filters['limit'];
+        $items = array_slice($rows, 0, $limit);
+        $result = ['items' => $items, 'next_cursor' => count($rows) > $limit ? (int)end($items)[$key] : null];
+        if ($filters['con_total'] ?? false) {
+            $result['total'] = $total;
+        }
+        return $result;
+    }
+    public function nextFolio(int $plant, string $series, int $actor): int
+    {
+        $this->writeEvent('folio');
+        $key = "$plant:$series";
+        return $this->db->counters[$key] = ($this->db->counters[$key] ?? 0) + 1;
+    }
+    public function lockStock(int $warehouse, int $supply, int $actor): array
+    {
+        $key = "$warehouse:$supply";
+        $this->writeEvent("lock:$key");
+        return $this->db->stock[$key] ??= ['cantidad' => '0.0000', 'valor_total' => '0.00'];
+    }
+    public function hasLaterLines(int $warehouse, int $supply, int $after = 0): bool
+    {
+        foreach ($this->db->lines as $line) {
+            if ($line['idalmacen'] === $warehouse && $line['idinsumo'] === $supply && $line['idlinea'] > $after) { return true; }
+        }
+        return false;
+    }
+    public function createDocument(array $row): int
+    {
+        $this->writeEvent('document');
+        if ($this->byUuid($row['operacion_uuid'])) {
+            $error = new PDOException('Clave única de operación.');
+            $error->errorInfo = ['23000', 1062, 'Duplicate entry'];
+            throw $error;
+        }
+        $id = count($this->db->documents) + 1;
+        $row = array_intersect_key($row, array_flip(['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']));
+        $this->db->documents[$id] = ['iddocumento' => $id, 'created_at' => '2026-12-21 10:00:00'] + $row;
+        return $id;
+    }
+    public function createLine(int $document, array $row): int
+    {
+        $this->writeEvent('line');
+        $id = count($this->db->lines) + 1;
+        $this->db->lines[$id] = ['idlinea' => $id, 'iddocumento' => $document] + $row;
+        return $id;
+    }
+    public function updateStock(array $line, int $actor): bool
+    {
+        $this->writeEvent('stock');
+        $this->db->stock[$line['idalmacen'] . ':' . $line['idinsumo']] = ['cantidad' => $line['existencia_resultante'], 'valor_total' => $line['valor_resultante']];
+        return true;
+    }
+    public function audit(int $id, int $actor, string $folio): bool
+    {
+        $this->writeEvent('audit');
+        $this->db->audit[] = [$id, $actor, $folio];
+        return !$this->failAudit;
+    }
+}
+
+// Ejecuta los métodos SQL reales del modelo con un doble del resultado de Mysql.
+class MovementSqlMemory extends Srv_movimientoModel
+{
+    public array $queries = [];
+    public array $resultRows = [];
+
+    public function __construct() {}
+    public function update(string $query, array $params)
+    {
+        $this->queries[] = [$query, $params];
+        return str_contains($query, 'ON DUPLICATE KEY UPDATE') ? 0 : 1;
+    }
+    public function select(string $query, array $params = [])
+    {
+        $this->queries[] = [$query, $params];
+        if (str_contains($query, 'COUNT(*)')) {
+            return ['total' => 9];
+        }
+        if (str_contains($query, 'srv_tra_alm_folios')) {
+            return ['consecutivo' => 6];
+        }
+        return ['cantidad' => '2.0000', 'valor_total' => '3.50'];
+    }
+    public function select_all(string $query, array $params = [])
+    {
+        $this->queries[] = [$query, $params];
+        return $this->resultRows;
+    }
+}
+
+$checks = 0;
+function check(bool $condition, string $message): void
+{
+    global $checks;
+    if (!$condition) { throw new RuntimeException($message); }
+    $checks++;
+}
+function uuid(): string
+{
+    static $sequence = 0;
+    return sprintf('00000000-0000-4000-8000-%012d', ++$sequence);
+}
+function line(int $supply, string $quantity, ?string $cost = null, int $unit = 1): array
+{
+    return ['idinsumo' => $supply, 'idunidad_capturada' => $unit, 'cantidad_capturada' => $quantity, 'costo_capturado' => $cost];
+}
+function payload(string $type, array $lines, array $header = []): array
+{
+    return $header + ['operacion_uuid' => uuid(), 'tipo' => $type, 'idalmacen' => 1, 'lineas' => $lines];
+}
+
+try {
+    $db = new MovementPDO();
+    $model = new MovementMemory($db);
+    $service = new Srv_movimientosService($model);
+    $user = ['id' => 1, 'permissions' => ['r', 'w', 'u']];
+    $store = static fn(array $data) => $service->store($user, new MovimientoRequest($data));
+    $reverse = static fn(int $id) => $service->reverse($user, $id, new ReversoRequest(['operacion_uuid' => uuid(), 'motivo_texto' => 'Corrección de prueba']));
+
+    $sql = new MovementSqlMemory();
+    check($sql->nextFolio(1, 'E', 1) === 7, 'Upsert de contador con cero filas afectadas');
+    check(str_contains($sql->queries[1][0], 'FOR UPDATE'), 'Contador existente bloqueado');
+    check($sql->lockStock(1, 1, 1) === ['cantidad' => '2.0000', 'valor_total' => '3.50'], 'Upsert de existencia con cero filas afectadas');
+    check(str_contains($sql->queries[4][0], 'FOR UPDATE'), 'Existencia existente bloqueada');
+
+    $initial = $store(payload('inventario_inicial', [line(1, '3', '1.01')]));
+    check($initial->code === 201 && $initial->data['folio'] === 'E-000001', 'Folio de entrada inicial');
+    check($initial->data['lineas'][0]['valor_resultante'] === '3.03', 'Importe entrada inicial');
+    check($db->events === ['folio', 'lock:1:1', 'document', 'line', 'stock', 'audit'], 'Orden de escritura');
+    check($store(payload('inventario_inicial', [line(1, '1', '1')]))->code === 422, 'Inventario inicial único');
+
+    $purchase = payload('compra', [line(1, '2', '2.01')], ['proveedor' => 'Proveedor de prueba']);
+    $alert = $store($purchase);
+    check($alert->code === 422 && $alert->data['requiere_confirmacion'] === true, 'Alerta sin confirmación');
+    check($alert->data['promedio_anterior'] === '1.0100' && $alert->data['promedio_nuevo'] === '1.4100', 'Promedios de la alerta');
+    check($db->counters['1:E'] === 1 && count($db->audit) === 1, 'Alerta revierte folio y auditoría');
+    $confirmed = $store($purchase + ['confirmar_variacion' => true]);
+    check($confirmed->code === 201 && $confirmed->data['folio'] === 'E-000002', 'Confirmación sin huecos');
+    check($confirmed->data['lineas'][0]['umbral_variacion_pct'] === '10.00' && $confirmed->data['lineas'][0]['alerta_variacion_confirmada'] === 1, 'Alerta congelada');
+    check($store(['operacion_uuid' => $purchase['operacion_uuid']])->code === 200 && count($db->documents) === 2, 'Reintento idempotente');
+    $model->missUuidOnce = true;
+    $beforeRetry = [$db->stock, $db->counters, $db->audit];
+    $retry = $store($purchase + ['confirmar_variacion' => true]);
+    check($retry->code === 200 && $retry->data['iddocumento'] === $confirmed->data['iddocumento'], 'Colisión concurrente de UUID devuelve vale existente');
+    check($beforeRetry === [$db->stock, $db->counters, $db->audit], 'Colisión de UUID conserva saldo, folio y auditoría');
+
+    $negative = $store(payload('ajuste_negativo', [line(1, '6')], ['idmotivo' => 2]));
+    check($negative->code === 422 && $db->stock['1:1']['cantidad'] === '5.0000', 'Existencia negativa rechazada');
+    $out = $store(payload('salida_centro_consumo', [line(1, '1.5')], ['idcentro' => 1, 'idtecnico' => 2]));
+    check($out->code === 201 && $out->data['lineas'][0]['importe'] === '-2.12', 'Salida half-up');
+    check($out->data['lineas'][0]['promedio_resultante'] === '1.4086', 'Promedio posterior redondeado');
+    $zero = $store(payload('devolucion_proveedor', [line(1, '3.5')], ['proveedor' => 'Prueba', 'idmotivo' => 3]));
+    check($zero->code === 201 && $zero->data['lineas'][0]['importe'] === '-4.93', 'Salida a cero toma valor exacto');
+    check($db->stock['1:1'] === ['cantidad' => '0.0000', 'valor_total' => '0.00'], 'Saldo y valor en cero');
+    check($reverse($out->data['iddocumento'])->code === 409, 'Reverso con líneas posteriores rechazado');
+    $reversed = $reverse($zero->data['iddocumento']);
+    check($reversed->code === 201 && $reversed->data['folio'] === 'R-000001', 'Reverso permitido');
+    check($reversed->data['lineas'][0]['importe'] === '4.93' && $reversed->data['lineas'][0]['cantidad_base'] === '3.5000', 'Reverso exacto');
+    check($reversed->data['lineas'][0]['idlinea_origen'] === $zero->data['lineas'][0]['idlinea'], 'Vínculo a línea original');
+    check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => $reversed->data['operacion_uuid'], 'motivo_texto' => 'Corrección de prueba']))->code === 200, 'Reintento idempotente de reverso');
+    check($reversed->data['motivo_texto'] === 'Corrección de prueba', 'Motivo de reverso persistido');
+    check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => uuid()]))->code === 422, 'Reverso exige motivo');
+    check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => $reversed->data['operacion_uuid'], 'motivo_texto' => '   ']))->code === 422, 'Reverso exige motivo incluso en reintento');
+    check($reverse($zero->data['iddocumento'])->code === 409 && $reverse($reversed->data['iddocumento'])->code === 409, 'Doble reverso y reverso de reverso rechazados');
+    check($reverse($out->data['iddocumento'])->code === 409, 'La reversión posterior sigue siendo movimiento histórico');
+
+    $adjustment = $store(payload('ajuste_positivo', [line(1, '1', '100')], ['idmotivo' => 1, 'motivo_texto' => 'Conteo']));
+    check($adjustment->code === 201 && $adjustment->data['lineas'][0]['importe'] === '1.41', 'Ajuste positivo a promedio');
+    $emptyAdjustment = $store(payload('ajuste_positivo', [line(2, '2', null, 2)], ['idmotivo' => 1, 'motivo_texto' => 'Conteo']));
+    check($emptyAdjustment->code === 422, 'Ajuste de saldo cero exige costo');
+    $emptyAdjustment = $store(payload('ajuste_positivo', [line(2, '2', '3', 2)], ['idmotivo' => 1, 'motivo_texto' => 'Conteo']));
+    check($emptyAdjustment->code === 201 && $emptyAdjustment->data['lineas'][0]['importe'] === '6.00', 'Ajuste de saldo cero a costo capturado');
+    $gallon = $store(payload('compra', [line(1, '1', '10', 3)], ['idalmacen' => 2, 'proveedor' => 'Prueba']));
+    check($gallon->code === 201 && $gallon->data['lineas'][0]['cantidad_base'] === '3.7854', 'Conversión galón a base');
+    check($gallon->data['lineas'][0]['costo_unitario_base'] === '2.6417' && $gallon->data['lineas'][0]['importe'] === '10.00', 'Costo convertido y valor capturado');
+    check($gallon->data['lineas'][0]['factor_usado'] === '3.785411', 'Factor congelado');
+    $model->catalogs['unidad'][3]['estado'] = 1;
+    check($reverse($gallon->data['iddocumento'])->code === 422, 'Reverso con unidad inactiva');
+    $model->catalogs['unidad'][3]['estado'] = 2;
+    check($store(payload('compra', [line(2, '1', '10', 3)], ['proveedor' => 'Prueba']))->code === 422, 'Unidad base sin decimales');
+    check($store(payload('compra', [line(2, '1.5', '10', 2)], ['proveedor' => 'Prueba']))->code === 422, 'Unidad capturada entera rechaza fracciones');
+    $model->catalogs['unidad'][3]['decimales'] = 2;
+    check($store(payload('compra', [line(1, '1.001', '10', 3)], ['proveedor' => 'Prueba']))->code === 422, 'Unidad alterna respeta decimales de captura');
+    $model->catalogs['unidad'][3]['decimales'] = 4;
+    $transfer = $store(payload('traspaso', [line(2, '1', null, 2), line(1, '1')], ['idalmacen_destino' => 2]));
+    check($transfer->code === 201 && $transfer->data['folio'] === 'T-000001', 'Traspaso registrado');
+    check(array_slice($db->events, 0, 5) === ['folio', 'lock:1:1', 'lock:1:2', 'lock:2:1', 'lock:2:2'], 'Bloqueos ascendentes de almacén e insumo');
+    foreach ([0, 2] as $i) {
+        $a = $transfer->data['lineas'][$i];
+        $b = $transfer->data['lineas'][$i + 1];
+        check($a['tipo'] === 'traspaso_salida' && $b['tipo'] === 'traspaso_entrada' && bcadd($a['importe'], $b['importe'], 2) === '0.00', 'Traspaso conserva valor');
+    }
+    $transferReverse = $reverse($transfer->data['iddocumento']);
+    check($transferReverse->code === 201 && $db->stock['2:2']['cantidad'] === '0.0000' && $db->stock['1:2']['valor_total'] === '6.00', 'Reverso de traspaso restaura ambos almacenes');
+    check(array_slice($db->events, 0, 5) === ['folio', 'lock:1:1', 'lock:1:2', 'lock:2:1', 'lock:2:2'], 'Bloqueos ascendentes en reverso');
+
+    $invalid = [
+        payload('compra', [line(1, '1', '1')]),
+        payload('traspaso', [line(1, '1')], ['idalmacen_destino' => 1]),
+        payload('traspaso', [line(1, '1')], ['idalmacen_destino' => 3]),
+        payload('traspaso', [line(1, '1')], ['idalmacen_destino' => 4]),
+        payload('salida_centro_consumo', [line(1, '1')], ['idcentro' => 2, 'idtecnico' => 2]),
+        payload('salida_centro_consumo', [line(1, '1')], ['idcentro' => 1]),
+        payload('salida_centro_consumo', [line(1, '1')], ['idcentro' => 1, 'idtecnico' => 3]),
+        payload('ajuste_positivo', [line(1, '1')], ['idmotivo' => 1]),
+        payload('ajuste_negativo', [line(1, '1')], ['idmotivo' => 3]),
+        payload('compra', [line(3, '1', '1')], ['proveedor' => 'Prueba']),
+        payload('compra', [line(1, '1', '1', 4)], ['proveedor' => 'Prueba']),
+        payload('compra', [line(1, '1', '1'), line(1, '2', '1')], ['proveedor' => 'Prueba']),
+        payload('compra', [line(1, '0', '1')], ['proveedor' => 'Prueba']),
+        payload('salida_ot', [line(1, '1')]),
+        payload('compra', [line(1, '1', '1')], ['operacion_uuid' => 'malformado']),
+    ];
+    foreach ($invalid as $index => $data) {
+        check($store($data)->code === 422, "Validación de captura $index");
+    }
+    $threshold = $store(payload('compra', [line(2, '2', '4', 2)], ['proveedor' => 'Prueba']));
+    check($threshold->code === 201 && $threshold->data['lineas'][0]['umbral_variacion_pct'] === '20.00', 'Umbral específico del insumo');
+    $otId = count($db->documents) + 1;
+    $db->documents[$otId] = ['iddocumento' => $otId, 'serie' => 'S', 'tipo' => 'salida_ot', 'operacion_uuid' => uuid(), 'created_at' => '2026-12-21 10:00:00'];
+    check($reverse($otId)->code === 409, 'Reverso de salida OT reservado al bloque 4');
+    $db->documents[$otId]['tipo'] = 'devolucion_ot';
+    check($reverse($otId)->code === 409, 'Reverso de devolución OT reservado al bloque 4');
+    $unauthorized = ['id' => 1, 'permissions' => []];
+    check($service->store($unauthorized, new MovimientoRequest($purchase))->code === 403, 'Permiso de registrar incluso para reintento');
+    check($service->reverse($unauthorized, 1, new ReversoRequest(['operacion_uuid' => uuid()]))->code === 403, 'Permiso de revertir');
+    check($service->show($unauthorized, 1)->code === 403 && $service->show($user, 1)->code === 200, 'Permiso de consultar');
+    $before = [$db->stock, $db->documents, $db->lines, $db->counters, $db->audit];
+    $model->failAudit = true;
+    check($store(payload('ajuste_negativo', [line(1, '1')], ['idmotivo' => 2]))->code === 500, 'Fallo de auditoría');
+    check($before === [$db->stock, $db->documents, $db->lines, $db->counters, $db->audit], 'Rollback de folio, documentos, líneas, existencias y auditoría');
+    $model->failAudit = false;
+
+    // Consultas reales del modelo: filtros, parámetros, paginación y niveles sin movimientos.
+    $sql->queries = [];
+    $sql->resultRows = array_map(static fn($id) => ['iddocumento' => $id], [14, 13, 12, 11, 10, 9]);
+    $filters = ['idalmacen' => 2, 'idinsumo' => 1, 'tipo' => 'compra', 'fecha_desde' => '2026-12-01',
+        'fecha_hasta' => '2026-12-21', 'limit' => 5, 'cursor' => 15, 'con_total' => true];
+    $page = $sql->listDocuments($filters + ['cursor_fecha' => '2026-12-21 10:00:00']);
+    check(count($page['items']) === 5 && $page['next_cursor'] === 10 && $page['total'] === 9, 'Cursor de movimientos es el último registro entregado');
+    [$dataQuery, $countQuery] = $sql->queries;
+    check(str_contains($countQuery[0], 'd.idalmacen_destino = ?') && str_contains($countQuery[0], 'l.idinsumo = ? AND l.idalmacen = ?'), 'Filtro de almacén origen/destino y par almacén/insumo');
+    check(str_contains($dataQuery[0], 'd.tipo = ?') && str_contains($dataQuery[0], 'd.created_at >= ?') && str_contains($dataQuery[0], 'DATE_ADD(?, INTERVAL 1 DAY)'), 'Tipo y fechas inclusivas parametrizados');
+    check($countQuery[1] === [2, 2, 1, 2, 'compra', '2026-12-01', '2026-12-21'] && $dataQuery[1] === [...$countQuery[1], '2026-12-21 10:00:00', '2026-12-21 10:00:00', 15], 'Conteo de todo el filtro y parámetros de cursor en página');
+    check(str_contains($dataQuery[0], '(d.created_at < ? OR (d.created_at = ? AND d.iddocumento < ?))') && !str_contains($countQuery[0], 'd.iddocumento < ?'), 'Cursor por fecha e ID, total independiente');
+    check(str_contains($dataQuery[0], 'ORDER BY d.created_at DESC, d.iddocumento DESC LIMIT 6') && !str_contains($dataQuery[0], 'OFFSET'), 'Orden estable y una fila adicional sin offset');
+    $sql->queries = [];
+    $sql->resultRows = [];
+    $page = $sql->listDocuments(['tipo' => 'reverso']);
+    check(str_contains($sql->queries[0][0], "d.serie = 'R'"), 'Filtro de reversos por serie');
+    check($page === ['items' => [], 'next_cursor' => null] && count($sql->queries) === 1 && str_contains($sql->queries[0][0], 'LIMIT 51'), 'Página vacía, límite por omisión y sin COUNT');
+    $sql->queries = [];
+    $sql->resultRows = [['iddocumento' => 2], ['iddocumento' => 1]];
+    $page = $sql->listDocuments(['limit' => 2, 'con_total' => false]);
+    check($page === ['items' => $sql->resultRows, 'next_cursor' => null] && count($sql->queries) === 1, 'Página final exacta y con_total=0');
+    $sql->queries = [];
+    $sql->resultRows = [];
+    $sql->listDocuments(['limit' => 500]);
+    check(str_contains($sql->queries[0][0], 'LIMIT 501'), 'Límite máximo con fila adicional');
+    $sql->queries = [];
+    $sql->stock(2);
+    check(str_contains($sql->queries[0][0], 'n.estado = 2') && str_contains($sql->queries[0][0], 'COALESCE(e.cantidad, 0.0000)'), 'Niveles activos sin existencia con saldo cero');
+    check($sql->queries[0][1] === [2, 2], 'Stock y nivel del mismo almacén');
+    $sql->queries = [];
+    $sql->resultRows = array_map(static fn($id) => ['idlinea' => $id], [9, 8, 7, 6]);
+    $page = $sql->kardex(2, 1, ['limit' => 3, 'cursor' => 10, 'con_total' => true]);
+    check($page['total'] === 9 && count($page['items']) === 3 && $page['next_cursor'] === 7, 'Cursor de kárdex es la última línea mostrada');
+    check(str_contains($sql->queries[0][0], 'd.folio, d.serie') && str_contains($sql->queries[0][0], 'l.idlinea < ?') && str_contains($sql->queries[0][0], 'ORDER BY l.idlinea DESC LIMIT 4') && $sql->queries[0][1] === [2, 1, 10], 'Kárdex histórico con cursor por almacén e insumo');
+    check($sql->queries[1][1] === [2, 1] && !str_contains($sql->queries[1][0], 'l.idlinea < ?'), 'Total de kárdex independiente del cursor');
+    $sql->queries = [];
+    $sql->resultRows = [['idlinea' => 1]];
+    $page = $sql->kardex(2, 1, ['cursor' => 2]);
+    check($page === ['items' => $sql->resultRows, 'next_cursor' => null] && count($sql->queries) === 1 && str_contains($sql->queries[0][0], 'LIMIT 51'), 'Última página de kárdex sin conteo');
+
+    $controller = new MovementControllerFake($service);
+    $controller->request['auth_user'] = $user;
+    $_GET = array_diff_key($filters, ['cursor' => true, 'con_total' => true]);
+    $response = $controller->index();
+    check($response->code === 200 && count($response->data['items']) === 5 && $model->receivedFilters === $_GET && !isset($response->data['total']), 'API de movimientos con filtros y sin conteo por omisión');
+    $firstCursor = $response->data['next_cursor'];
+    check($firstCursor === end($response->data['items'])['iddocumento'], 'API devuelve cursor de la última fila recibida');
+    $newerId = count($db->documents) + 1;
+    $db->documents[$newerId] = ['iddocumento' => $newerId, 'created_at' => '2026-12-21 11:00:00'];
+    $_GET = ['cursor' => $firstCursor, 'limit' => 2, 'con_total' => '1'];
+    $response = $controller->index();
+    check($response->code === 200 && $response->data['total'] === count($db->documents) && count($response->data['items']) === 2, 'Siguiente página con total solicitado');
+    check($model->receivedFilters['cursor_fecha'] === $db->documents[$firstCursor]['created_at'] && $response->data['items'][0]['iddocumento'] < $firstCursor, 'Cursor resuelve fecha y excluye inserciones más recientes');
+    unset($db->documents[$newerId]);
+    $originalDate = $db->documents[1]['created_at'];
+    $db->documents[1]['created_at'] = '2026-12-21 11:00:00';
+    $_GET = ['limit' => 1];
+    $response = $controller->index();
+    check($response->data['items'][0]['iddocumento'] === 1 && $response->data['next_cursor'] === 1, 'La fecha prevalece sobre el ID');
+    $_GET = ['cursor' => 1, 'limit' => 1, 'con_total' => '0'];
+    $response = $controller->index();
+    check($response->data['items'][0]['iddocumento'] > 1 && !array_key_exists('total', $response->data), 'Cursor permite IDs mayores con fecha anterior y omite total con cero');
+    $db->documents[1]['created_at'] = $originalDate;
+    $_GET = ['cursor' => 999999];
+    check($controller->index()->code === 422, 'Cursor de movimiento inexistente');
+    $_GET = ['con_total' => '2'];
+    check($controller->index()->code === 422, 'con_total inválido');
+    $_GET = ['fecha_desde' => '2026-12-22', 'fecha_hasta' => '2026-12-21'];
+    check($controller->index()->code === 422, 'Rango de fechas invertido');
+    $_GET = ['fecha_desde' => "2026-12-21\0"];
+    check($controller->index()->code === 422, 'Fecha malformada produce 422');
+    $_GET = ['tipo' => 'desconocido', 'limit' => 501];
+    check($controller->index()->code === 422, 'Filtro de tipo y límite inválidos');
+    $_GET = ['limit' => 501];
+    check($controller->index()->code === 422, 'API limita las páginas a 500');
+    $_GET = ['idalmacen' => '1 OR 1=1', 'cursor' => -1];
+    check($controller->index()->code === 422, 'IDs y cursor inválidos');
+    $_GET = ['idalmacen' => 1, 'idinsumo' => 1, 'limit' => 2];
+    $response = $controller->kardex();
+    check($response->code === 200 && count($response->data['items']) === 2 && $response->data['next_cursor'] === $response->data['items'][1]['idlinea'] && !isset($response->data['total']), 'API de kárdex paginado');
+    check($response->data['items'][0]['idlinea'] > $response->data['items'][1]['idlinea'], 'Kárdex en orden histórico descendente');
+    $lineCursor = $response->data['next_cursor'];
+    $_GET = ['idalmacen' => 1, 'idinsumo' => 1, 'limit' => 2, 'cursor' => $lineCursor, 'con_total' => '1'];
+    $response = $controller->kardex();
+    check($response->code === 200 && $response->data['items'][0]['idlinea'] < $lineCursor && $response->data['total'] > count($response->data['items']), 'Kárdex continúa antes del cursor y cuenta todas las líneas');
+    $_GET = ['idalmacen' => 1];
+    check($controller->kardex()->code === 422, 'Kárdex exige insumo');
+    $stockCases = [
+        ['0.0000', '0.00', '2.0000', '4.0000', '8.0000', 'sin_existencia'],
+        ['1.0000', '2.00', '2.0000', '4.0000', '8.0000', 'bajo_minimo'],
+        ['4.0000', '8.00', '2.0000', '4.0000', '8.0000', 'reorden'],
+        ['9.0000', '18.00', '2.0000', '4.0000', '8.0000', 'sobre_maximo'],
+        ['8.0000', '16.00', '2.0000', '4.0000', '8.0000', 'normal'],
+        ['3.0000', '1.00', null, null, null, 'sin_nivel'],
+        ['9.0000', '18.00', '2.0000', '4.0000', null, 'normal'],
+    ];
+    foreach ($stockCases as $index => [$qty, $value, $min, $reorder, $max, $status]) {
+        $model->stockRows[] = ['idinsumo' => $index + 1, 'cantidad' => $qty, 'valor_total' => $value,
+            'minimo' => $min, 'punto_reorden' => $reorder, 'maximo' => $max];
+    }
+    $response = $controller->stock();
+    check($response->code === 200 && count($response->data) === count($stockCases), 'API de existencias por almacén');
+    foreach ($stockCases as $index => $case) {
+        check($response->data[$index]['semaforo'] === $case[5] && $response->data[$index]['idalmacen'] === 1, 'Semáforo ' . $case[5]);
+    }
+    check($response->data[5]['promedio'] === '0.3333', 'Promedio de existencias con BCMath');
+    $_GET = [];
+    check($controller->stock()->code === 422, 'Stock exige almacén');
+    $_GET = ['idalmacen' => 999];
+    check($controller->stock()->code === 404, 'Stock de almacén inexistente');
+    $_GET = [];
+    check($controller->show('1')->code === 200 && $controller->show('mal')->code === 422 && $controller->show('999')->code === 404, 'Detalle de vale y validación de ID');
+    $_POST = payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba']);
+    $created = $controller->store();
+    check($created->code === 201, 'API registra vale');
+    $_POST = ['operacion_uuid' => uuid(), 'motivo_texto' => 'Reversión de prueba'];
+    $response = $controller->reverse((string)$created->data['iddocumento']);
+    check($response->code === 201 && $response->data['motivo_texto'] === 'Reversión de prueba', 'API registra reverso con motivo');
+    $_POST = ['operacion_uuid' => uuid()];
+    check($controller->reverse((string)$created->data['iddocumento'])->code === 422, 'API exige motivo del reverso');
+    $_POST = [];
+    $controller->request['auth_user'] = $unauthorized;
+    foreach (['index' => [], 'store' => [], 'show' => ['1'], 'reverse' => ['1'], 'stock' => [], 'kardex' => []] as $method => $args) {
+        check($controller->$method(...$args)->code === 403, "API verifica permiso de $method");
+    }
+    $controller->request['auth_user'] = ['id' => 1, 'permissions' => ['r']];
+    check($controller->index()->code === 200 && $controller->store()->code === 403 && $controller->reverse('1')->code === 403, 'API distingue r, w y u');
+
+    require_once "$root/Libraries/Core/Route.php";
+    require "$root/Routes/api.php";
+    $expectedRoutes = [
+        'index' => ['GET', 'api/v1/service-inventory/movements'],
+        'store' => ['POST', 'api/v1/service-inventory/movements'],
+        'show' => ['GET', 'api/v1/service-inventory/movements/{id}'],
+        'reverse' => ['POST', 'api/v1/service-inventory/movements/{id}/reverse'],
+        'stock' => ['GET', 'api/v1/service-inventory/stock'],
+        'kardex' => ['GET', 'api/v1/service-inventory/kardex'],
+    ];
+    $registered = [];
+    foreach (Libraries\Core\Route::$routes as $route) {
+        if (str_starts_with($route['uri'], 'api/v1/service-inventory/') && $route['action'][0] === Controllers\Api\V1\Srv_movimientosController::class) {
+            $method = $route['action'][1];
+            $registered[$method] = [$route['method'], $route['uri']];
+            check($route['middlewares'] === [Middlewares\AuthMiddleware::class] && is_callable([$controller, $method]), "Ruta protegida de $method");
+        }
+    }
+    check($registered === $expectedRoutes, 'Seis rutas de movimientos con verbos y URI correctos');
+    echo "OK: almacén movimientos, $checks comprobaciones; sin BD.\n";
+} catch (Throwable $e) {
+    fwrite(STDERR, 'ERROR: ' . $e->getMessage() . "\n");
+    exit(1);
+}
