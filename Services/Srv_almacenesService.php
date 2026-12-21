@@ -2,6 +2,7 @@
 
 use Requests\Srv_inventario\AlmacenRequest;
 use Requests\Srv_inventario\NivelRequest;
+use Requests\Srv_inventario\UsuarioRequest;
 
 class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
 {
@@ -13,6 +14,16 @@ class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
     public function index(array $user): ServiceResponse
     {
         return $this->run($user, 'r', fn() => $this->listing(Srv_almacenModel::ALMACEN));
+    }
+
+    public function users(array $payload, array $user): ServiceResponse
+    {
+        return $this->run($user, 'r', function () use ($payload): array {
+            $data = $this->request(new UsuarioRequest($payload));
+            return array_map(static fn(array $row): array => [
+                'id' => (int)$row['id'], 'nombre' => $row['nombre'],
+            ], $this->model->users($data['q']));
+        });
     }
 
     public function show(int $id, array $user): ServiceResponse

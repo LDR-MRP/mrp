@@ -10,6 +10,7 @@ use Requests\Srv_inventario\MotivoRequest;
 use Requests\Srv_inventario\NivelRequest;
 use Requests\Srv_inventario\ParametroRequest;
 use Requests\Srv_inventario\UnidadRequest;
+use Requests\Srv_inventario\UsuarioRequest;
 use Srv_almacenCatalogoModel;
 use Srv_insumoModel;
 
@@ -23,6 +24,11 @@ class Srv_inventarioController
     private ?\Srv_insumosService $suppliesService = null;
     private ?\Srv_almacenCatalogosService $catalogsService = null;
     private ?\Srv_permisosService $policy = null;
+
+    public function users()
+    {
+        return $this->respond('r', fn($data, $user) => $this->warehouseService()->users($data, $user), fn() => new UsuarioRequest($_GET));
+    }
 
     public function warehouses()
     {

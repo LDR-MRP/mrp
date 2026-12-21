@@ -62,17 +62,32 @@ class Srv_movimientoModel extends Mysql
 
     public function byUuid(string $uuid): array|false
     {
-        return $this->select('SELECT * FROM srv_tra_alm_documentos WHERE operacion_uuid = ? LIMIT 1', [$uuid]);
+        return $this->select('SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino
+            FROM srv_tra_alm_documentos d
+            JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
+            LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
+            WHERE d.operacion_uuid = ? LIMIT 1', [$uuid]);
     }
 
     public function document(int $id): array|false
     {
-        return $this->select('SELECT * FROM srv_tra_alm_documentos WHERE iddocumento = ? LIMIT 1', [$id]);
+        return $this->select('SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino
+            FROM srv_tra_alm_documentos d
+            JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
+            LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
+            WHERE d.iddocumento = ? LIMIT 1', [$id]);
     }
 
     public function lines(int $id): array
     {
-        return $this->select_all('SELECT * FROM srv_tra_alm_lineas WHERE iddocumento = ? ORDER BY idlinea', [$id]);
+        return $this->select_all('SELECT l.*, s.clave, s.descripcion, u.clave AS unidad,
+                   captura.clave AS unidad_capturada, a.nombre AS almacen
+            FROM srv_tra_alm_lineas l
+            JOIN srv_cat_insumos s ON s.idinsumo = l.idinsumo
+            JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
+            JOIN srv_cat_unidades captura ON captura.idunidad = l.idunidad_capturada
+            JOIN srv_cat_almacenes a ON a.idalmacen = l.idalmacen
+            WHERE l.iddocumento = ? ORDER BY l.idlinea', [$id]);
     }
 
     public function listDocuments(array $filters): array
@@ -135,10 +150,18 @@ class Srv_movimientoModel extends Mysql
     public function kardex(int $warehouse, int $supply, array $filters): array
     {
         $from = 'FROM srv_tra_alm_lineas l JOIN srv_tra_alm_documentos d ON d.iddocumento = l.iddocumento
+                 JOIN srv_cat_insumos s ON s.idinsumo = l.idinsumo
+                 JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
+                 JOIN srv_cat_unidades captura ON captura.idunidad = l.idunidad_capturada
+                 JOIN srv_cat_almacenes a ON a.idalmacen = l.idalmacen
+                 JOIN srv_cat_almacenes origen ON origen.idalmacen = d.idalmacen
+                 LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
                  WHERE l.idalmacen = ? AND l.idinsumo = ?';
         $after = isset($filters['cursor']) ? ' AND l.idlinea < ?' : '';
         $afterParams = isset($filters['cursor']) ? [(int)$filters['cursor']] : [];
-        return $this->page('l.*, d.folio, d.serie, d.tipo AS tipo_documento, d.created_at, d.iddocumento_revertido',
+        return $this->page('l.*, d.folio, d.serie, d.tipo AS tipo_documento, d.created_at, d.iddocumento_revertido,
+            s.clave, s.descripcion, u.clave AS unidad, captura.clave AS unidad_capturada,
+            a.nombre AS almacen, origen.nombre AS almacen_origen, destino.nombre AS almacen_destino',
             $from, [$warehouse, $supply], 'l.idlinea DESC', 'idlinea', $filters, $after, $afterParams);
     }
 

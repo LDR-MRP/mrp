@@ -82,6 +82,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D76 | API de almacén: las seis rutas de status usan POST con permiso d, como Catálogos y Tarifas. Las altas POST requieren w. |
 | D77 | Las OT históricas (materiales_historicos = 1) no admiten salidas ni devoluciones del almacén y conservan su captura manual. |
 | D78 | Los vales de OT no se revierten. Una salida equivocada se corrige con una devolución de OT. Las devoluciones parciales usan half-up al costo de la salida, limitadas al importe pendiente; la devolución total pendiente toma el importe restante exacto. |
+| D79 | Los selectores de responsable y receptor de almacén consultan usuarios activos por nombre con SRV_ALMACEN r, mínimo dos caracteres y máximo 20 resultados de ID y nombre. Planta reutiliza el catálogo del MRP. |
 
 ### MVP4 — planificación de los bloques siguientes
 

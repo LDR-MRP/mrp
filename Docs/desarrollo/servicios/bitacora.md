@@ -8,6 +8,12 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 12:32 (America/Mexico_City) · A backend · MVP6 5a: ajustes para pantallas
+- Detalle de vale, reintentos y kárdex con datos descriptivos de insumos, unidades y almacenes en Srv_movimientoModel.
+- Selector GET service-inventory/users con SRV_ALMACEN r, validación de q, 20 usuarios activos máximo y proyección de ID y nombre; controlador, servicio, modelo y UsuarioRequest. Inserción de ruta aprobada por Cristian; contrato y D79 actualizados.
+- Lint de 8 PHP y 12 suites autónomas correctas: almacén catálogos 240, movimientos 213, enums 241, costos 8 casos, catálogos 336, evidencias 145, integración 169, agenda 470, bandeja 300, ejecución externa 204, proveedores 18, tarifas 81. Cero fallos; git diff --check correcto.
+- Pendiente 5b; sin prueba HTTP del nuevo endpoint ni consultas a la BD del almacén. Sin migraciones ni commit.
+
 ## 2026-12-21 11:55 (America/Mexico_City) · A backend · MVP6 4b: ajustes finales
 - Cierre lee consumo con FOR SHARE en el bloque SQL de agregación y pagina el resultado; consultas ordinarias conservan lectura sin bloqueo. Prueba SQL actualizada.
 - Aplicada la inserción GET consumption aprobada en Routes/api.php. E2E MVP4 modificada en una sola línea, para confirmar consumo cero al cerrar con facturas.

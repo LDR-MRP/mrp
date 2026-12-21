@@ -11,7 +11,7 @@ require_once "$root/Requests/Srv_ordenes/BaseOrdenRequest.php";
 require_once "$root/Requests/Srv_catalogos/BaseCatalogoRequest.php";
 require_once "$root/Requests/Srv_catalogos/EstadoRequest.php";
 require_once "$root/Requests/Srv_inventario/BaseInventarioRequest.php";
-foreach (['Almacen', 'Unidad', 'Insumo', 'Conversion', 'Nivel', 'CentroConsumo', 'Motivo', 'Parametro'] as $file) {
+foreach (['Almacen', 'Unidad', 'Insumo', 'Conversion', 'Nivel', 'CentroConsumo', 'Motivo', 'Parametro', 'Usuario'] as $file) {
     require_once "$root/Requests/Srv_inventario/{$file}Request.php";
 }
 
@@ -159,6 +159,12 @@ trait InventoryMemory
 class WarehouseFake extends Srv_almacenModel
 {
     use InventoryMemory;
+    public array $userQueries = [];
+    public function select_all(string $query, array $params = []): array
+    {
+        $this->userQueries[] = [$query, $params];
+        return [['id' => '2', 'nombre' => 'Usuario Prueba']];
+    }
     public function activeSupply(int $id): bool
     {
         return ($this->db->rows[Srv_insumoModel::INSUMO][$id]['estado'] ?? 0) === 2;
@@ -236,7 +242,8 @@ function check(bool $ok, string $message): void
 
 try {
     $db = new InventoryPDO();
-    $warehouses = new Srv_almacenesService(new WarehouseFake($db));
+    $warehouseModel = new WarehouseFake($db);
+    $warehouses = new Srv_almacenesService($warehouseModel);
     $supplies = new Srv_insumosService(new SupplyFake($db));
     $catalogs = new Srv_almacenCatalogosService(new WarehouseCatalogFake($db));
     $user = ['id' => 7, 'permissions' => ['r', 'w', 'u', 'd']];
@@ -382,7 +389,7 @@ try {
         (new ReflectionProperty(Controllers\Api\V1\Srv_inventarioController::class, $property))->setValue($controller, $service);
     }
     $actions = [
-        'r' => ['warehouses' => [], 'showWarehouse' => [1], 'levels' => [1], 'units' => [], 'supplies' => [], 'showSupply' => [1], 'conversions' => [1], 'consumptionCenters' => [], 'reasons' => [], 'parameters' => []],
+        'r' => ['users' => [], 'warehouses' => [], 'showWarehouse' => [1], 'levels' => [1], 'units' => [], 'supplies' => [], 'showSupply' => [1], 'conversions' => [1], 'consumptionCenters' => [], 'reasons' => [], 'parameters' => []],
         'w' => ['storeWarehouse' => [], 'storeUnit' => [], 'storeSupply' => [], 'storeConversion' => [1], 'storeConsumptionCenter' => [], 'storeReason' => []],
         'u' => ['updateWarehouse' => [1], 'updateLevel' => [1, 1], 'updateUnit' => [1], 'updateSupply' => [1], 'updateConversion' => [1, 2], 'updateConsumptionCenter' => [1], 'updateParameter' => [$key]],
         'd' => ['warehouseStatus' => [1], 'unitStatus' => [1], 'supplyStatus' => [1], 'conversionStatus' => [1, 2], 'consumptionCenterStatus' => [1], 'reasonStatus' => [1]],
@@ -394,6 +401,18 @@ try {
         }
     }
     $controller->request = ['auth_user' => $read];
+    foreach ([[], ['q' => ' A '], ['q' => ['Ana']], ['q' => '  ']] as $query) {
+        $_GET = $query;
+        check($controller->users()->code === 422, 'Búsqueda de usuario requiere dos caracteres de texto');
+    }
+    check($warehouseModel->userQueries === [], 'Permiso y validación antes de consultar usuarios');
+    $_GET = ['q' => '  Pr%_  '];
+    $response = $controller->users();
+    check($response->code === 200 && $response->data === [['id' => 2, 'nombre' => 'Usuario Prueba']], 'Selector devuelve exclusivamente ID y nombre con permiso de almacén r');
+    [$query, $params] = $warehouseModel->userQueries[0];
+    check(str_contains($query, "SELECT idusuario AS id, CONCAT(nombres, ' ', apellidos) AS nombre") && str_contains($query, 'WHERE status = 1'), 'Proyección mínima y usuarios activos');
+    check(str_contains($query, "LIKE ? ESCAPE '!'") && str_contains($query, 'ORDER BY nombre, idusuario LIMIT 20') && $params === ['%Pr!%!_%'], 'Búsqueda literal parametrizada, orden estable y máximo 20');
+    $_GET = [];
     check($controller->warehouses()->code === 200, 'API lectura con r');
     check($controller->showWarehouse('abc')->code === 422, 'API ID inválido');
     $controller->request = ['auth_user' => $update];
@@ -410,7 +429,8 @@ try {
     require "$root/Routes/api.php";
     $routes = array_values(array_filter(Libraries\Core\Route::$routes, static fn($route) => str_starts_with($route['uri'], 'api/v1/service-inventory/')
         && $route['action'][0] === Controllers\Api\V1\Srv_inventarioController::class));
-    check(count($routes) === 29, 'API registra 29 endpoints');
+    check(count($routes) === 30, 'API registra 30 endpoints');
+    check(count(array_filter($routes, static fn($route) => $route['uri'] === 'api/v1/service-inventory/users' && $route['action'][1] === 'users')) === 1, 'Ruta del selector de usuarios');
     $methodsByPermission = ['r' => 'GET', 'w' => 'POST', 'u' => 'PUT', 'd' => 'POST'];
     $registered = [];
     foreach ($routes as $route) {

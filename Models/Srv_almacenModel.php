@@ -19,6 +19,14 @@ class Srv_almacenModel extends Srv_inventarioCatalogoBaseModel
         return (bool)$this->select('SELECT idusuario FROM usuarios WHERE idusuario = ? AND status = 1 LIMIT 1 FOR UPDATE', [$id]);
     }
 
+    public function users(string $query): array
+    {
+        $pattern = '%' . strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        return $this->select_all("SELECT idusuario AS id, CONCAT(nombres, ' ', apellidos) AS nombre
+            FROM usuarios WHERE status = 1 AND CONCAT(nombres, ' ', apellidos) LIKE ? ESCAPE '!'
+            ORDER BY nombre, idusuario LIMIT 20", [$pattern]);
+    }
+
     public function hasStock(int $id): bool
     {
         return (bool)$this->select('SELECT idinsumo FROM srv_tra_existencias WHERE idalmacen = ? AND cantidad > 0 LIMIT 1 FOR UPDATE', [$id]);

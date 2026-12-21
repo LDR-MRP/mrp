@@ -546,11 +546,22 @@ try {
     check(str_contains($sql->queries[0][0], 'n.estado = 2') && str_contains($sql->queries[0][0], 'COALESCE(e.cantidad, 0.0000)'), 'Niveles activos sin existencia con saldo cero');
     check($sql->queries[0][1] === [2, 2], 'Stock y nivel del mismo almacén');
     $sql->queries = [];
+    $sql->document(2);
+    $sql->byUuid('uuid-prueba');
+    foreach ($sql->queries as [$query, $params]) {
+        check(str_contains($query, 'a.nombre AS almacen') && str_contains($query, 'destino.nombre AS almacen_destino') && str_contains($query, 'LEFT JOIN srv_cat_almacenes destino'), 'Detalle y reintento incluyen almacén y destino opcional');
+    }
+    check($sql->queries[0][1] === [2] && $sql->queries[1][1] === ['uuid-prueba'], 'Detalle por ID y UUID parametrizados');
+    $sql->queries = [];
+    $sql->lines(2);
+    check(str_contains($sql->queries[0][0], 's.clave, s.descripcion, u.clave AS unidad') && str_contains($sql->queries[0][0], 'captura.clave AS unidad_capturada') && str_contains($sql->queries[0][0], 'a.nombre AS almacen') && $sql->queries[0][1] === [2], 'Detalle de líneas incluye insumo, unidades y almacén');
+    $sql->queries = [];
     $sql->resultRows = array_map(static fn($id) => ['idlinea' => $id], [9, 8, 7, 6]);
     $page = $sql->kardex(2, 1, ['limit' => 3, 'cursor' => 10, 'con_total' => true]);
     check($page['total'] === 9 && count($page['items']) === 3 && $page['next_cursor'] === 7, 'Cursor de kárdex es la última línea mostrada');
     check(str_contains($sql->queries[0][0], 'd.folio, d.serie') && str_contains($sql->queries[0][0], 'l.idlinea < ?') && str_contains($sql->queries[0][0], 'ORDER BY l.idlinea DESC LIMIT 4') && $sql->queries[0][1] === [2, 1, 10], 'Kárdex histórico con cursor por almacén e insumo');
     check($sql->queries[1][1] === [2, 1] && !str_contains($sql->queries[1][0], 'l.idlinea < ?'), 'Total de kárdex independiente del cursor');
+    check(str_contains($sql->queries[0][0], 's.clave, s.descripcion, u.clave AS unidad') && str_contains($sql->queries[0][0], 'captura.clave AS unidad_capturada') && str_contains($sql->queries[0][0], 'a.nombre AS almacen, origen.nombre AS almacen_origen, destino.nombre AS almacen_destino'), 'Kárdex incluye insumo, unidades y nombres de almacenes');
     $sql->queries = [];
     $sql->resultRows = [['idlinea' => 1]];
     $page = $sql->kardex(2, 1, ['cursor' => 2]);
