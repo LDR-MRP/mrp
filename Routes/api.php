@@ -240,6 +240,7 @@ Route::post('api/v1/srm/bank-accounts', [SrmController::class, 'storeBankAccount
 Route::get('api/v1/service-orders', [Srv_ordenesController::class, 'index'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/kpis', [Srv_ordenesController::class, 'kpis'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/catalogs', [Srv_ordenesController::class, 'catalogs'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/supplies', [Srv_ordenesController::class, 'supplies'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/vin-lookup/{vin}', [Srv_ordenesController::class, 'vinLookup'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/by-vin/{vin}', [Srv_ordenesController::class, 'byVin'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/checklists/{tipo}', [Srv_ordenesController::class, 'checklists'])->middleware([AuthMiddleware::class]);
