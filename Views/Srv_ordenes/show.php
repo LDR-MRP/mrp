@@ -24,6 +24,7 @@
             </div>
             <div id="ot-acciones" class="srv-acciones d-flex flex-wrap align-items-start gap-2"></div>
         </div>
+        <p id="ot-aviso-documentos" class="alert alert-warning d-none mt-3 mb-0" role="status"></p>
         <ol id="ot-avance" class="srv-avance" aria-label="Avance del flujo"></ol>
     </div></div>
     <div class="srv-indicadores">
@@ -35,6 +36,7 @@
         <div class="srv-indicador">
             <p class="srv-indicador-etiqueta">Costo estimado / real</p>
             <p class="srv-indicador-valor"><span id="ot-estimado">—</span> <small>/ <span id="ot-real">—</span></small></p>
+            <table class="srv-costos"><tbody id="ot-costos-kpi"></tbody></table>
             <p class="srv-indicador-nota" id="ot-costo-nota"></p>
         </div>
         <div class="srv-indicador">

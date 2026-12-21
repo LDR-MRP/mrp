@@ -151,3 +151,16 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | 4a-08 | Cambiar salario u horas después de asignar una actividad. | Aviso visible; la actividad conserva su tarifa congelada. |
 | 4a-09 | Entrar con cuenta sin SRV_TARIFAS r por menú y URL directa /srv_tarifas. | Opción ausente y acceso directo bloqueado en el servidor; sin salarios ni pantalla. |
 | 4a-10 | Entrar con SRV_TARIFAS r sin w/u/d y consultar otras pantallas de Servicios. | Tarifas e historial en lectura; sin botones de escritura ni salarios en otras pantallas. |
+
+## MVP4 — pruebas manuales 4b (pantallas de OT)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 4b-01 | En Alcance, crear actividad técnica y externa, guardar y adjuntar cotización al proveedor. Editar y guardar nuevamente conservando el proveedor. | Selector y campos correctos; payload conserva idactividad vigente, tipo_ejecutor e idproveedor. Cotización vinculada a la versión nueva. Cambiar proveedor exige nueva cotización. |
+| 4b-02 | Enviar a autorización sin cotización vigente, intentar autorizar, adjuntar cotización y autorizar. | Aviso y 422 tal como llega; después, razón social y RFC congelados. |
+| 4b-03 | Iniciar trabajos, registrar inicio, fin y observaciones del proveedor; registrar actividad técnica por separado. | Solo se asignan técnicos a actividades internas; proveedor sin horas ni tramos; ejecución técnica conserva su flujo. |
+| 4b-04 | Solicitar adicional de proveedor como reproceso con cobro, cargar su cotización y autorizar; repetir con rechazo y comentario. | Pendiente con chip de cotización; acciones de autorización/rechazo según permisos. Rechazado queda fuera de ejecución y presupuesto autorizado. |
+| 4b-05 | Enviar a Calidad con proveedor terminado sin factura; adjuntar factura y guardar importe durante Calidad; repetir en Liberada. | Se conservan estatus y fechas; el payload solo envía idactividad y costo_real para externos, materiales vacío. |
+| 4b-06 | En Liberada, intentar cerrar sin factura o importe de un proveedor, completar faltantes y foto de cierre, cerrar. | Aviso, lista de facturas e importes y rechazo 422 hasta completar requisitos. |
+| 4b-07 | Consultar costos con y sin SRV_TARIFAS r y comparar una OT previa al MVP4. | Mano de obra, servicios externos, materiales y total estimado/real; importes protegidos como raya con tooltip Restringido; tarifa solo cuando llega en respuesta. Importes manuales históricos visibles. |
+| 4b-08 | Consultar evidencias y alcance histórico; comprobar permisos de solo lectura. | Documentos identificados por tipo y actividad; sin controles de escritura, campos de materiales generales de nueva captura ni salarios. |

@@ -8,6 +8,13 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 18:19 (America/Mexico_City) · B frontend · MVP4 bloque 4b
+- OT: selector de ejecutor, cotización y factura por ID vigente, alertas y ejecución externa sin horas; lectura con identidad del ejecutor y evidencias vinculadas.
+- Alcance: revisión del payload confirma idactividad existente, tipo_ejecutor explícito e idproveedor (null para técnico); proveedor con horas cero. Inicio asigna solo técnicos.
+- Costos desglosados y restringidos en KPI, tarjeta y cierre; tarifa solo si la respuesta la incluye. Restaurados adicionales y acciones de autorización/rechazo, con D68 (D66/D67 existentes).
+- Modificados show.js, show.php, partials modales, tab_alcance y tab_cierre; README, guía visual y guion manual actualizados. Materiales generales conservan D41.
+- Verificación: lint de cuatro PHP en mrp-app, node --check y git diff --check correctos. Pendiente validar flujo manual en navegador; sin E2E.
+
 ## 2026-12-20 18:08 (America/Mexico_City) · B frontend · Ajuste MVP4 bloque 4a
 - Catálogos: pestañas Tipos de servicio y Proveedores externos, restauradas por hash; contenido de tipos de servicio conservado.
 - Proveedores: lista de tipos con estado y conteo activo, detalle con búsqueda por razón social o RFC y alta con tipo seleccionado.

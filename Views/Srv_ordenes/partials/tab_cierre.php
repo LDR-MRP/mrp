@@ -1,5 +1,13 @@
 <h5>Costos y cierre</h5>
 <div class="table-responsive srv-tabla-marco mb-3"><table class="table srv-tabla"><thead><tr><th>Concepto</th><th>Estimado</th><th>Real</th></tr></thead><tbody id="ot-costos"></tbody></table></div>
+<div id="cierre-proveedores-bloque" class="d-none mb-3">
+    <h6>Facturas de proveedores</h6>
+    <p id="cierre-aviso-facturas" class="alert alert-warning d-none" role="status"></p>
+    <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla">
+        <thead><tr><th>Actividad</th><th>Ejecutor</th><th>Factura</th><th>Importe real</th></tr></thead>
+        <tbody id="cierre-proveedores"></tbody>
+    </table></div>
+</div>
 <h6>Evidencias</h6><div id="ot-evidencias" class="mb-3"></div>
 <form id="form-evidencias" enctype="multipart/form-data"><fieldset disabled>
     <legend>Subir evidencias</legend>

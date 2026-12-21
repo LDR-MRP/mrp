@@ -71,6 +71,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D65 | Tarifas con BCMath y redondeo half-up a 4 decimales; costo de actividad a 2 al final. Baja y reactivación de tarifa con historial, ID de ruta = tecnicoid. Escrituras de proveedores serializadas con GET_LOCK propio y timeout de 5 s (409). |
 | D66 | Agenda desde por_autorizar. Al cancelar, rechazar la autorización o versionar el alcance se liberan las reservas afectadas con baja lógica y auditoría. Reasignar antes de autorizar recalcula estimado y total de OT; luego se conserva el presupuesto autorizado. |
 | D67 | Se admite registrar importe y evidencia de factura de proveedor en en_calidad y liberada, con auditoría y sin transición de estatus (implementación en 3b). |
+| D68 | Se restablece en pantalla la solicitud y autorización de adicionales; D41 sigue vigente para materiales generales. |
 
 ### MVP4 — planificación de los bloques siguientes
 
