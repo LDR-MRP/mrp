@@ -8,6 +8,21 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 09:44 (America/Mexico_City) · A backend · MVP6 cierre 2c
+- Inserciones de rutas aprobadas por Cristian: 29 endpoints de inventario con `AuthMiddleware`; las seis rutas de status usan POST y permiso d, según D70 y el patrón existente. Núcleo intacto.
+- Suite `test_almacen_catalogos.php`: 227 comprobaciones sin fallos, incluye métodos HTTP, controladores, middleware y permisos. Lint de Routes/api.php y suite correcto; sin BD.
+- Pendiente regenerar autoload por Cristian y validar HTTP en entorno local.
+
+## 2026-12-21 09:31 (America/Mexico_City) · A backend · MVP6 revisión 2b y preparación 2c
+- Motivos reactivables; unidad base bloqueada con conversiones, niveles o movimientos; bajas con saldo positivo devuelven 409; planta inmutable y responsable activo en almacenes; errores 500 registrados con metadatos de excepción sin payload. D69 agregado.
+- Creado `Srv_inventarioController.php` con 29 operaciones, permisos por método y validación de IDs. Propuesta de inserciones para `Routes/api.php` y soporte `Route::patch()` pendiente de aprobación; archivos compartidos sin editar.
+- Verificación: lint de 8 PHP, suite de almacén con 133 comprobaciones sin fallos y `git apply --check` de ambos diffs; sin BD. Pendiente aplicar rutas y regenerar autoload por Cristian.
+
+## 2026-12-20 23:46 (America/Mexico_City) · A backend · MVP6 bloque 2b
+- Creados ocho Requests y tres modelos/servicios para almacenes, niveles, unidades, insumos, conversiones, centros de consumo, motivos y parámetro de variación.
+- Bases de inventario comparten validación decimal, SQL parametrizado, permisos SRV_ALMACEN y transacción con bloqueo de catálogo y auditoría; claves únicas respetan el DDL de srv_010.
+- Verificación: `php -l` en los 18 PHP nuevos y `test_almacen_catalogos.php` con 78 comprobaciones sin fallos, dobles en memoria y sin BD. Pendiente bloque 2c y regeneración de autoload por Cristian.
+
 ## 2026-12-20 23:35 (America/Mexico_City) · A backend · MVP6 bloque 2a
 - Creados `migrations/srv_011_modulo_almacen.sql` y `migrations/srv_011_rollback_local.sql`: módulo 214, permisos r/w/u/d para el rol 81 y protección ante colisiones de ID o título.
 - Migración idempotente según srv_009; conserva permisos existentes. Reversa local limitada al módulo identificado por ID y título.
