@@ -8,6 +8,12 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 15:20 (America/Mexico_City) · A backend · MVP6 6a: salidas de OT para devolución
+- Srv_movimientoModel, Srv_movimientosService y Srv_movimientosController incorporan consulta por OT con cantidades en unidad base, pendiente por línea y costo original; históricas sin salidas. Permiso SRV_ALMACEN r e inserción aprobada en Routes/api.php.
+- Detalle de OT ya expone plantaid entero; comprobación agregada a test_integracion. Test_almacen_movimientos cubre pendiente inicial, devolución parcial y total, aislamiento, permiso y ruta. Contrato API actualizado.
+- Lint de 6 PHP, 12 suites autónomas con 2450 comprobaciones/casos y cero fallos (almacén movimientos 227, integración 170); git diff --check correcto.
+- Pendiente 6b, 6c y validación autenticada con MySQL real. Sin migraciones ni commit.
+
 ## 2026-12-21 14:47 (America/Mexico_City) · B frontend / A backend · MVP6 5c: ajustes de revisión
 - Detalle y reintento de vale devuelven nombre completo del técnico receptor mediante LEFT JOIN, sin otros datos de usuario. Existencias, detalle y kárdex incluyen decimales de unidad base y, cuando aplica, de captura.
 - Formato compartido es-MX en inventario/index.js: importes y valores con $ y 2 decimales, costos y promedios con $ y 4, cantidades con precisión y clave de su unidad. Aplicado también a vista previa y alerta de variación; payload conserva cadenas originales.

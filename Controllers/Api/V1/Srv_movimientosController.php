@@ -44,11 +44,16 @@ class Srv_movimientosController
         return $this->respond('r', fn($service, $user) => $service->kardex($user, new ConsultaMovimientoRequest('kardex', $_GET)));
     }
 
-    private function positiveId(int|string $id): int
+    public function orderOutputs(int|string $id)
+    {
+        return $this->respond('r', fn($service, $user) => $service->orderOutputs($user, $this->positiveId($id, 'idorden')));
+    }
+
+    private function positiveId(int|string $id, string $field = 'iddocumento'): int
     {
         $validated = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($validated === false) {
-            throw new \InvalidArgumentException(json_encode(['iddocumento' => 'Identificador no válido.']));
+            throw new \InvalidArgumentException(json_encode([$field => 'Identificador no válido.']));
         }
         return $validated;
     }

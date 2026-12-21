@@ -46,6 +46,25 @@ class Srv_movimientoModel extends Mysql
         );
     }
 
+    public function orderOutputs(int $order): array
+    {
+        return $this->select_all("SELECT l.idlinea, d.iddocumento, d.folio, l.idalmacen, a.nombre AS almacen,
+                   l.idinsumo, s.clave, s.descripcion, s.idunidad, u.clave AS unidad,
+                   u.decimales AS decimales_unidad, -l.cantidad_base AS cantidad_salida,
+                   COALESCE((SELECT SUM(r.cantidad_base) FROM srv_tra_alm_lineas r
+                             WHERE r.idlinea_origen = l.idlinea AND r.tipo = 'devolucion_ot'), 0) AS cantidad_devuelta,
+                   l.costo_unitario_base
+            FROM srv_tra_alm_lineas l
+            JOIN srv_tra_alm_documentos d ON d.iddocumento = l.iddocumento
+            JOIN srv_tra_ordenes o ON o.idorden = d.idorden
+            JOIN srv_cat_almacenes a ON a.idalmacen = l.idalmacen
+            JOIN srv_cat_insumos s ON s.idinsumo = l.idinsumo
+            JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
+            WHERE d.idorden = ? AND o.estado != 0 AND o.materiales_historicos = 0
+              AND d.tipo = 'salida_ot' AND l.tipo = 'salida_ot'
+            ORDER BY l.idlinea DESC", [$order]);
+    }
+
     public function conversion(int $supply, int $unit): array|false
     {
         return $this->select('SELECT factor, estado FROM srv_cat_insumo_conversiones WHERE idinsumo = ? AND idunidad = ? LIMIT 1 FOR SHARE', [$supply, $unit]);

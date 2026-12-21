@@ -341,6 +341,7 @@ try {
     $expect(200, fn() => $service->saveScope($id, $scope([$c('sistema', 8), $c('presion', 32.5), $c('diagnostico', '')]), $user), 'Alcance 2');
     verify($pdo->t['programacion'][1]['estado'] === 1 && $pdo->t['actividades'][$previousId]['estado'] === 0, 'Versionado libera programación anterior');
     $detail = $expect(200, fn() => $service->show($id, $user), 'Detalle')->data;
+    verify($detail['plantaid'] === $user['plantaid'], 'Detalle expone plantaid para filtrar almacenes de la OT');
     verify(count($detail['actividades']) === 1 && $detail['actividades'][0]['campos'] == [
         ['clave' => 'sistema', 'etiqueta' => 'Sistema', 'tipo_dato' => 'lista', 'valor' => 'Frenos', 'idopcion' => 8],
         ['clave' => 'presion', 'etiqueta' => 'Presión', 'tipo_dato' => 'numero', 'valor' => '32.5', 'idopcion' => null],

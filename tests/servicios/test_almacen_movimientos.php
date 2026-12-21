@@ -131,6 +131,27 @@ class MovementMemory extends Srv_movimientoModel
         }
         return $origin + ['cantidad_devuelta' => $quantity, 'importe_devuelto' => $amount];
     }
+    public function orderOutputs(int $order): array
+    {
+        if (!isset($this->orders[$order]) || $this->orders[$order]['materiales_historicos']) {
+            return [];
+        }
+        $items = [];
+        foreach (array_reverse($this->db->lines) as $line) {
+            $document = $this->db->documents[$line['iddocumento']];
+            if ($line['tipo'] !== 'salida_ot' || $document['tipo'] !== 'salida_ot' || $document['idorden'] !== $order) {
+                continue;
+            }
+            $returned = '0.0000';
+            foreach ($this->db->lines as $entry) {
+                if ($entry['tipo'] === 'devolucion_ot' && $entry['idlinea_origen'] === $line['idlinea']) {
+                    $returned = bcadd($returned, $entry['cantidad_base'], 4);
+                }
+            }
+            $items[] = $line + ['cantidad_salida' => bcsub('0', $line['cantidad_base'], 4), 'cantidad_devuelta' => $returned];
+        }
+        return $items;
+    }
     public function conversion(int $supply, int $unit): array|false
     {
         return $unit === 3 ? ['factor' => '3.785411', 'estado' => 2] : false;
@@ -409,6 +430,12 @@ try {
     check($otOut->code === 201 && $otOut->data['serie'] === 'S' && $otOut->data['idorden'] === 1, 'Salida OT vinculada a la orden');
     $original = $otOut->data['lineas'][0];
     check($original['cantidad_base'] === '-3.0000' && $original['costo_unitario_base'] === '0.3333' && $original['importe'] === '-1.00', 'Salida OT usa promedio y toma valor restante exacto');
+    $outputs = $otService->orderOutputs($user, 1);
+    check($outputs->code === 200 && count($outputs->data) === 1 && $outputs->data[0]['cantidad_salida'] === '3.0000'
+        && $outputs->data[0]['cantidad_devuelta'] === '0.0000' && $outputs->data[0]['cantidad_pendiente'] === '3.0000'
+        && $outputs->data[0]['idlinea'] === $original['idlinea'], 'Lista de salidas en unidad base y pendiente inicial');
+    check($otService->orderOutputs($user, 4)->data === [] && $otService->orderOutputs($user, 2)->data === []
+        && $otService->orderOutputs($user, 99)->data === [], 'Aísla por OT y devuelve vacío para históricas o inexistentes');
     check(array_slice($otDb->events, 0, 7) === ['ot:1', 'folio', 'catalog:almacen:1', 'catalog:insumo:1', 'catalog:tecnico:2', 'catalog:unidad:1', 'lock:1:1'], 'Bloqueos de salida OT: orden, folio, catálogos y existencia');
     check($otReverse($otOut->data['iddocumento'])->code === 409, 'Salida OT no admite reverso');
     check($otService->reverse($user, $otOut->data['iddocumento'], new ReversoRequest([
@@ -424,6 +451,9 @@ try {
     check($partial->code === 201 && $partial->data['serie'] === 'E' && $partial->data['idorden'] === 1, 'Devolución OT parcial registrada');
     check($partial->data['lineas'][0]['importe'] === '0.33' && $partial->data['lineas'][0]['costo_unitario_base'] === '0.3333', 'Devolución parcial usa costo de salida con half-up');
     check($partial->data['lineas'][0]['idlinea_origen'] === $original['idlinea'], 'Persiste vínculo a la salida');
+    $outputs = $otService->orderOutputs($user, 1)->data;
+    check(count($outputs) === 1 && $outputs[0]['cantidad_devuelta'] === '1.0000' && $outputs[0]['cantidad_pendiente'] === '2.0000'
+        && $outputs[0]['costo_unitario_base'] === '0.3333', 'Consulta de devolución parcial conserva costo original');
     check($partial->data['lineas'][0]['umbral_variacion_pct'] === null && $partial->data['lineas'][0]['alerta_variacion_confirmada'] === 0, 'Devolución no genera alerta pese al cambio de promedio');
     check(array_slice($otDb->events, 0, 7) === ['ot:1', 'folio', 'catalog:almacen:1', 'catalog:insumo:1', 'catalog:unidad:1', 'lock:1:1', 'saldo:' . $original['idlinea']], 'Consulta de saldo dentro de la transacción, después del bloqueo de OT y existencias');
     check($otStore($returnPayload)->code === 200, 'Devolución idempotente');
@@ -435,6 +465,8 @@ try {
     $total = $otStore(payload('devolucion_ot', [$returnLine('1', $original['idlinea'])], $returnHeader));
     check($second->code === 201 && $second->data['lineas'][0]['importe'] === '0.33', 'Segunda parcial al costo original');
     check($total->code === 201 && $total->data['lineas'][0]['importe'] === '0.34', 'Devolución final toma el importe restante exacto');
+    $outputs = $otService->orderOutputs($user, 1)->data;
+    check(count($outputs) === 1 && $outputs[0]['cantidad_devuelta'] === '3.0000' && $outputs[0]['cantidad_pendiente'] === '0.0000', 'Salida totalmente devuelta queda visible con pendiente cero');
     check($otDb->stock['1:1'] === ['cantidad' => '4.0000', 'valor_total' => '11.00'], 'Devolución total conserva cantidad y valor');
     check($otStore(payload('devolucion_ot', [$returnLine('0.0001', $original['idlinea'])], $returnHeader))->code === 422, 'Salida totalmente devuelta');
 
@@ -505,6 +537,13 @@ try {
         && str_contains($sql->queries[1][0], 'SUM(r.cantidad_base)') && str_contains($sql->queries[1][0], 'SUM(r.importe)')
         && str_contains($sql->queries[1][0], 'FOR SHARE')
         && $sql->queries[1][1] === [5, 7, 1, 2], 'SQL lee saldo vigente por línea de origen de la misma OT, almacén e insumo');
+    $sql->orderOutputs(7);
+    [$outputQuery, $outputParams] = $sql->queries[2];
+    check($outputParams === [7] && str_contains($outputQuery, 'd.idorden = ?') && str_contains($outputQuery, 'o.materiales_historicos = 0')
+        && str_contains($outputQuery, "d.tipo = 'salida_ot' AND l.tipo = 'salida_ot'")
+        && str_contains($outputQuery, "r.idlinea_origen = l.idlinea AND r.tipo = 'devolucion_ot'")
+        && str_contains($outputQuery, '-l.cantidad_base AS cantidad_salida') && str_contains($outputQuery, 'SUM(r.cantidad_base)')
+        && str_contains($outputQuery, 'u.idunidad = s.idunidad') && str_contains($outputQuery, 'l.costo_unitario_base'), 'SQL de salidas por OT, unidad base y devoluciones por origen');
     $unauthorized = ['id' => 1, 'permissions' => []];
     check($service->store($unauthorized, new MovimientoRequest($purchase))->code === 403, 'Permiso de registrar incluso para reintento');
     check($service->reverse($unauthorized, 1, new ReversoRequest(['operacion_uuid' => uuid()]))->code === 403, 'Permiso de revertir');
@@ -653,11 +692,13 @@ try {
     check($controller->reverse((string)$created->data['iddocumento'])->code === 422, 'API exige motivo del reverso');
     $_POST = [];
     $controller->request['auth_user'] = $unauthorized;
-    foreach (['index' => [], 'store' => [], 'show' => ['1'], 'reverse' => ['1'], 'stock' => [], 'kardex' => []] as $method => $args) {
+    foreach (['index' => [], 'store' => [], 'show' => ['1'], 'reverse' => ['1'], 'stock' => [], 'kardex' => [], 'orderOutputs' => ['1']] as $method => $args) {
         check($controller->$method(...$args)->code === 403, "API verifica permiso de $method");
     }
     $controller->request['auth_user'] = ['id' => 1, 'permissions' => ['r']];
     check($controller->index()->code === 200 && $controller->store()->code === 403 && $controller->reverse('1')->code === 403, 'API distingue r, w y u');
+    check($controller->orderOutputs('1')->code === 200 && $controller->orderOutputs('0')->code === 422, 'API lista salidas con r y valida identificador de OT');
+    check($otService->orderOutputs($unauthorized, 1)->code === 403, 'Servicio de salidas exige permiso r de almacén');
 
     require_once "$root/Libraries/Core/Route.php";
     require "$root/Routes/api.php";
@@ -668,6 +709,7 @@ try {
         'reverse' => ['POST', 'api/v1/service-inventory/movements/{id}/reverse'],
         'stock' => ['GET', 'api/v1/service-inventory/stock'],
         'kardex' => ['GET', 'api/v1/service-inventory/kardex'],
+        'orderOutputs' => ['GET', 'api/v1/service-inventory/orders/{id}/outputs'],
     ];
     $registered = [];
     foreach (Libraries\Core\Route::$routes as $route) {
@@ -677,7 +719,7 @@ try {
             check($route['middlewares'] === [Middlewares\AuthMiddleware::class] && is_callable([$controller, $method]), "Ruta protegida de $method");
         }
     }
-    check($registered === $expectedRoutes, 'Seis rutas de movimientos con verbos y URI correctos');
+    check($registered === $expectedRoutes, 'Siete rutas de movimientos con verbos y URI correctos');
     echo "OK: almacén movimientos, $checks comprobaciones; sin BD.\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'ERROR: ' . $e->getMessage() . "\n");

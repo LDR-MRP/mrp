@@ -134,6 +134,18 @@ class Srv_movimientosService
         });
     }
 
+    public function orderOutputs(array $user, int $id): ServiceResponse
+    {
+        return $this->read($user, function () use ($id): array {
+            $items = $this->model->orderOutputs($id);
+            foreach ($items as &$item) {
+                $item['cantidad_pendiente'] = bcsub($item['cantidad_salida'], $item['cantidad_devuelta'], 4);
+            }
+            unset($item);
+            return $items;
+        });
+    }
+
     public function index(array $user, ConsultaMovimientoRequest $request): ServiceResponse
     {
         return $this->read($user, function () use ($request): array {
