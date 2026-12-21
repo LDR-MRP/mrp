@@ -246,6 +246,7 @@ Route::get('api/v1/service-orders/checklists/{tipo}', [Srv_ordenesController::cl
 Route::get('api/v1/service-orders/evidences/{evId}/file', [Srv_ordenesController::class, 'downloadEvidence'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-orders', [Srv_ordenesController::class, 'store'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/{id}', [Srv_ordenesController::class, 'show'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/{id}/consumption', [Srv_ordenesController::class, 'consumption'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-orders/{id}', [Srv_ordenesController::class, 'update'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-orders/{id}/inspection', [Srv_ordenesController::class, 'inspect'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-orders/{id}/scope', [Srv_ordenesController::class, 'saveScope'])->middleware([AuthMiddleware::class]);
