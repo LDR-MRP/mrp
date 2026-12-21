@@ -503,7 +503,8 @@ try {
     $sql->returnOrigin(5, 7, 1, 2);
     check(str_contains($sql->queries[1][0], "d.tipo = 'salida_ot'") && str_contains($sql->queries[1][0], "r.tipo = 'devolucion_ot'")
         && str_contains($sql->queries[1][0], 'SUM(r.cantidad_base)') && str_contains($sql->queries[1][0], 'SUM(r.importe)')
-        && $sql->queries[1][1] === [5, 7, 1, 2], 'SQL agrega las devoluciones por línea de origen y exige la misma OT, almacén e insumo');
+        && str_contains($sql->queries[1][0], 'FOR SHARE')
+        && $sql->queries[1][1] === [5, 7, 1, 2], 'SQL lee saldo vigente por línea de origen de la misma OT, almacén e insumo');
     $unauthorized = ['id' => 1, 'permissions' => []];
     check($service->store($unauthorized, new MovimientoRequest($purchase))->code === 403, 'Permiso de registrar incluso para reintento');
     check($service->reverse($unauthorized, 1, new ReversoRequest(['operacion_uuid' => uuid()]))->code === 403, 'Permiso de revertir');

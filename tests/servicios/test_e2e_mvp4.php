@@ -455,7 +455,7 @@ function run3b(PDO $db, array $context, string $temp): void
     expect($flow->close($id, $actor), 422, 'Cierre sin factura del adicional');
     $upload($extraId, 'factura');
     $evidence->store($id, 'cierre', [$file('png')], $actor);
-    expect($flow->close($id, $actor), 200, 'Cierre con facturas');
+    expect($flow->close($id, $actor, ['confirmar_consumo_cero' => true]), 200, 'Cierre con facturas');
     check($orders->get($id)['estatus'] === 'finalizada', 'La OT no se cerró.');
     echo "OK 3b-05: factura tardía, restricciones de edición y cierre con facturas.\n";
 }

@@ -8,6 +8,20 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 11:55 (America/Mexico_City) · A backend · MVP6 4b: ajustes finales
+- Cierre lee consumo con FOR SHARE en el bloque SQL de agregación y pagina el resultado; consultas ordinarias conservan lectura sin bloqueo. Prueba SQL actualizada.
+- Aplicada la inserción GET consumption aprobada en Routes/api.php. E2E MVP4 modificada en una sola línea, para confirmar consumo cero al cerrar con facturas.
+- Lint de los cinco PHP ajustados y git diff --check correctos. Las 13 suites pasan: movimientos 208, almacén catálogos 227, enums 241, costos 8 casos, catálogos 336, evidencias 145, integración 169, agenda 470, bandeja 300, ejecución externa 204, proveedores 18, tarifas 81 y E2E MVP4 11 casos.
+- E2E con MySQL real: rollback confirmado, conteos idénticos en las 37 tablas. Pendiente validación de concurrencia real entre devoluciones. Sin migraciones ni commit.
+
+## 2026-12-21 11:34 (America/Mexico_City) · A backend · MVP6 4b: estimado, consumo y cierre de OT
+- `returnOrigin` usa FOR SHARE para leer saldo vigente; prueba SQL actualizada. Cambios de estimado, costos y cierre en modelos, servicios y Requests de OT, controlador y contrato API.
+- OT de almacén: idinsumo activo, unidad base y propuesta de costo ponderado por planta editable; cero si no hay existencias. Costos reales y consumo por insumo desde kárdex, con desviación frente al estimado vigente. Captura y cierre históricos conservados.
+- Cierre con consumo cero exige confirmación, usuario y fecha en la misma transacción; si hay cantidad real ignora la marca. Cancelación conserva movimientos; respuestas de escritura sin r protegen importes.
+- Lint de 14 PHP y git diff --check correctos. Suites autónomas OK: movimientos 208, almacén catálogos 227, enums 241, costos 8 casos, catálogos 336, evidencias 145, integración 168, agenda 470, bandeja 300, ejecución externa 204, proveedores 18.
+- Tarifas: arranque local OK y 81 comprobaciones sin fallos. E2E MVP4: falla «Cierre con facturas: esperado 200, recibido 422» (llamada sin confirmación); rollback con conteos idénticos en 37 tablas. Suite E2E intacta.
+- Diff de una inserción de ruta GET consumption en `/tmp/mvp6-bloque-4b-rutas.diff`, git apply --check correcto; pendiente autorización/aplicación de ruta, decisión sobre E2E y concurrencia real de devoluciones. Sin migraciones ni commit.
+
 ## 2026-12-21 11:12 (America/Mexico_City) · A backend · MVP6 4a: movimientos de OT
 - Modificados `Srv_movimientosService`, `Srv_movimientoModel`, `MovimientoRequest`, `test_almacen_movimientos.php`, README (D77/D78) y contrato API. Ruta POST y permiso w existentes.
 - Salidas y devoluciones por OT con bloqueo FOR UPDATE → folio → catálogos → existencias; saldo por devolver consultado en la misma transacción. Se validan planta, estatus, OT histórica, técnico y línea de origen. Reversos de OT rechazados.
