@@ -408,7 +408,8 @@ try {
 
     require_once "$root/Libraries/Core/Route.php";
     require "$root/Routes/api.php";
-    $routes = array_values(array_filter(Libraries\Core\Route::$routes, static fn($route) => str_starts_with($route['uri'], 'api/v1/service-inventory/')));
+    $routes = array_values(array_filter(Libraries\Core\Route::$routes, static fn($route) => str_starts_with($route['uri'], 'api/v1/service-inventory/')
+        && $route['action'][0] === Controllers\Api\V1\Srv_inventarioController::class));
     check(count($routes) === 29, 'API registra 29 endpoints');
     $methodsByPermission = ['r' => 'GET', 'w' => 'POST', 'u' => 'PUT', 'd' => 'POST'];
     $registered = [];
