@@ -79,6 +79,17 @@ class Srv_ordenesService
         });
     }
 
+    public function supplies(string $query, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($query, $user): array {
+            $this->permission($user, 'r');
+            return array_map(static fn(array $row): array => [
+                'idinsumo' => (int)$row['idinsumo'], 'clave' => $row['clave'],
+                'descripcion' => $row['descripcion'], 'unidad' => $row['unidad'],
+            ], $this->ordenModel->supplies($query));
+        });
+    }
+
     public function checklists(string $tipo, array $user): ServiceResponse
     {
         return $this->run(function () use ($tipo, $user): array {
@@ -131,11 +142,17 @@ class Srv_ordenesService
             $order = $this->order($idorden, $user);
             $this->permission($user, 'r');
             $historical = $this->costService->isHistorical($order);
+            $items = $historical ? [] : $this->costService->consumption(
+                $this->activities($idorden), $this->materials($idorden), $this->inventoryConsumption($order)
+            );
+            $decimals = array_column($this->ordenModel->supplyDecimals(array_column($items, 'idinsumo')), 'decimales_unidad', 'idinsumo');
+            foreach ($items as &$item) {
+                $item['decimales_unidad'] = (int)($decimals[$item['idinsumo']] ?? 4);
+            }
+            unset($item);
             return [
                 'materiales_historicos' => $historical,
-                'items' => $historical ? [] : $this->costService->consumption(
-                    $this->activities($idorden), $this->materials($idorden), $this->inventoryConsumption($order)
-                ),
+                'items' => $items,
             ];
         });
     }

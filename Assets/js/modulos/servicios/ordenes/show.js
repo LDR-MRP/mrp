@@ -49,6 +49,7 @@ const SrvOrdenShow = {
     installSafeResponses() {
         $.ajaxPrefilter((options) => {
             if (options.url !== this.api && !options.url.startsWith(`${this.api}/`)) return;
+            if (options.url.startsWith(`${this.api}/supplies?`) || options.url === `${this.api}/${this.id}/consumption`) return;
             const success = options.success;
             options.success = (res, status, xhr) => {
                 if (res.status !== 'success' && res.status !== true) {
@@ -87,6 +88,7 @@ const SrvOrdenShow = {
     },
     bind() {
         $('#srv-orden-detalle').on('click', '[data-ot-action]', e => this.openAction($(e.currentTarget)));
+        this.bindWarehouse();
         $('#ot-ver-historial').on('click', e => {
             e.preventDefault();
             bootstrap.Tab.getOrCreateInstance(document.getElementById('ot-tab-historial')).show();
@@ -152,7 +154,7 @@ const SrvOrdenShow = {
             const execution = this.data.estatus === 'en_proceso';
             if (!execution && !['en_calidad', 'liberada'].includes(this.data.estatus)) return;
             const actividades = this.executionRows($('#ejecucion-actividades > .ejecucion-actividad'), 'idactividad');
-            const materiales = execution ? this.executionRows($('#ejecucion-materiales > .ejecucion-material'), 'idmaterial') : [];
+            const materiales = execution && !this.hasWarehouse() ? this.executionRows($('#ejecucion-materiales > .ejecucion-material'), 'idmaterial') : [];
             if (!actividades.length && !materiales.length) return Sys_Core.UI.notify('No hay datos por guardar.', 'warning');
             this.save('execution', {actividades, materiales}, $('#guardar-ejecucion'), 'PUT');
         });
@@ -169,7 +171,13 @@ const SrvOrdenShow = {
             const $form = $(e.currentTarget);
             const action = $form.data('action');
             if (!this.can(action)) return;
-            this.save($form.data('endpoint'), {comentario: $form.find('textarea').val().trim()}, $form.find(':submit'));
+            const payload = {comentario: $form.find('textarea').val().trim()};
+            if (action === 'cerrar' && this.hasWarehouse()) {
+                const $confirm = $form.find('[name=confirmar_consumo_cero]');
+                if ($confirm.length && !$confirm.prop('checked')) return;
+                if ($confirm.length) payload.confirmar_consumo_cero = true;
+            }
+            this.save($form.data('endpoint'), payload, $form.find(':submit'));
         });
         $('#form-adicional').on('submit', e => {
             e.preventDefault();
@@ -391,6 +399,7 @@ const SrvOrdenShow = {
         });
         this.renderActions();
         this.updateForms();
+        this.renderWarehouse();
         Sys_Core.Auth.applyUIPermissions();
     },
     tone(status) {
@@ -468,8 +477,8 @@ const SrvOrdenShow = {
     money(value) {
         return value == null ? '—' : Sys_Core.Format.toCurrency(Number(value));
     },
-    moneyNode(value) {
-        return $('<span>', {title: value == null ? 'Restringido' : null}).text(this.money(value));
+    moneyNode(value, decimals = null) {
+        return $('<span>', {title: value == null ? 'Restringido' : null}).text(decimals === null ? this.money(value) : SrvInventarioUtils.money(value, decimals));
     },
     canWrite() {
         return Sys_Core.Auth.hasPermissions(MODS.SRV_ORDENES, 'w');
@@ -619,17 +628,234 @@ const SrvOrdenShow = {
         const id = Number($row.data(key));
         return id > 0 ? {[key]: id} : {};
     },
+    hasWarehouse() {
+        return !!this.data && Number(this.data.materiales_historicos) === 0 && this.data.materiales_historicos != null;
+    },
+    canWarehouse(type) {
+        if (!this.hasWarehouse() || typeof MODS === 'undefined' || !Sys_Core.Auth.hasPermissions(MODS.SRV_ALMACEN, 'w')) return false;
+        const statuses = ['autorizada', 'en_proceso', 'adicional_por_autorizar'];
+        if (type === 'devolucion_ot') statuses.push('en_calidad', 'liberada', 'cancelada');
+        return statuses.includes(this.data.estatus);
+    },
+    readConsumption() {
+        return SrvInventarioUtils.request(`/api/v1/service-orders/${this.id}/consumption`, {external: true});
+    },
+    async renderWarehouse() {
+        const visible = this.hasWarehouse() && typeof MODS !== 'undefined' && Sys_Core.Auth.hasPermissions(MODS.SRV_ORDENES, 'r');
+        $('#ot-materiales-manuales').toggleClass('d-none', this.hasWarehouse());
+        $('#ot-almacen').toggleClass('d-none', !visible);
+        $('#ot-almacen-salida').toggleClass('d-none', !this.canWarehouse('salida_ot'));
+        $('#ot-almacen-devolucion').toggleClass('d-none', !this.canWarehouse('devolucion_ot'));
+        if (!visible) return;
+        const order = this.data;
+        const $body = $('#ot-almacen-consumo');
+        const message = text => $body.empty().append($('<tr>').append($('<td>', {colspan: 7, class: 'srv-tenue', text})));
+        message('Cargando consumo…');
+        const result = await this.readConsumption();
+        if (order !== this.data) return;
+        if (!result || !Array.isArray(result.items)) return message('No se pudo consultar el consumo.');
+        if (!result.items.length) return message('Sin materiales.');
+        $body.empty();
+        result.items.forEach(item => {
+            const values = [item.descripcion,
+                ...['cantidad_estimada', 'cantidad_real', 'desviacion_cantidad'].map(key => SrvInventarioUtils.quantity(item[key], item.unidad, item.decimales_unidad)),
+                ...['importe_estimado', 'importe_real', 'desviacion_importe'].map(key => SrvInventarioUtils.money(item[key]))];
+            $body.append($('<tr>').append(values.map((text, index) => $('<td>', {class: index ? 'text-end' : '', text}))));
+        });
+    },
+    bindWarehouse() {
+        $('#ot-almacen-salida').on('click', () => this.openWarehouse('salida_ot'));
+        $('#ot-almacen-devolucion').on('click', () => this.openWarehouse('devolucion_ot'));
+        this.cancelReceiverSearch = SrvInventarioUtils.bindUserSearch($('#ot-almacen-buscar-tecnico'), $('#ot-almacen-tecnico'), $('#ot-almacen-busqueda'));
+        $('#ot-almacen-id').on('change', () => {
+            if (!this.warehouseDraft || this.warehouseDraft.loading) return;
+            $('#ot-almacen-lineas').empty();
+            this.addWarehouseLine();
+        });
+        $('#ot-almacen-agregar').on('click', () => this.addWarehouseLine());
+        $('#form-ot-almacen').on('submit', e => {
+            e.preventDefault();
+            this.submitWarehouse();
+        });
+    },
+    async openWarehouse(type) {
+        if (!this.canWarehouse(type) || this.warehouseDraft?.submitting) return;
+        if (this.scopeDirty || this.executionDirty) return Sys_Core.UI.notify('Guarda los cambios de alcance o ejecución antes de registrar el vale.', 'warning');
+        const draft = {type, uuid: SrvInventarioUtils.uuid(), loading: true, supplies: [], units: [], outputs: []};
+        this.warehouseDraft = draft;
+        const order = this.data;
+        const returning = type === 'devolucion_ot';
+        const $form = $('#form-ot-almacen');
+        $form[0].reset();
+        this.cancelReceiverSearch();
+        $('#ot-almacen-lineas').empty();
+        SrvInventarioUtils.options($('#ot-almacen-id'), [], 'idalmacen', row => row.nombre);
+        SrvInventarioUtils.options($('#ot-almacen-tecnico'), [], 'id', row => row.nombre);
+        $('#ot-almacen-busqueda').text('Escribe al menos dos caracteres.');
+        $('#titulo-ot-almacen').text(returning ? 'Registrar devolución' : 'Registrar salida');
+        $('#ot-almacen-linea-titulo').text(returning ? 'Salida pendiente' : 'Insumo');
+        $('#ot-almacen-receptor').toggleClass('d-none', returning).find(':input').prop('disabled', returning);
+        $('#ot-almacen-estado').text('Cargando catálogos…');
+        $('#ot-almacen-guardar, #ot-almacen-agregar, #ot-almacen-id').prop('disabled', true);
+        this.modal('modal-ot-almacen');
+        const request = path => SrvInventarioUtils.request(path);
+        const [warehouses, supplies, units, outputs] = await Promise.all([
+            request('/warehouses'), returning ? [] : request('/supplies'), returning ? [] : request('/units'),
+            returning ? request(`/orders/${this.id}/outputs`) : []
+        ]);
+        if (draft !== this.warehouseDraft || order !== this.data) return;
+        draft.loading = false;
+        if (![warehouses, supplies, units, outputs].every(Array.isArray)) {
+            $('#ot-almacen-estado').text('No se pudieron cargar los datos. Cierra el formulario y vuelve a abrirlo.');
+            return;
+        }
+        draft.supplies = supplies.filter(row => Number(row.estado) === 2);
+        draft.units = units.filter(row => Number(row.estado) === 2);
+        draft.outputs = outputs.filter(row => Number(row.cantidad_pendiente) > 0);
+        const choices = warehouses.filter(row => Number(row.estado) === 2 && Number(row.plantaid) === Number(order.plantaid)
+            && (!returning || draft.outputs.some(line => Number(line.idalmacen) === Number(row.idalmacen))));
+        SrvInventarioUtils.options($('#ot-almacen-id'), choices, 'idalmacen', row => `${row.clave} · ${row.nombre}`, 'Seleccionar almacén', choices.length === 1 ? choices[0].idalmacen : '');
+        $('#ot-almacen-id').prop('disabled', !choices.length);
+        $('#ot-almacen-estado').text(choices.length ? 'Selecciona el almacén y las líneas.' : returning ? 'Sin salidas pendientes en almacenes activos.' : 'Sin almacenes activos en la planta.');
+        $('#ot-almacen-guardar, #ot-almacen-agregar').prop('disabled', !choices.length);
+        if (choices.length === 1) this.addWarehouseLine();
+    },
+    addWarehouseLine() {
+        const draft = this.warehouseDraft;
+        const warehouse = $('#ot-almacen-id').val();
+        if (!draft || draft.loading || draft.submitting || !warehouse || !this.canWarehouse(draft.type)) return;
+        const returning = draft.type === 'devolucion_ot';
+        const $supply = $('<select>', {class: 'form-select', required: true, 'aria-label': returning ? 'Salida pendiente' : 'Insumo'});
+        const $unit = $('<select>', {class: 'form-select', required: true, 'aria-label': 'Unidad'});
+        const $quantity = $('<input>', {class: 'form-control', type: 'number', min: '0.0001', step: '0.0001', required: true, 'aria-label': 'Cantidad'});
+        const $pending = $('<small>', {class: 'srv-tenue'});
+        const $row = $('<tr>').append($('<td>').append($supply, $pending), $('<td>').append($unit), $('<td>').append($quantity));
+        const choices = returning ? draft.outputs.filter(row => String(row.idalmacen) === warehouse) : draft.supplies;
+        const key = returning ? 'idlinea' : 'idinsumo';
+        SrvInventarioUtils.options($supply, choices, key, row => returning
+            ? `${row.folio} · ${row.descripcion} · ${SrvInventarioUtils.quantity(row.cantidad_pendiente, row.unidad, row.decimales_unidad)}`
+            : `${row.clave} · ${row.descripcion}`);
+        SrvInventarioUtils.options($unit, [], 'idunidad', row => row.clave);
+        let sequence = 0;
+        const setPrecision = row => {
+            const precision = Number(row?.decimales ?? 4);
+            const step = 10 ** -precision;
+            $quantity.attr({step, min: step});
+        };
+        $supply.on('change', async () => {
+            const current = ++sequence;
+            const supply = choices.find(row => String(row[key]) === $supply.val());
+            $row.data('supply', supply || null);
+            $quantity.val('').removeAttr('max');
+            $pending.text('');
+            SrvInventarioUtils.options($unit, [], 'idunidad', row => row.clave);
+            $unit.prop('disabled', false);
+            $row.data('units', []);
+            if (!supply) return;
+            if (returning) {
+                const base = {idunidad: supply.idunidad, clave: supply.unidad, decimales: supply.decimales_unidad};
+                $row.data('units', [base]);
+                SrvInventarioUtils.options($unit, [base], 'idunidad', row => row.clave, 'Seleccionar', base.idunidad);
+                $quantity.attr('max', supply.cantidad_pendiente);
+                $pending.text(`Costo de salida: ${SrvInventarioUtils.money(supply.costo_unitario_base, 4)}`);
+                setPrecision(base);
+                return;
+            }
+            $unit.prop('disabled', true);
+            const conversions = await SrvInventarioUtils.request(`/supplies/${supply.idinsumo}/conversions`);
+            if (draft !== this.warehouseDraft || sequence !== current || !$row.closest('tbody').length) return;
+            const base = draft.units.find(row => Number(row.idunidad) === Number(supply.idunidad));
+            const alternate = Array.isArray(conversions) ? conversions.filter(row => Number(row.estado) === 2)
+                .map(row => draft.units.find(unit => Number(unit.idunidad) === Number(row.idunidad))).filter(Boolean) : [];
+            const units = base ? [base, ...alternate] : [];
+            $row.data('units', units);
+            SrvInventarioUtils.options($unit, units, 'idunidad', row => `${row.clave} · ${row.nombre}`, 'Seleccionar', base?.idunidad);
+            $unit.prop('disabled', false);
+            setPrecision(base);
+        });
+        $unit.on('change', () => setPrecision(($row.data('units') || []).find(row => String(row.idunidad) === $unit.val())));
+        $row.append($('<td>').append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro', text: 'Quitar'}).on('click', () => { ++sequence; $row.remove(); })));
+        $row.data({supplyInput: $supply, unitInput: $unit, quantityInput: $quantity});
+        $('#ot-almacen-lineas').append($row);
+    },
+    async submitWarehouse() {
+        const draft = this.warehouseDraft;
+        if (!draft || draft.loading || draft.submitting || !this.canWarehouse(draft.type)) return;
+        const returning = draft.type === 'devolucion_ot';
+        const lineas = [];
+        const notify = text => Sys_Core.UI.notify(text, 'warning');
+        for (const el of $('#ot-almacen-lineas > tr').toArray()) {
+            const $row = $(el);
+            const supply = $row.data('supply');
+            const unit = $row.data('unitInput').val();
+            const quantity = $row.data('quantityInput').val();
+            if (!supply || !unit || !quantity || Number(quantity) <= 0) return notify('Completa insumo, unidad y cantidad de cada línea.');
+            if (returning && (Number(quantity) > Number(supply.cantidad_pendiente) || lineas.some(line => line.idlinea_origen === supply.idlinea))) return notify('Revisa el pendiente y selecciona cada salida una sola vez.');
+            lineas.push({idinsumo: supply.idinsumo, idunidad_capturada: unit, cantidad_capturada: quantity,
+                ...(returning ? {idlinea_origen: supply.idlinea} : {})});
+        }
+        if (!lineas.length) return notify('Agrega al menos una línea.');
+        const idalmacen = $('#ot-almacen-id').val();
+        const idtecnico = $('#ot-almacen-tecnico').val();
+        if (!idalmacen || (!returning && !idtecnico)) return notify('Completa el almacén y el receptor.');
+        const payload = {operacion_uuid: draft.uuid, tipo: draft.type, idorden: this.id, idalmacen, lineas,
+            ...(returning ? {} : {idtecnico})};
+        draft.submitting = true;
+        const $button = $('#ot-almacen-guardar').prop('disabled', true);
+        const $inputs = $('#form-ot-almacen .modal-body :input:enabled').prop('disabled', true);
+        const result = await SrvInventarioUtils.request('/movements', {method: 'POST', payload});
+        draft.submitting = false;
+        $button.prop('disabled', false);
+        $inputs.prop('disabled', false);
+        if (!result) return;
+        bootstrap.Modal.getInstance(document.getElementById('modal-ot-almacen'))?.hide();
+        this.warehouseDraft = null;
+        this.load();
+    },
+    supplyFields(material) {
+        const $search = $('<input>', {type: 'search', class: 'form-control mb-1', 'aria-label': 'Buscar insumo', placeholder: 'Buscar por clave o descripción', autocomplete: 'off'});
+        const $select = $('<select>', {name: 'idinsumo', class: 'form-select', required: true, 'aria-label': 'Insumo'});
+        const $unit = $('<input>', {name: 'unidad', class: 'form-control', readonly: true, 'aria-label': 'Unidad base'}).val(material.unidad ?? '');
+        const $status = $('<small>', {class: 'srv-tenue', role: 'status'});
+        const initial = material.idinsumo ? [material] : [];
+        const label = row => row.clave ? `${row.clave} · ${row.descripcion}` : row.descripcion;
+        SrvInventarioUtils.options($select, initial, 'idinsumo', label, 'Seleccionar insumo', material.idinsumo);
+        $select.data('searchRows', initial);
+        SrvInventarioUtils.bindSearch($search, $select, $status, query => SrvInventarioUtils.request(
+            SrvInventarioUtils.query('/api/v1/service-orders/supplies', {q: query}), {external: true}), 'idinsumo', label, row => {
+            $unit.val(row?.unidad ?? '');
+            $select.closest('.material').find('[name=costo_unitario_estimado]').val('').trigger('input');
+        });
+        return {picker: $('<div>').append($search, $select, $status), unit: $unit};
+    },
     materialEditor($container, material) {
         const $row = $('<div>', {class: 'material fila-editable srv-item'}).data('idmaterial', material.idmaterial);
-        this.field($row, 'descripcion', 'Material', material.descripcion, 'text', true);
-        this.field($row, 'unidad', 'Unidad', material.unidad, 'text', true);
-        this.field($row, 'cantidad_estimada', 'Cantidad estimada', material.cantidad_estimada, 'number', true);
-        this.field($row, 'costo_unitario_estimado', 'Costo unitario estimado', material.costo_unitario_estimado, 'number', true);
+        if (this.hasWarehouse()) {
+            const fields = this.supplyFields(material);
+            $row.append($('<label>', {class: 'form-label d-block', text: 'Insumo'}).append(fields.picker),
+                $('<label>', {class: 'form-label d-block', text: 'Unidad base'}).append(fields.unit));
+            this.field($row, 'cantidad_estimada', 'Cantidad estimada', material.cantidad_estimada, 'number', true);
+            this.field($row, 'costo_unitario_estimado', 'Costo unitario estimado', material.costo_unitario_estimado, 'number');
+            $row.find('[name=cantidad_estimada]').attr('step', '0.001');
+            $row.find('[name=costo_unitario_estimado]').attr({step: '0.0001', placeholder: 'Promedio de planta'});
+        } else {
+            this.field($row, 'descripcion', 'Material', material.descripcion, 'text', true);
+            this.field($row, 'unidad', 'Unidad', material.unidad, 'text', true);
+            this.field($row, 'cantidad_estimada', 'Cantidad estimada', material.cantidad_estimada, 'number', true);
+            this.field($row, 'costo_unitario_estimado', 'Costo unitario estimado', material.costo_unitario_estimado, 'number', true);
+        }
         $row.append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar material', 'data-permiso': 'SRV_ORDENES|w'}));
         $container.append($row);
     },
     materials($container) {
-        return $container.children('.material').map((i, el) => ({...this.values($(el)), ...this.idField($(el), 'idmaterial')})).get();
+        return $container.children('.material').map((i, el) => {
+            const data = {...this.values($(el)), ...this.idField($(el), 'idmaterial')};
+            if (this.hasWarehouse()) {
+                data.idinsumo = Number(data.idinsumo);
+                if (data.costo_unitario_estimado === null) delete data.costo_unitario_estimado;
+            }
+            return data;
+        }).get();
     },
     // Datos generales del modal, con los valores vigentes de la OT.
     fillData() {
@@ -643,9 +869,18 @@ const SrvOrdenShow = {
     // Fila editable de material del alcance: mismos name y atributos que materialEditor().
     materialRow($tbody, material) {
         const $row = $('<tr>', {class: 'material fila-editable'}).data('idmaterial', material.idmaterial);
-        [['descripcion', 'Material', 'text'], ['unidad', 'Unidad', 'text'], ['cantidad_estimada', 'Cantidad estimada', 'number'], ['costo_unitario_estimado', 'Costo unitario estimado', 'number']].forEach(([name, label, type]) => {
+        if (this.hasWarehouse()) {
+            const fields = this.supplyFields(material);
+            $row.append($('<td>').append(fields.picker), $('<td>').append(fields.unit));
+        }
+        const fields = [['descripcion', 'Material', 'text'], ['unidad', 'Unidad', 'text'], ['cantidad_estimada', 'Cantidad estimada', 'number'], ['costo_unitario_estimado', 'Costo unitario estimado', 'number']];
+        (this.hasWarehouse() ? fields.slice(2) : fields).forEach(([name, label, type]) => {
             const $input = $('<input>', {name, type, class: 'form-control', required: true, 'aria-label': label}).val(material[name] ?? '');
             if (type === 'number') $input.attr({min: 0, step: '0.01'});
+            if (this.hasWarehouse()) {
+                $input.attr('step', name === 'cantidad_estimada' ? '0.001' : '0.0001');
+                if (name === 'costo_unitario_estimado') $input.prop('required', false).attr('placeholder', 'Promedio de planta');
+            }
             $row.append($('<td>').append($input));
         });
         $row.append($('<td>', {class: 'text-end subtotal'}), $('<td>').append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro quitar-fila', text: 'Quitar', 'aria-label': 'Quitar material', 'data-permiso': 'SRV_ORDENES|w'})));
@@ -659,7 +894,7 @@ const SrvOrdenShow = {
         if (editable) rows.forEach(material => this.materialRow($tbody, material));
         else rows.forEach(material => $tbody.append($('<tr>').append(
             [material.descripcion, material.unidad, material.cantidad_estimada].map(text => $('<td>', {text: text ?? '—'})),
-            $('<td>').append(this.moneyNode(material.costo_unitario_estimado)),
+            $('<td>').append(this.moneyNode(material.costo_unitario_estimado, this.hasWarehouse() ? 4 : null)),
             $('<td>', {class: 'text-end'}).append(this.moneyNode(material.costo_unitario_estimado == null || material.cantidad_estimada == null ? null : this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado))))));
         if (!editable && !rows.length) $tbody.append($('<tr>').append($('<td>', {colspan: 5, class: 'srv-tenue', text: 'Sin materiales.'})));
         const total = rows.some(material => material.cantidad_estimada == null || material.costo_unitario_estimado == null) ? null
@@ -672,7 +907,7 @@ const SrvOrdenShow = {
     generalMaterials() {
         const number = value => value == null || String(value).trim() === '' ? null : Number(value);
         return (this.data.materiales_generales || []).map(material => ({descripcion: String(material.descripcion ?? '').trim(), unidad: String(material.unidad ?? '').trim(),
-            cantidad_estimada: number(material.cantidad_estimada), costo_unitario_estimado: number(material.costo_unitario_estimado), ...(Number(material.idmaterial) > 0 ? {idmaterial: Number(material.idmaterial)} : {})}));
+            cantidad_estimada: number(material.cantidad_estimada), costo_unitario_estimado: number(material.costo_unitario_estimado), ...(this.hasWarehouse() ? {idinsumo: Number(material.idinsumo)} : {}), ...(Number(material.idmaterial) > 0 ? {idmaterial: Number(material.idmaterial)} : {})}));
     },
     generalsBlock() {
         return $('<div>').append($('<h6>', {text: 'Materiales de uso general (registro anterior)'}),
@@ -683,21 +918,23 @@ const SrvOrdenShow = {
     },
     // Subtotales y totales del alcance en edición; se recalculan con cada cambio.
     scopeTotals() {
+        const proposed = $row => this.hasWarehouse() && $row.find('[name=costo_unitario_estimado]').val() === '';
         const sumRows = $tbody => $tbody.children('.material').toArray().reduce((sum, el) => {
-            const value = this.subtotal($(el).find('[name=cantidad_estimada]').val(), $(el).find('[name=costo_unitario_estimado]').val());
-            $(el).children('.subtotal').text(this.money(value));
-            return sum + value;
+            const $row = $(el);
+            const value = proposed($row) ? null : this.subtotal($row.find('[name=cantidad_estimada]').val(), $row.find('[name=costo_unitario_estimado]').val());
+            $row.children('.subtotal').text(value === null ? 'Por calcular' : this.money(value));
+            return sum === null || value === null ? null : sum + value;
         }, 0);
         let total = 0;
         $('#alcance-actividades > .actividad').each((i, el) => {
             const materials = sumRows($(el).find('tbody.materiales'));
-            const activity = (Number($(el).find('.actividad-campos [name=costo_estimado]').val()) || 0) + materials;
-            $(el).find('.total-materiales').text(this.money(materials));
-            $(el).children('.srv-actividad-total').text(`Total de la actividad: ${this.money(activity)}`);
-            total += activity;
+            const activity = materials === null ? null : (Number($(el).find('.actividad-campos [name=costo_estimado]').val()) || 0) + materials;
+            $(el).find('.total-materiales').text(materials === null ? 'Por calcular' : this.money(materials));
+            $(el).children('.srv-actividad-total').text(`Total de la actividad: ${activity === null ? 'Por calcular' : this.money(activity)}`);
+            total = total === null || activity === null ? null : total + activity;
         });
         const general = (this.data?.materiales_generales || []).reduce((sum, material) => sum + this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado), 0);
-        $('#alcance-total').text(this.money(total + general));
+        $('#alcance-total').text(total === null ? 'Por calcular' : this.money(total + general));
     },
     // Alcance de solo lectura, cuando no se puede editar.
     renderScopeRead() {
@@ -787,7 +1024,10 @@ const SrvOrdenShow = {
         if (external) $card.append(this.documentBlock(activity, 'cotizacion'));
         if (activity.tarifa_hora != null) $card.append($('<p>').text(`Tarifa por hora: ${activity.tarifa_hora}`));
         if ((activity.campos || []).length) $card.append($('<div>', {class: 'srv-chips'}).append(activity.campos.map(field => $('<span>', {class: 'srv-chip', text: `${field.etiqueta}: ${field.valor ?? '—'}`}))));
-        (activity.materiales || []).forEach(material => $card.append($('<p>', {class: 'mb-1', text: `${material.descripcion} · ${material.cantidad_estimada} ${material.unidad} · ${this.money(material.costo_unitario_estimado)}`})));
+        (activity.materiales || []).forEach(material => {
+            const cost = this.hasWarehouse() ? SrvInventarioUtils.money(material.costo_unitario_estimado, 4) : this.money(material.costo_unitario_estimado);
+            $card.append($('<p>', {class: 'mb-1', text: `${material.descripcion} · ${material.cantidad_estimada} ${material.unidad} · ${cost}`}));
+        });
         if (activity.estatus_autorizacion === 'pendiente') {
             const $buttons = $('<div>', {class: 'srv-acciones d-flex flex-wrap gap-2 mt-2'}).appendTo($card);
             ['autorizar_adicional', 'rechazar_adicional'].forEach(action => {
@@ -921,6 +1161,7 @@ const SrvOrdenShow = {
     },
     /** Fila de la tabla de materiales: consumo y costo unitario real editables solo en en_proceso. */
     executionMaterial(material, activity, eligible = true) {
+        if (this.hasWarehouse()) return;
         const capture = eligible && this.data.estatus === 'en_proceso' && this.canWrite();
         const $row = $('<tr>').data('idmaterial', material.idmaterial);
         if (capture) $row.addClass('ejecucion-material');
@@ -1113,9 +1354,10 @@ const SrvOrdenShow = {
         $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar') || !this.checklists.inspeccion_inicial);
         this.updateQuality();
     },
-    openAction($button) {
+    async openAction($button) {
         const action = $button.attr('data-ot-action');
         if (!this.can(action)) return;
+        if (action === 'cerrar' && this.closeLoading) return;
         if (action === 'solicitar_adicional') {
             $('#form-adicional')[0].reset();
             if (!this.catalogsReady) return Sys_Core.UI.notify('Espera a que carguen los catálogos.', 'warning');
@@ -1145,7 +1387,18 @@ const SrvOrdenShow = {
         const $form = $(`#${modal} form`);
         $form[0].reset();
         $form.data({action, endpoint});
-        $form.find('.srv-aviso-autorizacion').remove();
+        $form.find('.srv-aviso-autorizacion, .srv-confirmar-consumo').remove();
+        if (action === 'cerrar' && this.hasWarehouse()) {
+            const order = this.data;
+            this.closeLoading = true;
+            const consumption = await this.readConsumption();
+            this.closeLoading = false;
+            if (order !== this.data || !consumption) return;
+            if (!consumption.items.some(item => Number(item.cantidad_real) > 0)) {
+                const $check = $('<input>', {type: 'checkbox', name: 'confirmar_consumo_cero', class: 'form-check-input me-2', required: true});
+                $form.find('.modal-body').append($('<label>', {class: 'form-check mt-3 srv-confirmar-consumo'}).append($check, document.createTextNode('Confirmo que esta OT no consumió materiales')));
+            }
+        }
         if (['autorizar', 'autorizar_adicional', 'cerrar'].includes(action) && !$('#ot-aviso-documentos').hasClass('d-none')) {
             $form.find('.modal-body').prepend($('<p>', {class: 'alert alert-warning srv-aviso-autorizacion'}).text($('#ot-aviso-documentos').text()));
         }

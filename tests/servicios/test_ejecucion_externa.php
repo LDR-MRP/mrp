@@ -222,6 +222,7 @@ try {
     $extraId = $extraResponse['idactividad'];
     $pending = $expect(200, fn() => $service->consumption($warehouseOrder, $user), 'Consumo con adicional pendiente');
     verify($pending['items'][0]['cantidad_estimada'] === 3.0, 'Adicional pendiente fuera del estimado vigente.');
+    verify($pending['items'][0]['decimales_unidad'] === 3, 'Consumo expone precisión de unidad base incluso sin salidas y con permiso exclusivo de OT.');
     $response = $expect(200, fn() => $flow->approveExtra($warehouseOrder, $extraId, $user), 'Autorizar adicional de almacén');
     verify($response['total_estimado'] === 111.8, 'Adicional autorizado incluye estimado de insumo.');
     $pdo->t['consumption'][$warehouseOrder] = [

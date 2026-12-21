@@ -8,6 +8,13 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 15:43 (America/Mexico_City) · B frontend / A backend · MVP6 6b: OT con almacén
+- Vista de OT y ordenes/show.js: selector activo en alcance y adicionales, costo opcional con promedio al guardar, unidad base de lectura, consumo por insumo con precisión de unidad, vales según D74 y confirmación de consumo cero. OT históricas conservan captura y payload anteriores.
+- Modal de salida con almacén de la planta, receptor y unidades base/alternas; devolución por salida pendiente, con tope y costo original. UUID por formulario y utilidades extraídas a inventario/utils.js para ambas vistas.
+- Srv_ordenesController, Srv_ordenesService, Srv_ordenModel y SupplySearchRequest: catálogo ligero con SRV_ORDENES r (D80) y precisión de unidad en consumo. Inserción única de ruta aprobada; contrato actualizado.
+- Lint de 11 PHP, node --check de 4 JS, 12 suites PHP autónomas (2460 comprobaciones/casos), 45 comprobaciones JS con dobles y cero fallos. Git diff --check correcto.
+- Pendiente validación autenticada en navegador/MySQL real y bloque 6c. Sin migraciones, operaciones reales de almacén ni commit.
+
 ## 2026-12-21 15:20 (America/Mexico_City) · A backend · MVP6 6a: salidas de OT para devolución
 - Srv_movimientoModel, Srv_movimientosService y Srv_movimientosController incorporan consulta por OT con cantidades en unidad base, pendiente por línea y costo original; históricas sin salidas. Permiso SRV_ALMACEN r e inserción aprobada en Routes/api.php.
 - Detalle de OT ya expone plantaid entero; comprobación agregada a test_integracion. Test_almacen_movimientos cubre pendiente inicial, devolución parcial y total, aislamiento, permiso y ruta. Contrato API actualizado.
