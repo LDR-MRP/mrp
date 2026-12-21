@@ -49,17 +49,17 @@ class Srv_proveedoresService
 
     public function index(string $table, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => array_map([$this, 'present'], $this->model->rows($table)));
+        return $this->run($user, 'r', __FUNCTION__, 0, fn() => array_map([$this, 'present'], $this->model->rows($table)));
     }
 
     public function show(string $table, int $id, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->present($this->find($table, $id)));
+        return $this->run($user, 'r', __FUNCTION__, $id, fn() => $this->present($this->find($table, $id)));
     }
 
     public function save(string $table, int $id, array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, $id === 0 ? 'w' : 'u', function () use ($table, $id, $payload, $user) {
+        return $this->run($user, $id === 0 ? 'w' : 'u', __FUNCTION__, $id, function () use ($table, $id, $payload, $user) {
             $previous = $id ? $this->find($table, $id, true) : null;
             if ($table === Srv_proveedorModel::TIPO) {
                 if ($this->model->typeNameExists($payload['nombre'], $id)) {
@@ -82,7 +82,7 @@ class Srv_proveedoresService
 
     public function status(string $table, int $id, bool $active, array $user): ServiceResponse
     {
-        return $this->run($user, 'd', function () use ($table, $id, $active, $user) {
+        return $this->run($user, 'd', __FUNCTION__, $id, function () use ($table, $id, $active, $user) {
             $row = $this->find($table, $id, true);
             if ($table === Srv_proveedorModel::TIPO && !$active && $this->model->hasActiveProviders($id)) {
                 throw new Exception('El tipo tiene proveedores activos.', 409);
@@ -157,7 +157,7 @@ class Srv_proveedoresService
         }
     }
 
-    private function run(array $user, string $permission, Closure $operation, bool $write = false, int $code = 200): ServiceResponse
+    private function run(array $user, string $permission, string $operationName, int $id, Closure $operation, bool $write = false, int $code = 200): ServiceResponse
     {
         $locked = false;
         try {
@@ -183,8 +183,11 @@ class Srv_proveedoresService
             if ($e instanceof InvalidArgumentException) {
                 return ServiceResponse::validation($e->getMessage());
             }
-            $business = !$e instanceof PDOException && in_array($e->getCode(), [403, 404, 409], true);
-            return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la operación.', $business ? $e->getCode() : 500);
+            $business = $e instanceof Exception && !$e instanceof PDOException && $e->getCode() >= 400 && $e->getCode() <= 409;
+            $errorCode = $business ? (int)$e->getCode() : 500;
+            $this->logMessage(sprintf('Proveedores %s, ID %d, código %d.', $operationName, $id, $errorCode),
+                $business ? LogLevel::WARNING : LogLevel::ERROR);
+            return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la operación.', $errorCode);
         } finally {
             if ($locked) {
                 $this->model->unlockCatalog();

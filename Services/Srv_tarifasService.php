@@ -2,6 +2,8 @@
 
 class Srv_tarifasService
 {
+    use Loggable;
+
     private Srv_tarifaModel $model;
     private Srv_permisosService $policy;
     private PDO $db;
@@ -31,12 +33,12 @@ class Srv_tarifasService
 
     public function index(array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->model->technicians((int)$user['plantaid'], SRV_BANDEJA));
+        return $this->run($user, 'r', __FUNCTION__, 0, fn() => $this->model->technicians((int)$user['plantaid'], SRV_BANDEJA));
     }
 
     public function history(int $technician, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', function () use ($technician, $user) {
+        return $this->run($user, 'r', __FUNCTION__, $technician, function () use ($technician, $user) {
             $this->eligible($technician, $user);
             return $this->model->history($technician);
         });
@@ -44,12 +46,12 @@ class Srv_tarifasService
 
     public function periods(array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->model->periods());
+        return $this->run($user, 'r', __FUNCTION__, 0, fn() => $this->model->periods());
     }
 
     public function save(int $technician, array $payload, array $user, bool $create): ServiceResponse
     {
-        return $this->run($user, $create ? 'w' : 'u', function () use ($technician, $payload, $user, $create) {
+        return $this->run($user, $create ? 'w' : 'u', __FUNCTION__, $technician, function () use ($technician, $payload, $user, $create) {
             $this->eligible($technician, $user);
             $period = $this->period((int)$payload['idperiodo'], true);
             $previous = $this->model->find($technician, true);
@@ -73,7 +75,7 @@ class Srv_tarifasService
 
     public function status(int $technician, bool $active, array $user): ServiceResponse
     {
-        return $this->run($user, 'd', function () use ($technician, $active, $user) {
+        return $this->run($user, 'd', __FUNCTION__, $technician, function () use ($technician, $active, $user) {
             $this->eligible($technician, $user);
             $periods = $this->model->periods(true);
             $row = $this->model->find($technician, true);
@@ -97,7 +99,7 @@ class Srv_tarifasService
 
     public function preview(int $period, array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', function () use ($period, $payload) {
+        return $this->run($user, 'r', __FUNCTION__, $period, function () use ($period, $payload) {
             $current = $this->period($period);
             $hours = $this->hours($payload);
             return ['tecnicos_afectados' => bccomp($hours, $current['horas'], 2) === 0 ? 0 : count($this->model->affected($period))];
@@ -106,7 +108,7 @@ class Srv_tarifasService
 
     public function updatePeriod(int $period, array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, 'u', function () use ($period, $payload, $user) {
+        return $this->run($user, 'u', __FUNCTION__, $period, function () use ($period, $payload, $user) {
             $current = $this->period($period, true);
             $hours = $this->hours($payload);
             if (bccomp($hours, $current['horas'], 2) === 0) {
@@ -223,7 +225,7 @@ class Srv_tarifasService
         }
     }
 
-    private function run(array $user, string $permission, Closure $operation, bool $write = false, int $code = 200): ServiceResponse
+    private function run(array $user, string $permission, string $operationName, int $id, Closure $operation, bool $write = false, int $code = 200): ServiceResponse
     {
         try {
             if (!$this->policy->can($user, $permission, SRV_TARIFAS)) {
@@ -244,8 +246,11 @@ class Srv_tarifasService
             if ($e instanceof InvalidArgumentException) {
                 return ServiceResponse::validation($e->getMessage());
             }
-            $business = !$e instanceof PDOException && in_array($e->getCode(), [403, 404, 409], true);
-            return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la operación.', $business ? $e->getCode() : 500);
+            $business = $e instanceof Exception && !$e instanceof PDOException && $e->getCode() >= 400 && $e->getCode() <= 409;
+            $errorCode = $business ? (int)$e->getCode() : 500;
+            $this->logMessage(sprintf('Tarifas %s, ID %d, código %d.', $operationName, $id, $errorCode),
+                $business ? LogLevel::WARNING : LogLevel::ERROR);
+            return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la operación.', $errorCode);
         }
     }
 }
