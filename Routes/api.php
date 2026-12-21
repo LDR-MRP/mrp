@@ -339,6 +339,7 @@ Route::get('api/v1/service-inventory/movements/{id}', [Srv_movimientosController
 Route::post('api/v1/service-inventory/movements/{id}/reverse', [Srv_movimientosController::class, 'reverse'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/stock', [Srv_movimientosController::class, 'stock'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/kardex', [Srv_movimientosController::class, 'kardex'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/orders/{id}/outputs', [Srv_movimientosController::class, 'orderOutputs'])->middleware([AuthMiddleware::class]);
 
 // Servicios: agenda del taller
 Route::get('api/v1/service-schedule', [Srv_agendaController::class, 'index'])->middleware([AuthMiddleware::class]);
