@@ -8,6 +8,19 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 18:08 (America/Mexico_City) · B frontend · Ajuste MVP4 bloque 4a
+- Catálogos: pestañas Tipos de servicio y Proveedores externos, restauradas por hash; contenido de tipos de servicio conservado.
+- Proveedores: lista de tipos con estado y conteo activo, detalle con búsqueda por razón social o RFC y alta con tipo seleccionado.
+- Modificados Views/Srv_catalogos/index.php, servicios/catalogos/index.js y guia-visual.md; modales y API reutilizados.
+- Verificación: node --check, php -l en mrp-app y git diff --check correctos. Pendiente validación manual.
+
+## 2026-12-20 17:54 (America/Mexico_City) · B frontend · MVP4 bloque 4a
+- Catálogos: tablas y modales de tipos de proveedor y proveedores; RFC en mayúsculas, permisos y mensajes 409/422.
+- Tarifas: controlador con bloqueo 403 sin r, vista y JS de técnicos, historial y periodos con vista previa y confirmación; aviso de tarifa congelada.
+- Actualizadas guía visual y pruebas manuales 4a. Reutilizados estilos existentes.
+- Lint de cuatro PHP en mrp-app, node --check de dos JS y git diff --check correctos. Sin E2E ni navegador.
+- Menú: inserción aprobada en nav_admin.php antes de Agenda del taller; lint correcto. MODS se genera dinámicamente en footer_admin.php y sys_core.js resuelve el permiso sin registro adicional. Pendiente regenerar autoload y validar manualmente.
+
 ## 2026-12-20 17:31 (America/Mexico_City) · A · Revisión 3c
 - Costos manuales de técnicos sin tarifa congelada, incluidos históricos, visibles con SRV_ORDENES r. Solo importes de actividades con tarifa no nula (también cero) requieren SRV_TARIFAS r.
 - Srv_costosService acumula importes con BCMath a dos decimales. Materiales: productos y acumulación a siete, half-up a dos al final; conserva números JSON. Regresiones de precisión y visibilidad actualizadas.

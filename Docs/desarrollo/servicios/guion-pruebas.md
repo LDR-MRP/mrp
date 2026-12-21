@@ -136,3 +136,18 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | 3b-04 | Rechazar Calidad, solicitar un adicional de proveedor por cobro de reproceso, cargar su cotización y autorizar. | El adicional tiene identidad propia y autorización obligatoria; conserva la actividad original. |
 | 3b-05 | Capturar factura en Calidad o Liberada e intentar editar fechas, horas, costos internos o materiales. | Solo importe real y evidencia de factura externa permitidos; exige w y no cambia estatus. |
 | 3b-06 | Intentar cerrar OT con costo real externo pero sin factura; cargar factura y foto de cierre. | 422 antes de adjuntar; cierre después de cumplir condiciones. |
+
+## MVP4 — pruebas 4a (proveedores y tarifas)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 4a-01 | Crear y editar tipo de proveedor; inactivar y reactivar sin proveedores activos. | Tabla actualizada, clave conservada y chips correctos. |
+| 4a-02 | Crear proveedor con tipo activo y RFC en minúsculas; editar contacto, teléfono y correo. | RFC en mayúsculas; datos visibles al recargar. |
+| 4a-03 | Duplicar RFC normal, usar RFC inválido e inactivar un tipo con proveedor activo. | Se muestran los mensajes del backend 409/422. |
+| 4a-04 | Inactivar y reactivar proveedor; consultar con cuenta de solo lectura. | Estados correctos; acciones w/u/d ausentes según permisos. |
+| 4a-05 | Consultar Tarifas con r; configurar técnico sin salario con w, cambiar con u, inactivar y reactivar con d. | Salario, periodo, tarifa y chips actualizados; cada acción exige su permiso. |
+| 4a-06 | Abrir historial de un técnico después de configurar y modificar su tarifa. | Versiones completas y ordenadas de más reciente a más antigua. |
+| 4a-07 | Cambiar horas de un periodo, cancelar la vista previa y repetir confirmando. | Vista previa muestra técnicos afectados en todas las plantas; cancelar conserva horas y tarifas; confirmar recalcula y registra historial. |
+| 4a-08 | Cambiar salario u horas después de asignar una actividad. | Aviso visible; la actividad conserva su tarifa congelada. |
+| 4a-09 | Entrar con cuenta sin SRV_TARIFAS r por menú y URL directa /srv_tarifas. | Opción ausente y acceso directo bloqueado en el servidor; sin salarios ni pantalla. |
+| 4a-10 | Entrar con SRV_TARIFAS r sin w/u/d y consultar otras pantallas de Servicios. | Tarifas e historial en lectura; sin botones de escritura ni salarios en otras pantallas. |

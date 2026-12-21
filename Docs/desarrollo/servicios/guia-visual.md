@@ -75,3 +75,9 @@ Qué botones aparecen lo decide la API (`acciones_permitidas`, `acciones`); la v
 ## Calendario de la agenda
 Eventos: `srv-evento` con `srv-evento-programada`, `srv-evento-empalme` o `srv-evento-terminada` (colores de los chips). Los botones del calendario conservan el estilo de la plantilla, que los define con `!important`.
 - Textos de la revisión de tiempos (bloque 7, D44): pestaña y KPI "Tiempos por validar", enlace "Validar en la agenda", estado y motivo por omisión "Por validar". En código, API y base sigue llamándose "tramo por revisar" (`por_revisar`).
+
+## Proveedores y tarifas (MVP4, bloque 4a)
+- Catálogos: pestañas principales srv-tabs para Tipos de servicio (#servicios) y Proveedores externos (#proveedores). En Proveedores externos, lista lateral srv-tipos con chip de estado y conteo de proveedores activos; a la derecha, detalle del tipo, acciones según permisos y tabla de sus proveedores con búsqueda por razón social o RFC. El alta de proveedor preselecciona el tipo activo del detalle y el RFC se convierte a mayúsculas.
+- Tarifas: tarjetas de Técnicos elegibles y Periodos. Mostrar salario neto, periodo y tarifa por hora solo en esta pantalla, con chips Activo, Inactivo y Sin configurar (srv-chip-curso). Historial en modal con tabla de versiones.
+- Aviso visible sobre la tarifa congelada al asignar. El formulario de horas muestra una vista previa del número de técnicos afectados en todas las plantas antes de confirmar el cambio.
+- Reutilizar srv-card, srv-tabla, srv-btn y la escala D43. Acceso y acciones requieren los permisos del módulo correspondiente.
