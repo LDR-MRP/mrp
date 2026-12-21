@@ -268,12 +268,21 @@ class Srv_evidenciasService
             if ($size === false || $size <= 0 || $size > self::MAX_BYTES) {
                 $this->invalid([$field => 'El archivo debe pesar entre 1 byte y 10 MB.']);
             }
+            if (!is_string($file['name'] ?? null)) {
+                $this->invalid([$field => 'El nombre del archivo no es válido.']);
+            }
+            $name = basename(str_replace('\\', '/', $file['name']));
+            $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+            $extension = $extension === 'jpeg' ? 'jpg' : $extension;
+            if (!in_array($extension, self::EXTENSIONS, true)) {
+                $this->invalid([$field => 'La extensión del archivo no está permitida.']);
+            }
             $mime = $finfo->file($file['tmp_name']);
             if (!isset(self::EXTENSIONS[$mime]) || ($entry['tipo'] === 'foto' && $mime === 'application/pdf')) {
                 $this->invalid([$field => 'El tipo real del archivo no está permitido.']);
             }
-            if (!is_string($file['name'] ?? null)) {
-                $this->invalid([$field => 'El nombre del archivo no es válido.']);
+            if (self::EXTENSIONS[$mime] !== $extension) {
+                $this->invalid([$field => 'El contenido del archivo no coincide con su extensión.']);
             }
             $entry['mime'] = $mime;
             $entry['tamano'] = $size;

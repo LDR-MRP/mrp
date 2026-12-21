@@ -203,7 +203,7 @@ class TarifaFake extends Srv_tarifaModel
         return $row['idtarifa'];
     }
     public function version(array $row, string $action, int $actor): int {
-        if ($this->failVersion) { return 0; }
+        if ($this->failVersion) { throw new RuntimeException('Detalle interno ficticio de salario 11000.00'); }
         $id = count($this->db->t['versiones']) + 1;
         $this->db->t['versiones'][] = $row + ['idhistorial_tarifa' => $id, 'estado_tarifa' => $row['estado'], 'accion' => $action];
         return $id;
@@ -215,6 +215,14 @@ class TarifaFake extends Srv_tarifaModel
     public function audit(int $id, AuditAction $action, int $actor, bool $period = false): bool {
         $this->db->t['audit'][] = [$id, $actor, $action->value];
         return true;
+    }
+}
+class TarifaServiceTest extends Srv_tarifasService
+{
+    public array $messages = [];
+    public function __construct(private IntegracionPDO $testDb, TarifaFake $model) { parent::__construct($model, new TarifaPolicy()); }
+    protected function logMessage(mixed $message, mixed $level = null, array $context = []): void {
+        $this->messages[] = ['message' => $message, 'level' => $level, 'context' => $context, 'transaction' => $this->testDb->inTransaction()];
     }
 }
 class TarifaControllerTest extends Controllers\Api\V1\Srv_tarifasController
@@ -350,7 +358,7 @@ try {
 
     $model = new TarifaFake(new IntegracionPDO());
     $db = $model->getConexion();
-    $rates = new Srv_tarifasService($model, new TarifaPolicy());
+    $rates = new TarifaServiceTest($db, $model);
     $authorized = ['id' => 7, 'plantaid' => 1, 'tarifas' => true];
     $denied = ['id' => 7, 'plantaid' => 1];
     $calculate = [Srv_tarifasService::class, 'calculateRate'];
@@ -362,8 +370,14 @@ try {
     verify(Srv_tarifasService::calculateActivityCost('1.50', '0.0100') === '0.02', 'Costo half-up');
     $input = ['idperiodo' => 3, 'salario_neto' => '10000.00'];
     verify($rates->save(1, $input, $authorized, true)->code === 201, 'Alta');
+    $before = $db->t;
+    verify($rates->save(1, $input, $authorized, true)->code === 409 && $db->t === $before, 'Alta duplicada revertida');
+    verify(end($rates->messages) === ['message' => 'Tarifas save, ID 1, código 409.', 'level' => LogLevel::WARNING,
+        'context' => [], 'transaction' => false], 'Conflicto registrado después del rollback sin datos salariales');
     verify($rates->save(2, $input, $authorized, true)->code === 201, 'Alta segundo');
+    $logs = count($rates->messages);
     verify($rates->save(4, $input, $authorized, true)->code === 422, 'No elegible');
+    verify(count($rates->messages) === $logs, '422 no genera log');
     verify($rates->save(1, ['salario_neto' => '11000.00'] + $input, $authorized, false)->success, 'Cambio');
     verify(count($model->history(1)) === 2 && $model->history(1)[0]['salario_neto'] === '11000.00', 'Historial');
     verify($rates->preview(3, ['horas' => '200.00'], $authorized)->data['tecnicos_afectados'] === 2, 'Vista previa');
@@ -372,6 +386,8 @@ try {
     $before = $db->t;
     $model->failVersion = true;
     verify($rates->updatePeriod(3, ['horas' => '100.00'], $authorized)->code === 500 && $db->t === $before && !$db->inTransaction(), 'Rollback de horas e historial');
+    verify(end($rates->messages) === ['message' => 'Tarifas updatePeriod, ID 3, código 500.', 'level' => LogLevel::ERROR,
+        'context' => [], 'transaction' => false], 'Error registrado después del rollback sin detalle de excepción ni datos sensibles');
     $model->failVersion = false;
     verify($rates->status(1, false, $authorized)->success && $model->history(1)[0]['estado_tarifa'] === 1, 'Baja');
     $db->beginTransaction();
@@ -392,6 +408,8 @@ try {
     $invalid = $rates->save(1, ['salario_neto' => '9999999999999.99'] + $input, $authorized, false);
     verify($invalid->code === 422 && !str_contains(json_encode($invalid), '9999999999999.99'), '422 sin importe');
     verify($rates->index($denied)->code === 403 && $rates->save(1, $input, $denied, false)->code === 403, 'Permiso en service');
+    verify(end($rates->messages) === ['message' => 'Tarifas save, ID 1, código 403.', 'level' => LogLevel::WARNING,
+        'context' => [], 'transaction' => false], 'Denegación registrada sin payload ni transacción abierta');
     $controller->request = ['auth_user' => $authorized];
     (new ReflectionProperty(Controllers\Api\V1\Srv_tarifasController::class, 'service'))->setValue($controller, $rates);
     $_GET = [];

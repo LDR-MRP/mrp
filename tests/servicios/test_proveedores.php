@@ -29,6 +29,7 @@ class ProviderFake extends Srv_proveedorModel
 {
     public bool $available = true;
     public bool $locked = false;
+    public bool $failAudit = false;
     public function __construct(private ProviderPDO $db) {}
     public function getConexion(): PDO { return $this->db; }
     public function lockCatalog(): bool { return $this->locked = $this->available; }
@@ -61,7 +62,19 @@ class ProviderFake extends Srv_proveedorModel
         return $id;
     }
     public function setActive(string $table, int $id, bool $active, int $actor): bool { $this->db->rows[$table][$id]['estado'] = $active ? 2 : 1; return true; }
-    public function audit(string $table, int $id, AuditAction $action, int $actor): bool { $this->db->audit[] = [$table, $id, $action, $actor]; return true; }
+    public function audit(string $table, int $id, AuditAction $action, int $actor): bool {
+        if ($this->failAudit) { throw new RuntimeException('Detalle interno ficticio ABC990101AA1'); }
+        $this->db->audit[] = [$table, $id, $action, $actor];
+        return true;
+    }
+}
+class ProviderServiceTest extends Srv_proveedoresService
+{
+    public array $messages = [];
+    public function __construct(private ProviderPDO $testDb, ProviderFake $model) { parent::__construct($model); }
+    protected function logMessage(mixed $message, mixed $level = null, array $context = []): void {
+        $this->messages[] = ['message' => $message, 'level' => $level, 'context' => $context, 'transaction' => $this->testDb->inTransaction()];
+    }
 }
 class ProviderControllerTest extends Controllers\Api\V1\Srv_catalogosController
 {
@@ -77,7 +90,7 @@ function check(bool $ok, string $message): void {
 try {
     $db = new ProviderPDO();
     $model = new ProviderFake($db);
-    $service = new Srv_proveedoresService($model);
+    $service = new ProviderServiceTest($db, $model);
     $user = ['id' => 7];
     $type = Srv_proveedorModel::TIPO;
     $provider = Srv_proveedorModel::PROVEEDOR;
@@ -87,7 +100,20 @@ try {
     check($save('XEXX010101000')->code === 201 && $save('XEXX010101000')->code === 201, 'RFC genérico extranjero');
     check($save('ABC990101AA1')->code === 201, 'RFC normal');
     check($save('abc990101aa1')->code === 409, 'RFC repetido');
+    check(end($service->messages) === ['message' => 'Proveedores save, ID 0, código 409.', 'level' => LogLevel::WARNING,
+        'context' => [], 'transaction' => false], 'Conflicto registrado después del rollback sin RFC ni payload');
+    check($service->show($provider, 99, $user)->code === 404 && end($service->messages) === [
+        'message' => 'Proveedores show, ID 99, código 404.', 'level' => LogLevel::WARNING,
+        'context' => [], 'transaction' => false], 'Consulta inexistente registra operación e ID');
+    $logs = count($service->messages);
     check($save('')->code === 422 && $save('ABC991332AA1')->code === 422, 'RFC inválido');
+    check(count($service->messages) === $logs, '422 no genera log');
+    $before = [$db->rows, $db->audit];
+    $model->failAudit = true;
+    check($save('DEF990101AA1')->code === 500 && [$db->rows, $db->audit] === $before, 'Falla de auditoría revierte el alta');
+    check(end($service->messages) === ['message' => 'Proveedores save, ID 0, código 500.', 'level' => LogLevel::ERROR,
+        'context' => [], 'transaction' => false], 'Error registrado sin detalle de excepción ni datos sensibles');
+    $model->failAudit = false;
     check($service->status($type, 1, false, $user)->code === 409, 'Tipo con proveedores activos');
     check(!$model->locked && !$db->inTransaction(), 'Libera bloqueo y transacción');
     $model->available = false;
