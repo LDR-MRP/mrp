@@ -5,6 +5,8 @@
 -- Las referencias a usuarios y plantas son lógicas, como en las migraciones previas.
 -- Las escrituras del almacén se auditan en log_audit dentro de la transacción.
 
+SET NAMES utf8mb4 COLLATE utf8mb4_general_ci;
+
 CREATE TABLE IF NOT EXISTS srv_cat_almacenes (
   idalmacen BIGINT NOT NULL AUTO_INCREMENT,
   plantaid BIGINT NOT NULL,

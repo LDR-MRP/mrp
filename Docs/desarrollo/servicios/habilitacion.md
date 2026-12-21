@@ -14,7 +14,7 @@ Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller 
 Respalda la base. El DDL de MySQL no se revierte con `ROLLBACK`.
 
 ## 2. Migraciones
-Corre los scripts de `migrations/` en este orden. Todos se pueden repetir: no duplican datos ni pisan lo editado en pantalla.
+Corre los scripts de `migrations/` en este orden usando `mysql --default-character-set=utf8mb4` para preservar los acentos de los datos iniciales. Todos se pueden repetir: no duplican datos ni pisan lo editado en pantalla.
 
 | Orden | Script | Qué hace | Cómo saber que salió bien |
 | --- | --- | --- | --- |
