@@ -8,6 +8,11 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 23:35 (America/Mexico_City) · A backend · MVP6 bloque 2a
+- Creados `migrations/srv_011_modulo_almacen.sql` y `migrations/srv_011_rollback_local.sql`: módulo 214, permisos r/w/u/d para el rol 81 y protección ante colisiones de ID o título.
+- Migración idempotente según srv_009; conserva permisos existentes. Reversa local limitada al módulo identificado por ID y título.
+- Verificación estática con `git diff --check`; migraciones sin ejecutar. Pendiente aplicación por Cristian y bloque 2b.
+
 ## 2026-12-20 18:19 (America/Mexico_City) · B frontend · MVP4 bloque 4b
 - OT: selector de ejecutor, cotización y factura por ID vigente, alertas y ejecución externa sin horas; lectura con identidad del ejecutor y evidencias vinculadas.
 - Alcance: revisión del payload confirma idactividad existente, tipo_ejecutor explícito e idproveedor (null para técnico); proveedor con horas cero. Inicio asigna solo técnicos.
