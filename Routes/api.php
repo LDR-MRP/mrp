@@ -297,6 +297,7 @@ Route::get('api/v1/service-rates/periods', [Srv_tarifasController::class, 'perio
 Route::post('api/v1/service-rates/periods/{id}/preview', [Srv_tarifasController::class, 'preview'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-rates/periods/{id}', [Srv_tarifasController::class, 'updatePeriod'])->middleware([AuthMiddleware::class]);
 // Servicios: catálogos de almacén
+Route::get('api/v1/service-inventory/users', [Srv_inventarioController::class, 'users'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'warehouses'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'storeWarehouse'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/warehouses/{id}', [Srv_inventarioController::class, 'showWarehouse'])->middleware([AuthMiddleware::class]);
