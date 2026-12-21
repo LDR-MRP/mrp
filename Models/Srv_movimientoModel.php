@@ -1,0 +1,198 @@
+<?php
+
+class Srv_movimientoModel extends Mysql
+{
+    use Auditable;
+
+    public function getTableName(): string { return 'srv_tra_alm_documentos'; }
+
+    public function catalog(string $name, int $id, bool $lock = false): array|false
+    {
+        [$table, $key] = match ($name) {
+            'almacen' => ['srv_cat_almacenes', 'idalmacen'],
+            'insumo' => ['srv_cat_insumos', 'idinsumo'],
+            'unidad' => ['srv_cat_unidades', 'idunidad'],
+            'centro' => ['srv_cat_centros_consumo', 'idcentro'],
+            'motivo' => ['srv_cat_motivos_movimiento', 'idmotivo'],
+        };
+        return $this->select("SELECT * FROM $table WHERE $key = ? LIMIT 1" . ($lock ? ' FOR SHARE' : ''), [$id]);
+    }
+
+    public function activeReceiver(int $id): bool
+    {
+        return (bool)$this->select('SELECT idusuario FROM usuarios WHERE idusuario = ? AND status = 1 LIMIT 1 FOR SHARE', [$id]);
+    }
+
+    public function conversion(int $supply, int $unit): array|false
+    {
+        return $this->select('SELECT factor, estado FROM srv_cat_insumo_conversiones WHERE idinsumo = ? AND idunidad = ? LIMIT 1 FOR SHARE', [$supply, $unit]);
+    }
+
+    public function variationThreshold(): string
+    {
+        $row = $this->select('SELECT valor FROM srv_cat_parametros WHERE clave = ? LIMIT 1 FOR SHARE', ['SRV_ALMACEN_VARIACION_PCT']);
+        if (!$row) {
+            throw new RuntimeException('Falta parámetro de variación.');
+        }
+        return $row['valor'];
+    }
+
+    public function byUuid(string $uuid): array|false
+    {
+        return $this->select('SELECT * FROM srv_tra_alm_documentos WHERE operacion_uuid = ? LIMIT 1', [$uuid]);
+    }
+
+    public function document(int $id): array|false
+    {
+        return $this->select('SELECT * FROM srv_tra_alm_documentos WHERE iddocumento = ? LIMIT 1', [$id]);
+    }
+
+    public function lines(int $id): array
+    {
+        return $this->select_all('SELECT * FROM srv_tra_alm_lineas WHERE iddocumento = ? ORDER BY idlinea', [$id]);
+    }
+
+    public function listDocuments(array $filters): array
+    {
+        $conditions = ['1 = 1'];
+        $params = [];
+        if (isset($filters['idalmacen'])) {
+            $conditions[] = '(d.idalmacen = ? OR d.idalmacen_destino = ?)';
+            $params[] = (int)$filters['idalmacen'];
+            $params[] = (int)$filters['idalmacen'];
+        }
+        if (isset($filters['idinsumo'])) {
+            $condition = 'EXISTS (SELECT 1 FROM srv_tra_alm_lineas l WHERE l.iddocumento = d.iddocumento AND l.idinsumo = ?';
+            $params[] = (int)$filters['idinsumo'];
+            if (isset($filters['idalmacen'])) {
+                $condition .= ' AND l.idalmacen = ?';
+                $params[] = (int)$filters['idalmacen'];
+            }
+            $conditions[] = $condition . ')';
+        }
+        if (isset($filters['tipo'])) {
+            if ($filters['tipo'] === 'reverso') {
+                $conditions[] = "d.serie = 'R'";
+            } else {
+                $conditions[] = 'd.tipo = ?';
+                $params[] = $filters['tipo'];
+            }
+        }
+        if (isset($filters['fecha_desde'])) {
+            $conditions[] = 'd.created_at >= ?';
+            $params[] = $filters['fecha_desde'];
+        }
+        if (isset($filters['fecha_hasta'])) {
+            $conditions[] = 'd.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
+            $params[] = $filters['fecha_hasta'];
+        }
+        $from = 'FROM srv_tra_alm_documentos d WHERE ' . implode(' AND ', $conditions);
+        $after = '';
+        $afterParams = [];
+        if (isset($filters['cursor'])) {
+            $after = ' AND (d.created_at < ? OR (d.created_at = ? AND d.iddocumento < ?))';
+            $afterParams = [$filters['cursor_fecha'], $filters['cursor_fecha'], (int)$filters['cursor']];
+        }
+        return $this->page('d.*', $from, $params, 'd.created_at DESC, d.iddocumento DESC', 'iddocumento', $filters, $after, $afterParams);
+    }
+
+    public function stock(int $warehouse): array
+    {
+        return $this->select_all('SELECT s.idinsumo, s.clave, s.descripcion, s.estado AS estado_insumo,
+                   s.idunidad, u.clave AS unidad, COALESCE(e.cantidad, 0.0000) AS cantidad,
+                   COALESCE(e.valor_total, 0.00) AS valor_total, n.minimo, n.punto_reorden, n.maximo
+            FROM srv_cat_insumos s
+            JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
+            LEFT JOIN srv_tra_existencias e ON e.idinsumo = s.idinsumo AND e.idalmacen = ?
+            LEFT JOIN srv_cat_niveles_inventario n ON n.idinsumo = s.idinsumo AND n.idalmacen = ? AND n.estado = 2
+            WHERE e.idinsumo IS NOT NULL OR n.idinsumo IS NOT NULL
+            ORDER BY s.descripcion, s.idinsumo', [$warehouse, $warehouse]);
+    }
+
+    public function kardex(int $warehouse, int $supply, array $filters): array
+    {
+        $from = 'FROM srv_tra_alm_lineas l JOIN srv_tra_alm_documentos d ON d.iddocumento = l.iddocumento
+                 WHERE l.idalmacen = ? AND l.idinsumo = ?';
+        $after = isset($filters['cursor']) ? ' AND l.idlinea < ?' : '';
+        $afterParams = isset($filters['cursor']) ? [(int)$filters['cursor']] : [];
+        return $this->page('l.*, d.folio, d.serie, d.tipo AS tipo_documento, d.created_at, d.iddocumento_revertido',
+            $from, [$warehouse, $supply], 'l.idlinea DESC', 'idlinea', $filters, $after, $afterParams);
+    }
+
+    private function page(string $columns, string $from, array $params, string $order, string $key, array $filters, string $after, array $afterParams): array
+    {
+        $limit = max(1, min(500, (int)($filters['limit'] ?? 50)));
+        $fetch = $limit + 1;
+        $items = $this->select_all("SELECT $columns $from$after ORDER BY $order LIMIT $fetch", [...$params, ...$afterParams]);
+        $next = null;
+        if (count($items) > $limit) {
+            array_pop($items);
+            $next = (int)end($items)[$key];
+        }
+        $result = ['items' => $items, 'next_cursor' => $next];
+        if ($filters['con_total'] ?? false) {
+            $total = $this->select("SELECT COUNT(*) AS total $from LIMIT 1", $params);
+            $result['total'] = (int)$total['total'];
+        }
+        return $result;
+    }
+
+    public function nextFolio(int $plant, string $series, int $actor): int
+    {
+        if ($this->update('INSERT INTO srv_tra_alm_folios (plantaid, serie, created_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE consecutivo = consecutivo', [$plant, $series, $actor]) === false) {
+            throw new RuntimeException('No se pudo crear contador.');
+        }
+        $row = $this->select('SELECT consecutivo FROM srv_tra_alm_folios WHERE plantaid = ? AND serie = ? LIMIT 1 FOR UPDATE', [$plant, $series]);
+        if (!$row) {
+            throw new RuntimeException('No se pudo bloquear contador.');
+        }
+        $next = (int)$row['consecutivo'] + 1;
+        if (!$this->update('UPDATE srv_tra_alm_folios SET consecutivo = ?, updated_by = ?, updated_at = NOW() WHERE plantaid = ? AND serie = ?', [$next, $actor, $plant, $series])) {
+            throw new RuntimeException('No se pudo incrementar contador.');
+        }
+        return $next;
+    }
+
+    public function lockStock(int $warehouse, int $supply, int $actor): array
+    {
+        if ($this->update('INSERT INTO srv_tra_existencias (idalmacen, idinsumo, created_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE cantidad = cantidad', [$warehouse, $supply, $actor]) === false) {
+            throw new RuntimeException('No se pudo crear existencia.');
+        }
+        $row = $this->select('SELECT cantidad, valor_total FROM srv_tra_existencias WHERE idalmacen = ? AND idinsumo = ? LIMIT 1 FOR UPDATE', [$warehouse, $supply]);
+        if (!$row) {
+            throw new RuntimeException('No se pudo bloquear existencia.');
+        }
+        return $row;
+    }
+
+    public function hasLaterLines(int $warehouse, int $supply, int $after = 0): bool
+    {
+        return (bool)$this->select('SELECT idlinea FROM srv_tra_alm_lineas WHERE idalmacen = ? AND idinsumo = ? AND idlinea > ? LIMIT 1 FOR UPDATE', [$warehouse, $supply, $after]);
+    }
+
+    public function createDocument(array $row): int
+    {
+        return $this->insertRow('srv_tra_alm_documentos', $row, ['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']);
+    }
+
+    public function createLine(int $document, array $row): int
+    {
+        return $this->insertRow('srv_tra_alm_lineas', ['iddocumento' => $document] + $row, ['iddocumento', 'idalmacen', 'idinsumo', 'tipo', 'cantidad_base', 'costo_unitario_base', 'importe', 'cantidad_capturada', 'idunidad_capturada', 'factor_usado', 'idlinea_origen', 'existencia_resultante', 'valor_resultante', 'promedio_resultante', 'umbral_variacion_pct', 'alerta_variacion_confirmada']);
+    }
+
+    public function updateStock(array $line, int $actor): bool
+    {
+        return $this->update('UPDATE srv_tra_existencias SET cantidad = ?, valor_total = ?, updated_by = ?, updated_at = NOW() WHERE idalmacen = ? AND idinsumo = ?', [$line['existencia_resultante'], $line['valor_resultante'], $actor, $line['idalmacen'], $line['idinsumo']]);
+    }
+
+    public function audit(int $id, int $actor, string $folio): bool
+    {
+        return $this->logAudit($id, AuditAction::CREATED, $folio, $actor);
+    }
+
+    private function insertRow(string $table, array $row, array $columns): int
+    {
+        $values = array_map(static fn($key) => $row[$key] ?? null, $columns);
+        return (int)$this->insert('INSERT INTO ' . $table . ' (' . implode(', ', $columns) . ') VALUES (' . implode(', ', array_fill(0, count($columns), '?')) . ')', $values);
+    }
+}
