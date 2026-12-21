@@ -13,6 +13,7 @@ use Controllers\Api\V1\RequisitionController;
 use Controllers\Api\V1\Srv_ordenesController;
 use Controllers\Api\V1\Srv_catalogosController;
 use Controllers\Api\V1\Srv_tarifasController;
+use Controllers\Api\V1\Srv_inventarioController;
 use Controllers\Api\V1\Srv_agendaController;
 use Controllers\Api\V1\Srv_bandejaController;
 use Controllers\Api\V1\PurchaseOrderController;
@@ -293,6 +294,42 @@ Route::post('api/v1/service-rates/technicians/{id}/status', [Srv_tarifasControll
 Route::get('api/v1/service-rates/periods', [Srv_tarifasController::class, 'periods'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-rates/periods/{id}/preview', [Srv_tarifasController::class, 'preview'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-rates/periods/{id}', [Srv_tarifasController::class, 'updatePeriod'])->middleware([AuthMiddleware::class]);
+// Servicios: catálogos de almacén
+Route::get('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'warehouses'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'storeWarehouse'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/warehouses/{id}', [Srv_inventarioController::class, 'showWarehouse'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/warehouses/{id}', [Srv_inventarioController::class, 'updateWarehouse'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/warehouses/{id}/status', [Srv_inventarioController::class, 'warehouseStatus'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/warehouses/{id}/levels', [Srv_inventarioController::class, 'levels'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/warehouses/{id}/levels/{insumoid}', [Srv_inventarioController::class, 'updateLevel'])->middleware([AuthMiddleware::class]);
+
+Route::get('api/v1/service-inventory/units', [Srv_inventarioController::class, 'units'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/units', [Srv_inventarioController::class, 'storeUnit'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/units/{id}', [Srv_inventarioController::class, 'updateUnit'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/units/{id}/status', [Srv_inventarioController::class, 'unitStatus'])->middleware([AuthMiddleware::class]);
+
+Route::get('api/v1/service-inventory/supplies', [Srv_inventarioController::class, 'supplies'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/supplies', [Srv_inventarioController::class, 'storeSupply'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/supplies/{id}', [Srv_inventarioController::class, 'showSupply'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/supplies/{id}', [Srv_inventarioController::class, 'updateSupply'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/supplies/{id}/status', [Srv_inventarioController::class, 'supplyStatus'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/supplies/{id}/conversions', [Srv_inventarioController::class, 'conversions'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/supplies/{id}/conversions', [Srv_inventarioController::class, 'storeConversion'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/supplies/{id}/conversions/{unidadid}', [Srv_inventarioController::class, 'updateConversion'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/supplies/{id}/conversions/{unidadid}/status', [Srv_inventarioController::class, 'conversionStatus'])->middleware([AuthMiddleware::class]);
+
+Route::get('api/v1/service-inventory/consumption-centers', [Srv_inventarioController::class, 'consumptionCenters'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/consumption-centers', [Srv_inventarioController::class, 'storeConsumptionCenter'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/consumption-centers/{id}', [Srv_inventarioController::class, 'updateConsumptionCenter'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/consumption-centers/{id}/status', [Srv_inventarioController::class, 'consumptionCenterStatus'])->middleware([AuthMiddleware::class]);
+
+Route::get('api/v1/service-inventory/reasons', [Srv_inventarioController::class, 'reasons'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/reasons', [Srv_inventarioController::class, 'storeReason'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-inventory/reasons/{id}/status', [Srv_inventarioController::class, 'reasonStatus'])->middleware([AuthMiddleware::class]);
+
+Route::get('api/v1/service-inventory/parameters', [Srv_inventarioController::class, 'parameters'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-inventory/parameters/{clave}', [Srv_inventarioController::class, 'updateParameter'])->middleware([AuthMiddleware::class]);
+
 // Servicios: agenda del taller
 Route::get('api/v1/service-schedule', [Srv_agendaController::class, 'index'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-schedule/pending', [Srv_agendaController::class, 'pending'])->middleware([AuthMiddleware::class]);
