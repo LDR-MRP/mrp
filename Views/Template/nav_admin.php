@@ -605,6 +605,13 @@
                                 </a>
                             </li>
 
+                            <!-- Almacén -->
+                            <li class="nav-item" data-permiso="SRV_ALMACEN|r">
+                                <a href="<?= base_url(); ?>/srv_inventario" class="nav-link" data-key="t-srv-inventario">
+                                    <i class="ri-store-2-line align-bottom me-1"></i> Almacén
+                                </a>
+                            </li>
+
                             <!-- Agenda del taller -->
                             <li class="nav-item" data-permiso="SRV_AGENDA|r">
                                 <a href="<?= base_url(); ?>/srv_agenda" class="nav-link" data-key="t-srv-agenda">
