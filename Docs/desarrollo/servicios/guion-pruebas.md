@@ -1,4 +1,4 @@
-# Guion de pruebas (MVP1, MVP2, MVP3 y checklists configurables)
+# Guion de pruebas (MVP1, MVP2, MVP3, checklists configurables, MVP4 y MVP6)
 
 Entorno: `http://localhost:8080/mrp`, usuario de prueba local, base `db_mrp` local. Cada caso se puede probar en pantalla o por API.
 
@@ -114,6 +114,8 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 
 ## MVP4 — pruebas 3a (tarifa y asignación)
 
+**Regresión después de MVP6.** Los casos 3a, 3b, 4a y 4b de tarifas, asignación, agenda, proveedores, documentos, autorizaciones, visibilidad de costos y ejecución externa siguen vigentes. En OT abiertas antes de `srv_010` se conserva la captura manual (`materiales_historicos=1`); en las nuevas, los materiales estimados se seleccionan del catálogo y el consumo se registra por vales. En los casos previos que llegan al cierre de una OT nueva (incluido el flujo 1), registrar el consumo por almacén o confirmar consumo cero además de las condiciones de cierre originales. El caso 33 conserva la ejecución parcial de actividades; en OT nuevas el payload de ejecución lleva `materiales: []`.
+
 | Caso | Acción | Resultado |
 | --- | --- | --- |
 | 3a-01 | Crear alcance, enviar a autorización y programar técnico con salario activo. | Estimado de actividad = horas estimadas × tarifa; total de OT actualizado. El horario genera empalme. |
@@ -135,7 +137,7 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | 3b-03 | Intentar programar proveedor o registrar horas/tramo; ejecutar inicio y fin con w y enviar a Calidad sin factura. | Agenda y tramo 409, horas 422. Calidad acepta proveedores terminados sin factura. |
 | 3b-04 | Rechazar Calidad, solicitar un adicional de proveedor por cobro de reproceso, cargar su cotización y autorizar. | El adicional tiene identidad propia y autorización obligatoria; conserva la actividad original. |
 | 3b-05 | Capturar factura en Calidad o Liberada e intentar editar fechas, horas, costos internos o materiales. | Solo importe real y evidencia de factura externa permitidos; exige w y no cambia estatus. |
-| 3b-06 | Intentar cerrar OT con costo real externo pero sin factura; cargar factura y foto de cierre. | 422 antes de adjuntar; cierre después de cumplir condiciones. |
+| 3b-06 | Intentar cerrar OT con costo real externo pero sin factura; cargar factura y foto de cierre. En OT con almacén registrar consumo o confirmar consumo cero. | 422 antes de adjuntar; cierre después de cumplir condiciones. |
 
 ## MVP4 — pruebas 4a (proveedores y tarifas)
 
@@ -161,6 +163,82 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | 4b-03 | Iniciar trabajos, registrar inicio, fin y observaciones del proveedor; registrar actividad técnica por separado. | Solo se asignan técnicos a actividades internas; proveedor sin horas ni tramos; ejecución técnica conserva su flujo. |
 | 4b-04 | Solicitar adicional de proveedor como reproceso con cobro, cargar su cotización y autorizar; repetir con rechazo y comentario. | Pendiente con chip de cotización; acciones de autorización/rechazo según permisos. Rechazado queda fuera de ejecución y presupuesto autorizado. |
 | 4b-05 | Enviar a Calidad con proveedor terminado sin factura; adjuntar factura y guardar importe durante Calidad; repetir en Liberada. | Se conservan estatus y fechas; el payload solo envía idactividad y costo_real para externos, materiales vacío. |
-| 4b-06 | En Liberada, intentar cerrar sin factura o importe de un proveedor, completar faltantes y foto de cierre, cerrar. | Aviso, lista de facturas e importes y rechazo 422 hasta completar requisitos. |
-| 4b-07 | Consultar costos con y sin SRV_TARIFAS r y comparar una OT previa al MVP4. | Mano de obra, servicios externos, materiales y total estimado/real; importes protegidos como raya con tooltip Restringido; tarifa solo cuando llega en respuesta. Importes manuales históricos visibles. |
+| 4b-06 | En Liberada, intentar cerrar sin factura o importe de un proveedor, completar faltantes y foto de cierre, cerrar. En OT con almacén registrar consumo o confirmar consumo cero. | Aviso, lista de facturas e importes y rechazo 422 hasta completar requisitos. |
+| 4b-07 | Consultar costos con y sin SRV_TARIFAS r y comparar una OT previa al MVP4 y una OT con almacén. | Mano de obra, servicios externos, materiales y total estimado/real; importes protegidos como raya con tooltip Restringido; tarifa solo cuando llega en respuesta. Importes manuales históricos visibles y costo real de materiales de OT nuevas por consumo neto de vales. |
 | 4b-08 | Consultar evidencias y alcance histórico; comprobar permisos de solo lectura. | Documentos identificados por tipo y actividad; sin controles de escritura, campos de materiales generales de nueva captura ni salarios. |
+
+## MVP6 — pruebas manuales de almacén y OT
+
+### Preparación
+
+- Ambiente local de pruebas con `srv_010` y `srv_011` habilitados según [habilitación](habilitacion.md). Usar datos exclusivos de prueba, conservar evidencia de folios, cantidades e importes y ejecutar los casos en orden o con saldos independientes explícitos.
+- Crear dos almacenes activos A y B de una misma planta, otro C de una planta distinta y un centro de consumo activo en la planta de A. Para las búsquedas usar un responsable y un receptor activos. Crear unidad `PZA` (0 decimales), `CAJA` (0), `L` (3), y dos insumos activos de prueba con sus unidades base y conversiones. Configurar umbral general 10 % y dejar un insumo sin umbral particular.
+- Disponer de una OT histórica (abierta antes de `srv_010`), OT nuevas independientes de la planta de A según cada caso y roles de prueba con permisos de lectura, operación y administración separados. Para los cierres, cumplir antes los requisitos de actividades, calidad, documentos y evidencias de MVP4.
+
+### Catálogos y configuración
+
+| Caso | Acción | Resultado esperado |
+| --- | --- | --- |
+| 6-CAT-01 | Crear, consultar y editar almacén con planta y responsable activo; buscar por nombre, intentar cambiar planta o elegir usuario inactivo. | Responsable aparece por nombre, búsqueda con 2 caracteres y hasta 20 resultados, planta inmutable; usuario inactivo rechazado con 422. |
+| 6-CAT-02 | Crear unidades de 0 y 3 decimales, intentar clave duplicada o precisión fuera de 0–4; inactivar y reactivar una unidad sin referencias activas. | Claves únicas, precisión validada, chips y baja lógica según permiso d. |
+| 6-CAT-03 | Crear insumo con unidad base activa y umbral propio; intentar base inactiva o clave duplicada. Cambiar de base antes y después de registrar una conversión, nivel o movimiento. | Se admite el cambio inicial; con referencias se bloquea (409). Umbral propio o general según configuración. |
+| 6-CAT-04 | Crear y editar una conversión (CAJA = 12 PZA); intentar usar la base como alterna, factor cero o duplicar la unidad alterna. Inactivar y reactivar la conversión. | Solo conversiones válidas y activas disponibles; la edición no modifica factores de movimientos históricos. |
+| 6-CAT-05 | Configurar mínimo 5, reorden 8 y máximo 20 por almacén e insumo; intentar reorden menor que mínimo o máximo menor que reorden. | Configuración válida visible; rangos incoherentes rechazados con 422. |
+| 6-CAT-06 | Crear centro de consumo y editar nombre; intentar cambiar su planta. Crear motivo con aplicación y texto obligatorio, inactivar y reactivar. | Planta inmutable; motivos filtrados por tipo y edición de su contenido ausente. |
+| 6-CAT-07 | Modificar porcentaje general y umbral particular, consultar de nuevo; probar valor inválido. | Persiste el umbral válido, rechazo de valor inválido; cambio auditado. Restablecer 10 % para los casos numéricos. |
+| 6-CAT-08 | Intentar inactivar almacén o insumo con saldo positivo; repetir con saldo cero y referencias permitidas. | 409 con saldo; baja lógica permitida al cumplir condiciones. Las listas conservan históricos. |
+
+### Siete vales desde Almacén
+
+Usar un insumo PZA sin movimientos en A y B, sin umbral particular. Para 6-VAL-02 confirmar el aviso del caso 6-VAL-08. Verificar el detalle del vale, serie, líneas, kárdex y saldo tras cada registro. Los saldos de ejemplo se expresan como cantidad / valor total.
+
+| Caso | Acción | Resultado esperado |
+| --- | --- | --- |
+| 6-VAL-01 | Inventario inicial en A de 10 PZA a $10.0000. Repetir inventario inicial de ese insumo con UUID nuevo. | Vale E, A = 10 / $100.00, promedio $10.0000. Segundo intento rechazado con 422 por historial previo. |
+| 6-VAL-02 | Compra de 10 PZA a $14.0000, proveedor y referencia. | Vale E, A = 20 / $240.00, promedio $12.0000. Aviso de variación del promedio del 20 % y confirmación registrada. Rechaza compra sin proveedor o costo. |
+| 6-VAL-03 | Ajuste positivo de 2 PZA con motivo válido. En otro insumo con saldo cero, realizar ajuste positivo con costo explícito. | Vale A; A = 22 / $264.00, ajustado al promedio. En saldo cero pide costo de entrada. |
+| 6-VAL-04 | Ajuste negativo de 1 PZA con motivo válido; intentar ajuste mayor que saldo y otro con motivo de entrada. | Vale A; A = 21 / $252.00. Los intentos inválidos no modifican existencia ni folio. |
+| 6-VAL-05 | Traspasar 3 PZA de A a B. Intentar traspaso a C y al mismo A. | Vale T único con dos afectaciones; A = 18 / $216.00, B = 3 / $36.00; valor total entre ambos conservado. Destinos inválidos rechazados. |
+| 6-VAL-06 | Salida a centro de consumo de 2 PZA desde A, centro de la planta y receptor activo. Repetir sin receptor o con centro de otra planta. | Vale S, A = 16 / $192.00, sin `idorden`; inválidos rechazados con 422. |
+| 6-VAL-07 | Devolución a proveedor de 1 PZA desde A, proveedor y motivo aplicable. Omitir proveedor o el texto de un motivo que lo requiera. | Vale S valorado al promedio actual; A = 15 / $180.00. Rechazo 422 en los intentos sin datos obligatorios. |
+| 6-VAL-08 | En la compra 6-VAL-02, cancelar el aviso de variación y comprobar saldos. Repetir confirmando. | Conserva A = 10 / $100.00 y el siguiente folio al cancelar. Al confirmar, persiste `umbral_variacion_pct=10.00` y `alerta_variacion_confirmada=1`; saldo del caso 6-VAL-02. |
+| 6-VAL-09 | Reenviar por API el mismo UUID de un vale registrado; repetir con un usuario sin w. | 200 y mismo vale al reintentar con permiso; 403 sin w. No se duplican líneas, existencias ni folio. |
+| 6-VAL-10 | Con otro insumo y unidad base PZA, comprar 2 CAJA de factor 12 a $120.0000 por caja; editar factor a 10 y consultar vale anterior. | Cantidad base 24, costo base $10.0000, importe $240.00 y factor de la línea 12 congelado. Nuevos movimientos usan factor vigente. |
+| 6-VAL-11 | Crear conversión hacia PZA con factor 1.5; capturar 1 unidad alterna. Probar cantidad con más decimales que los de la unidad capturada. | 422 por cantidad base no entera o precisión de captura; no se guarda un vale parcial. |
+| 6-VAL-12 | Con saldo de 3 PZA y valor $1.00 en un insumo independiente, retirar las tres piezas mediante ajuste negativo con su motivo. | Saldo y valor final cero; importe de salida exacto $1.00. |
+
+### Reversos, existencias y kárdex
+
+| Caso | Acción | Resultado esperado |
+| --- | --- | --- |
+| 6-INV-01 | Revertir la devolución a proveedor de 6-VAL-07 con motivo. | Vale R con vínculo al original y afectación inversa exacta; A vuelve a 16 / $192.00; vale original conserva su detalle. Repetir reverso con UUID nuevo da 409. |
+| 6-INV-02 | Intentar revertir el traspaso de 6-VAL-05 después de los movimientos posteriores de A. En un par independiente hacer un traspaso y revertirlo de inmediato. | 409 si hay movimientos posteriores en uno de los pares afectados; traspaso independiente revierte ambas líneas y restaura cantidades y valores de ambos almacenes. Motivo obligatorio. |
+| 6-INV-03 | Consultar Existencias, buscar insumo y filtrar indicadores; usar niveles activos 5/8/20 y cantidades 0, 4, 5, 8, 9 y 21 en insumos de prueba. Consultar sin niveles. | Sin existencia, Bajo mínimo, Reorden, Reorden, Normal y Sobre máximo, respectivamente. Con existencia y sin nivel, Sin nivel. La tabla muestra cantidad, valor, promedio y niveles con el formato de la unidad. |
+| 6-INV-04 | Abrir Kárdex desde Existencias y desde su pestaña, seleccionar A y el insumo. Filtrar Vales por almacén, insumo, tipo y fechas; cargar página siguiente. | Kárdex ordenado de reciente a anterior, folios y saldos históricos correctos; traspaso visible en A y B. Cursor sin saltos ni duplicados en los resultados filtrados; filtros y conteo opcional coherentes. |
+
+### OT con almacén, OT histórica y cierre
+
+| Caso | Acción | Resultado esperado |
+| --- | --- | --- |
+| 6-OT-01 | Abrir OT nueva, inspeccionar, editar alcance y adicional. Con SRV_ORDENES r/w sin SRV_ALMACEN consultar insumos por clave o descripción, elegir activo, dejar costo vacío y guardar. Usar insumo independiente con A = 10 / $100.00 y B = 20 / $260.00. | Selector devuelve hasta 20 resultados desde 2 caracteres, busca comodines literalmente, unidad base de lectura. Solo ID, clave, descripción y unidad; costo propuesto $12.0000 (360 / 30), sin existencias de otras plantas en el promedio. Sin existencias en la planta, costo cero. Costo explícito editable, incluido cero. |
+| 6-OT-02 | Autorizar e iniciar una OT nueva; abrir Ejecución. Comprobar estado de botones en `autorizada`, `en_proceso`, `adicional_por_autorizar`, `en_calidad`, `liberada`, `cancelada` y `finalizada`. | Sección Materiales de almacén con SRV_ORDENES r; captura manual oculta y ejecución manda `materiales: []`. Salida solo en los tres primeros estatus; devolución también en los tres siguientes; ninguna en finalizada. Ambos botones requieren SRV_ALMACEN w. |
+| 6-OT-03 | Con A a promedio $12.0000 y existencia suficiente, estimar 5 PZA a $12.0000; registrar salida de 4 PZA con receptor y almacén A. Intentar almacén C, receptor inactivo o exceso de stock por API. | Vale S vinculado a OT, importe real $48.00, cantidad real 4, desviación −1 y −$12.00. Almacenes de la planta en selector; inválidos rechazados. Reintento del UUID sin duplicar. |
+| 6-OT-04 | Después de una compra que cambie promedio de A, abrir devolución de la salida de 6-OT-03. Devolver 1 PZA y luego intentar devolver 4 PZA o usar línea de otra OT, almacén o insumo. | Pendiente original 4, devuelta 1 y pendiente 3. Devolución al costo de salida $12.0000, importe $12.00; real neto 3 / $36.00. Excesos y orígenes ajenos rechazados. |
+| 6-OT-05 | Devolver las 3 PZA restantes y volver a consultar `GET service-inventory/orders/{id}/outputs`. Intentar mediante API devolver otra pieza y revertir tanto la salida como la devolución. | Pendiente cero, consumo real cero; línea permanece consultable y deja de ofrecerse en el formulario. Exceso 422 y reverso de vales OT 409 (D78). |
+| 6-OT-06 | Con insumo independiente y salida de 3 PZA por $1.00, devolver de una en una. | Tres importes de $0.33, $0.33 y $0.34; cantidad y valor original recuperados exactamente. |
+| 6-OT-07 | Registrar salida de insumo no estimado, solicitar un adicional con materiales y luego autorizarlo. | Consumo sin estimado visible; adicional pendiente queda fuera del estimado autorizado hasta aprobarlo; real y desviaciones se actualizan. |
+| 6-OT-08 | Cancelar una OT con salida pendiente y registrar una devolución desde cancelada. | Cancelación conserva saldo, vale e historial. Se admite devolución con pendiente; salida nueva rechazada. |
+| 6-OT-09 | Abrir OT histórica (`materiales_historicos=1`) y comparar alcance, ejecución y cierre con versión previa. Intentar registrar salida/devolución por API. | UI y captura manual originales, sin sección de almacén ni confirmación nueva. Consumo API histórico con items vacío, vales rechazados. |
+| 6-OT-10 | En OT nueva con cantidad neta real mayor a cero, completar actividades, calidad y evidencias y cerrar. | Casilla de consumo cero ausente, cierre permitido, costo real de materiales igual a importe neto de vales. Marca y fecha de consumo cero nulas. |
+| 6-OT-11 | En OT nueva sin salidas y en otra con todas sus salidas devueltas, completar requisitos de cierre. Intentar cerrar sin confirmar y repetir con la casilla. | Casilla «Confirmo que esta OT no consumió materiales» visible; API 422 sin confirmación. Cierre con `confirmar_consumo_cero=true`, usuario y fecha registrados. |
+
+### Permisos y regresión
+
+| Caso | Acción | Resultado esperado |
+| --- | --- | --- |
+| 6-PER-01 | Entrar sin SRV_ALMACEN r y luego con r por menú y URL directa; probar API de almacén. | Opción y acceso bloqueados sin r (403 por API); lectura de catálogos, existencias, vales, kárdex y salidas con r. |
+| 6-PER-02 | Con r sin w/u/d, abrir Almacén y una OT nueva; invocar alta, edición, estado, vale y reverso por API. Añadir permisos individualmente y repetir. | Controles correspondientes ausentes y operaciones rechazadas con 403 hasta tener w para alta/vale, u para edición/reverso/niveles/parámetros, d para estado. |
+| 6-PER-03 | Con SRV_ORDENES r sin SRV_ALMACEN, consultar catálogo de insumos y consumo de una OT visible; luego intentar consultar/editar otra OT fuera de alcance y registrar salida. | Selector y consumo permitidos sin almacén; alcance de OT respetado, edición requiere w de OT y vale requiere w de almacén. |
+| 6-PER-04 | Repetir MVP4 3a, 3b, 4a y 4b con el criterio de regresión indicado arriba. | Tarifa congelada, horas, proveedor, evidencia, calidad, acciones y permisos conservan sus resultados. Cierre de OT nuevas cumple también 6-OT-10 o 6-OT-11. |
+
+**Evidencia de desarrollo.** Al cierre de 6b pasaron 12 suites PHP autónomas (2460 comprobaciones/casos) y 45 comprobaciones JS con dobles, sin fallos. Los casos de esta sección son el guion de aceptación manual; su ejecución autenticada con MySQL real queda pendiente.

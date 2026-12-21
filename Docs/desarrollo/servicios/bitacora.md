@@ -8,6 +8,13 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 15:57 (America/Mexico_City) · A/B · MVP6 6c: documentación final
+- README: alcance de almacén y OT, nueve tipos de vale, diez tipos de movimiento, permisos, estatus, tablas de srv_010 y decisiones D69–D80. I2 incorporado al MVP6.
+- Guion de pruebas: 39 casos manuales MVP6 (catálogos, siete vales, conversiones, variación, reversos, existencias, kárdex, OT, cierre y permisos). Conservados los 32 casos MVP4 con requisitos de materiales y cierre actualizados.
+- Habilitación: srv_010 y srv_011, SRV_ALMACEN = 214, utf8mb4, carga inicial de unidades/almacenes/centros y permisos. Guía visual de las pantallas y formato compartido del almacén.
+- Verificación: 12 suites PHP autónomas (2460 comprobaciones/casos) y suite JS (45), cero fallos; IDs del guion, tablas y enlaces locales comprobados; git diff --check correcto.
+- MVP6 completado en código y documentación. Pendiente ejecutar el guion manual autenticado con MySQL real y habilitar por ambiente. Sin migraciones ejecutadas ni commit.
+
 ## 2026-12-21 15:43 (America/Mexico_City) · B frontend / A backend · MVP6 6b: OT con almacén
 - Vista de OT y ordenes/show.js: selector activo en alcance y adicionales, costo opcional con promedio al guardar, unidad base de lectura, consumo por insumo con precisión de unidad, vales según D74 y confirmación de consumo cero. OT históricas conservan captura y payload anteriores.
 - Modal de salida con almacén de la planta, receptor y unidades base/alternas; devolución por salida pendiente, con tope y costo original. UUID por formulario y utilidades extraídas a inventario/utils.js para ambas vistas.

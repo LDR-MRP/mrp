@@ -1,8 +1,10 @@
 # Procedimiento de habilitación por ambiente
 
-Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller y bandeja del técnico) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`), más proveedores y tarifas de MVP4 (`srv_008` y `srv_009`).
+Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller, bandeja del técnico, tarifas y almacén) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`), proveedores y tarifas de MVP4 (`srv_008` y `srv_009`) y almacén de MVP6 (`srv_010` y `srv_011`).
 
 **Importa el orden:** la base y las constantes van **antes** de publicar el código. Por eso los pasos 1 a 3 se hacen antes de integrar el PR. El código anterior sigue funcionando con la base ya migrada.
+
+Para MVP6, coordina la ventana de publicación para que no se abran OT entre `srv_010` y la publicación del código. El script identifica las OT existentes como históricas y cambia el valor por omisión de las nuevas a 0. Las OT creadas desde ese punto deben operar sus materiales con el código de almacén.
 
 **Al revés no funciona.** Con el código del MVP3 y sin `srv_005`, no se puede iniciar, enviar a calidad, cancelar ni guardar la ejecución de ninguna OT. Responden 503 "Falta habilitar la agenda del taller: srv_005" y lo registran en el log. No se guarda nada a medias; al correr `srv_005` vuelven a funcionar.
 
@@ -27,13 +29,17 @@ Corre los scripts de `migrations/` en este orden usando `mysql --default-charact
 | 7 | `srv_007_checklist_inicial.sql` | Columna `checklist` en `srv_cat_checklist` (`inicial` o `calidad`) y llaves únicas por checklist. No carga reactivos | Muestra la columna y las dos llaves con `checklist` |
 | 8 | `srv_008_proveedores_tarifas.sql` | Cinco tablas de proveedores, periodos, tarifas e historial; columnas de actividades y evidencias | Sin errores, periodos iniciales 48/96/208 horas |
 | 9 | `srv_009_modulo_tarifas.sql` | Módulo Tarifas y permisos del rol local | Imprime SRV_TARIFAS y sus permisos |
+| 10 | `srv_010_almacen_servicio.sql` | 12 tablas de catálogos e inventario, motivos iniciales y parámetro de variación; amplía órdenes y materiales | Sin errores, motivos y umbral inicial de 10 % disponibles; OT existentes marcadas históricas, valor por omisión 0 en nuevas |
+| 11 | `srv_011_modulo_almacen.sql` | Módulo Almacén con ID reservado 214 y permisos del rol 81 si existe | Imprime `SRV_ALMACEN = 214`; conserva permisos previamente asignados |
 
-- Si el ambiente ya tiene los primeros, basta con los que falten, en orden. Con el MVP2 ya habilitado: `srv_005` a `srv_007`. Con el MVP3 ya habilitado: `srv_007` a `srv_009`. Con checklists configurados: `srv_008` y `srv_009`.
+- Si el ambiente ya tiene los primeros, basta con los que falten, en orden hasta `srv_011`. Con MVP4 ya habilitado (`srv_009` aplicado), solo faltan `srv_010` y `srv_011`.
+- Si `srv_011` devuelve `NULL` para SRV_ALMACEN, revisar la colisión del ID 214 o del título antes de publicar. El script no crea permisos si no identifica el módulo reservado.
+- `srv_010` conserva la clasificación histórica al volver a ejecutarse. Los materiales anteriores quedan con `idinsumo` nullable y se conservan sus cantidades y costos manuales; las OT nuevas se crean con `materiales_historicos=0`. El script no convierte inventarios existentes en vales iniciales.
 - Si un script falla, corrige la causa y vuelve a correrlo completo.
 - Los archivos `*_rollback_local.sql` son solo para equipos locales. No se usan en staging ni en producción.
 
 ## 3. Constantes
-Define en la configuración del ambiente los `idmodulo` que imprimieron `srv_006` y `srv_009`:
+Define en la configuración del ambiente los `idmodulo` que imprimieron `srv_006`, `srv_009` y `srv_011`:
 
 | Constante | Módulo |
 | --- | --- |
@@ -43,17 +49,18 @@ Define en la configuración del ambiente los `idmodulo` que imprimieron `srv_006
 | `SRV_AGENDA` | Servicios - Agenda del taller |
 | `SRV_BANDEJA` | Servicios - Bandeja del técnico |
 | `SRV_TARIFAS` | Servicios - Tarifas |
+| `SRV_ALMACEN = 214` | Servicios - Almacén (ID reservado) |
 
 Consulta para obtener Tarifas: `SELECT idmodulo AS SRV_TARIFAS FROM modulo WHERE titulo = '<strong>Servicios - </strong> Tarifas' LIMIT 1;`. Asignar SRV_TARIFAS exclusivamente a los roles autorizados a consultar y administrar salarios.
 
 Opcional: `SRV_TRAMO_MAX_HORAS`, horas de un tramo de trabajo a partir de las cuales pide revisión. Si no se define, son 10.
 
-**Los IDs cambian en cada ambiente:** no copies los de otro. Si falta una, fallan las pantallas y la API de su módulo.
+**IDs por ambiente:** usa los resultados de las migraciones del ambiente, con la excepción de `SRV_ALMACEN`, cuyo ID reservado debe ser 214. Si falta una constante, fallan las pantallas y la API de su módulo.
 
 ## 4. Publicar el código
 - Publica backend y frontend juntos.
 - `composer dump-autoload` manual: **no aplica**. El autoload del proyecto localiza las clases `Srv_` por ruta.
-- Tarifas requiere la extensión BCMath (disponible en mrp-app).
+- Tarifas y almacén requieren la extensión BCMath (disponible en mrp-app).
 - Límites de PHP: el módulo depende de `max_file_uploads = 20` y `post_max_size = 100M` (y `upload_max_filesize` de al menos 10M). Con valores menores, PHP descarta sin avisar los archivos que sobran o el envío completo; la pantalla avisa antes de enviar con esos mismos límites. Subirlos sería un cambio de infraestructura aparte.
 - El usuario de PHP debe poder escribir en `storage/`: ahí se guardan las evidencias, en `storage/srv_evidencias/`. La carpeta no está en el repositorio y debe conservarse entre despliegues.
 
@@ -64,6 +71,19 @@ Solo si el ambiente viene del MVP1; con el MVP2 ya habilitado no hace falta. Có
 **Antes de usar el módulo.** `srv_007` no carga reactivos de inspección inicial: al publicar, ningún tipo está disponible y "Nueva OT" avisa que faltan los checklists. En Catálogos, cada tipo necesita al menos un reactivo obligatorio activo en el "Checklist de inspección inicial" y en el "Checklist de inspección final".
 
 Captura al final el reactivo obligatorio: con él, el tipo queda disponible y una OT abierta en ese momento congela los checklists como estén. Las OT abiertas antes siguen con los 9 puntos fijos.
+
+### 6.1 Carga inicial de almacén (MVP6)
+
+Antes de registrar materiales en OT nuevas, un administrador con permisos de almacén prepara los siguientes datos desde Almacén → Configuración, después de asignarle los permisos del paso 7.
+
+1. **Unidades:** crear claves, nombres y decimales de las unidades de trabajo aprobadas (0–4). Por ejemplo, PZA con 0 decimales y L con 3, según la precisión de captura requerida.
+2. **Almacenes:** crear una clave y nombre por almacén de servicio, seleccionar la planta existente del MRP y asignar un responsable activo. Confirmar la planta antes de guardar, porque es inmutable.
+3. **Centros de consumo:** crear las claves y nombres correspondientes a cada planta para las salidas de uso general sin OT. La planta debe coincidir con la del almacén que surte.
+4. **Insumos:** registrar clave, descripción y unidad base activa. Agregar conversiones alternas con su factor de conversión a base y niveles de mínimo, reorden y máximo por almacén cuando correspondan. La base queda protegida cuando haya conversiones, niveles o movimientos.
+5. **Motivos y variación:** `srv_010` carga 12 motivos para ajustes y devolución a proveedor y `SRV_ALMACEN_VARIACION_PCT=10.00` si no existían. Revisar los motivos y el parámetro con el responsable de almacén, y configurar un umbral particular por insumo si procede.
+6. **Existencias de arranque:** registrar el conteo inicial aprobado con vale de Inventario inicial por almacén e insumo, indicando unidad, cantidad y costo de entrada. Verificar cantidad, valor, promedio y folio contra el conteo. El inventario inicial se admite antes del primer movimiento de ese par almacén/insumo.
+
+Los almacenes, unidades, insumos y centros se crean en pantalla conforme al catálogo real de cada planta. Los folios y existencias se generan al registrar los vales, con el historial y auditoría del módulo.
 
 ## 7. Permisos
 En la pantalla de **Roles**, con el icono de llave de cada rol:
@@ -89,18 +109,35 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 - Sin **Ver** en "Servicios - Menú", el rol no ve ninguna opción del módulo en el menú, aunque tenga las demás.
 - `srv_002`, `srv_004` y `srv_006` solo asignan permisos al rol "Desarrollador local". En los demás ambientes se asignan aquí. Los roles definitivos dependen de P-01.
 
+| Para (MVP6) | Servicios - Menú | Órdenes de servicio | Almacén |
+| --- | --- | --- | --- |
+| Consultar OT y consumo | Ver | Ver | — |
+| Editar el estimado de OT y adicionales | Ver | Ver, Crear | — |
+| Consultar existencias, vales, kárdex y configuración de almacén | Ver | — | Ver |
+| Registrar vales sin OT | Ver | — | Ver, Crear |
+| Registrar salida o devolución desde OT | Ver | Ver | Ver, Crear |
+| Editar catálogos admitidos, niveles, conversiones, % de variación o revertir un vale permitido | Ver | — | Ver, Actualizar |
+| Dar de alta catálogos y conversiones | Ver | — | Ver, Crear |
+| Inactivar/reactivar catálogos y conversiones | Ver | — | Ver, Eliminar |
+
+- `srv_011` asigna r/w/u/d al rol 81 si existe y aún carece de la asignación. Configurar los roles de operación reales con los permisos requeridos. El estimado de OT y la consulta de consumo usan permisos de Órdenes de servicio (D80).
+
 ## 8. Verificación
-1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller y Bandeja del técnico, según los permisos.
+1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller, Bandeja del técnico, Tarifas y Almacén, según los permisos.
 2. Catálogos lista Pintura (5 reactivos finales, 3 campos) y Mecánica (4 reactivos finales, 2 campos). Antes del paso 6 muestran "Falta checklist de inspección inicial"; después, `Disponible`. Los conteos aplican si nadie los ha editado.
 3. "Nueva OT" ofrece los tipos configurados en el paso 6.
 4. Una OT anterior al cambio abre y muestra su checklist original; su inspección inicial pide los 9 puntos.
 5. La agenda abre, y al programar aparecen los técnicos de la planta.
 6. Solo en staging, la prueba pendiente del 409: ver el caso 15 de `guion-pruebas.md`.
+7. Almacén abre con sus cuatro pestañas. Configuración permite consultar unidades, almacenes, centros, insumos, motivos y variación; el valor de SRV_ALMACEN es 214 y los permisos de escritura corresponden a las acciones del paso 7.
+8. Verificar, con los casos MVP6 del `guion-pruebas.md`, los datos iniciales, un vale de entrada y su saldo/kárdex, el selector de insumos de una OT nueva, la salida y devolución permitidas y los cierres con y sin consumo. Comparar una OT histórica con la captura manual previa al cambio.
 
 ## Si hay que regresar el código
 Regresa solo el código y deja la base como está. El código del MVP1 solo reconoce `pintura` y `mecanica`: no uses las OT de otros tipos hasta volver a publicar el MVP2. Al publicarlo, repite el paso 5.
 
 Si regresas del MVP3 al MVP2, los tiempos medidos se conservan en la base, pero el código anterior permite cambiar a mano las horas y no cierra los tramos. Antes de regresar, pide a los técnicos terminar o pausar lo que tengan abierto.
+
+Si regresas de MVP6, conserva `srv_010`, `srv_011` y sus datos. Coordina una pausa de los registros de almacén y de la captura de materiales de OT nuevas hasta volver a publicar MVP6, para conservar la correspondencia entre el costo real y los vales. Las OT históricas mantienen su captura manual. El regreso de código no revierte movimientos de almacén.
 
 ## Zona horaria: pendiente de confirmar con Carlos
 **Qué zona usan MySQL y PHP en staging y producción.** En local, MySQL guarda en UTC: `created_at` sale 6 horas adelantada y los filtros "Creada desde/hasta" ubican en el día siguiente las OT creadas después de las 18:00. Es de todo el MRP, no del módulo, y no se corrige aquí.
