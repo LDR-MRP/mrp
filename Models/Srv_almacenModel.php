@@ -9,6 +9,26 @@ class Srv_almacenModel extends Srv_inventarioCatalogoBaseModel
         self::NIVEL => [['idalmacen', 'idinsumo'], ['minimo', 'punto_reorden', 'maximo']],
     ];
 
+    public function rows(string $table, array $parent = []): array
+    {
+        if ($table !== self::ALMACEN || $parent !== []) {
+            return parent::rows($table, $parent);
+        }
+        return $this->select_all("SELECT a.*, CONCAT(u.nombres, ' ', u.apellidos) AS responsable
+            FROM srv_cat_almacenes a LEFT JOIN usuarios u ON u.idusuario = a.responsableid
+            WHERE a.estado != 0 ORDER BY a.idalmacen");
+    }
+
+    public function find(string $table, array $identity, bool $lock = false): array|false
+    {
+        if ($table !== self::ALMACEN || $lock) {
+            return parent::find($table, $identity, $lock);
+        }
+        return $this->select("SELECT a.*, CONCAT(u.nombres, ' ', u.apellidos) AS responsable
+            FROM srv_cat_almacenes a LEFT JOIN usuarios u ON u.idusuario = a.responsableid
+            WHERE a.idalmacen = ? AND a.estado != 0 LIMIT 1", [$identity['idalmacen']]);
+    }
+
     public function activeSupply(int $id): bool
     {
         return (int)($this->select('SELECT estado FROM srv_cat_insumos WHERE idinsumo = ? LIMIT 1 FOR UPDATE', [$id])['estado'] ?? 0) === 2;

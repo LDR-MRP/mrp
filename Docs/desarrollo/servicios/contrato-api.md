@@ -168,6 +168,8 @@ Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso inde
 
 Base `{base_url}/api/v1/service-inventory`, con `AuthMiddleware` y permisos `SRV_ALMACEN`.
 
+`GET /warehouses` y `GET /warehouses/{id}` incluyen `responsableid` y `responsable` (nombre completo del usuario asignado, nulo si ya no existe), sin otros datos del usuario.
+
 Para los selectores de responsable de almacén y técnico receptor, `GET /users?q=texto` requiere `SRV_ALMACEN r`. Busca por nombre completo entre usuarios activos (`status = 1`), con mínimo 2 caracteres después de quitar espacios exteriores (422 si no se cumple). Devuelve `data` como arreglo de hasta 20 objetos `{id, nombre}`, ordenados por nombre e ID. El selector de planta reutiliza `GET /api/v1/catalogs/plants`.
 
 | Método | Ruta | Permiso | Entrada y respuesta |

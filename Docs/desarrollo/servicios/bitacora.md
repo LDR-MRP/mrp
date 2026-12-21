@@ -8,6 +8,18 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 12:57 (America/Mexico_City) · B frontend / A backend · MVP6 5b: ajustes de revisión
+- Srv_almacenModel incorpora nombre del responsable en listado y detalle, sin otros datos de usuario. Configuración muestra nombre en lista, detalle y selector; motivos muestran Aplica a. Contrato actualizado.
+- srv_010 declara SET NAMES utf8mb4 COLLATE utf8mb4_general_ci; habilitación exige mysql --default-character-set=utf8mb4. Verificadas srv_001 a srv_009: todas declaran SET NAMES utf8mb4 antes de cualquier texto SQL acentuado; sin cambios en ellas.
+- Lint de 2 PHP, node --check y 7 comprobaciones JS con dobles. 12 suites autónomas sin fallos: almacén catálogos 250, movimientos 213; git diff --check correcto.
+- Pendiente validar en navegador y continuar 5c. No se ejecutaron migraciones ni se corrigieron semillas de una BD existente. Sin commit.
+
+## 2026-12-21 12:44 (America/Mexico_City) · B frontend · MVP6 5b: configuración de almacén
+- Pantalla Srv_inventario con guardia SRV_ALMACEN r, vista y partial de configuración; seis subpestañas con lista, búsqueda, detalle, niveles y conversiones. Permisos w/u/d y mensajes de API seguros.
+- JavaScript separado en inventario/index.js (pestañas, API, permisos y errores) y configuracion.js, cargados en ese orden desde la vista. Reutiliza CSS del módulo, catálogo de plantas y búsqueda de usuarios activa; responsable previo se conserva por ID cuando no se conoce su nombre.
+- Lint de 3 PHP y node --check de 2 JS correctos; guardia 403/r y HTML con dobles PHP, 18 comprobaciones JS de formularios, rutas y permisos. 12 suites autónomas sin fallos, almacén catálogos 240 y movimientos 213.
+- Pendiente regenerar autoload por Cristian, validar pantalla autenticada en navegador y continuar 5c. Sin cambios compartidos, consultas de almacén ni commit.
+
 ## 2026-12-21 12:32 (America/Mexico_City) · A backend · MVP6 5a: ajustes para pantallas
 - Detalle de vale, reintentos y kárdex con datos descriptivos de insumos, unidades y almacenes en Srv_movimientoModel.
 - Selector GET service-inventory/users con SRV_ALMACEN r, validación de q, 20 usuarios activos máximo y proyección de ID y nombre; controlador, servicio, modelo y UsuarioRequest. Inserción de ruta aprobada por Cristian; contrato y D79 actualizados.

@@ -158,12 +158,40 @@ trait InventoryMemory
 
 class WarehouseFake extends Srv_almacenModel
 {
-    use InventoryMemory;
+    use InventoryMemory {
+        rows as private memoryRows;
+        find as private memoryFind;
+    }
     public array $userQueries = [];
+    public array $warehouseQueries = [];
+
+    public function rows(string $table, array $parent = []): array
+    {
+        return $table === self::ALMACEN && $parent === []
+            ? parent::rows($table, $parent) : $this->memoryRows($table, $parent);
+    }
+
+    public function find(string $table, array $identity, bool $lock = false): array|false
+    {
+        return $table === self::ALMACEN && !$lock
+            ? parent::find($table, $identity, $lock) : $this->memoryFind($table, $identity, $lock);
+    }
+
     public function select_all(string $query, array $params = []): array
     {
+        if (str_contains($query, 'FROM srv_cat_almacenes a')) {
+            $this->warehouseQueries[] = [$query, $params];
+            return array_map(static fn(array $row): array => $row + ['responsable' => 'Usuario Prueba'], $this->memoryRows(self::ALMACEN));
+        }
         $this->userQueries[] = [$query, $params];
         return [['id' => '2', 'nombre' => 'Usuario Prueba']];
+    }
+
+    public function select(string $query, array $params = []): array|false
+    {
+        $this->warehouseQueries[] = [$query, $params];
+        $row = $this->memoryFind(self::ALMACEN, ['idalmacen' => $params[0]]);
+        return $row ? $row + ['responsable' => 'Usuario Prueba'] : false;
     }
     public function activeSupply(int $id): bool
     {
@@ -270,6 +298,18 @@ try {
     check($warehouses->save(0, $warehouse, $read)->code === 403, 'Alta denegada');
     check($warehouses->save(0, $warehouse, $write)->code === 201, 'Alta de almacén con w');
     check($warehouses->index($read)->code === 200 && $warehouses->show(1, $read)->data['activo'], 'Consulta de almacenes');
+    $warehouseModel->warehouseQueries = [];
+    $list = $warehouses->index($read);
+    $detail = $warehouses->show(1, $read);
+    check($list->data[0]['responsableid'] === 2 && $list->data[0]['responsable'] === 'Usuario Prueba', 'Listado devuelve ID y nombre del responsable');
+    check($detail->data['responsableid'] === 2 && $detail->data['responsable'] === 'Usuario Prueba', 'Detalle devuelve ID y nombre del responsable');
+    foreach ($warehouseModel->warehouseQueries as [$query, $params]) {
+        check(str_contains($query, "SELECT a.*, CONCAT(u.nombres, ' ', u.apellidos) AS responsable") && str_contains($query, 'LEFT JOIN usuarios u ON u.idusuario = a.responsableid'), 'Consulta enlaza responsable y proyecta solo su nombre');
+        check(str_contains($query, 'a.estado != 0') && !str_contains($query, 'u.status'), 'Conserva almacenes vigentes y el nombre del responsable aun si fue inactivado');
+    }
+    check($warehouseModel->warehouseQueries[0][1] === [] && str_contains($warehouseModel->warehouseQueries[0][0], 'ORDER BY a.idalmacen'), 'Orden del listado de almacenes');
+    check($warehouseModel->warehouseQueries[1][1] === [1] && str_contains($warehouseModel->warehouseQueries[1][0], 'a.idalmacen = ?') && str_contains($warehouseModel->warehouseQueries[1][0], 'LIMIT 1'), 'Detalle de almacén parametrizado');
+    check($warehouses->show(999, $read)->code === 404, 'Almacén inexistente conserva 404');
     check($warehouses->save(1, $warehouse, $write)->code === 403, 'Edición denegada');
     check($warehouses->save(1, $warehouse, $update)->code === 200, 'Edición con u');
     check($warehouses->save(1, array_replace($warehouse, ['plantaid' => 2]), $update)->code === 422, 'Planta de almacén inmutable');
@@ -413,7 +453,9 @@ try {
     check(str_contains($query, "SELECT idusuario AS id, CONCAT(nombres, ' ', apellidos) AS nombre") && str_contains($query, 'WHERE status = 1'), 'Proyección mínima y usuarios activos');
     check(str_contains($query, "LIKE ? ESCAPE '!'") && str_contains($query, 'ORDER BY nombre, idusuario LIMIT 20') && $params === ['%Pr!%!_%'], 'Búsqueda literal parametrizada, orden estable y máximo 20');
     $_GET = [];
-    check($controller->warehouses()->code === 200, 'API lectura con r');
+    $response = $controller->warehouses();
+    check($response->code === 200 && $response->data[0]['responsable'] === 'Usuario Prueba', 'API listado con nombre y permiso r');
+    check($controller->showWarehouse('1')->data['responsable'] === 'Usuario Prueba', 'API detalle con nombre del responsable');
     check($controller->showWarehouse('abc')->code === 422, 'API ID inválido');
     $controller->request = ['auth_user' => $update];
     $_POST = $warehouse;
