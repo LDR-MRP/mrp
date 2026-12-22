@@ -168,6 +168,8 @@ Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso inde
 
 Base `{base_url}/api/v1/service-inventory`, con `AuthMiddleware` y permisos `SRV_ALMACEN`.
 
+D81 aplica el alcance por planta del usuario autenticado a almacenes, centros, vales, existencias, kárdex y salidas de OT. Los vales vinculados a una OT requieren además `canView`. Los detalles, stock y kárdex de almacén ajeno devuelven 404; los listados y sus totales se filtran antes de paginar. Un cursor de vale ajeno se trata como inexistente (422). Las escrituras y reintentos por UUID fuera de alcance devuelven 403 sin datos del vale. Los catálogos de insumos, unidades, conversiones, motivos y parámetro son globales.
+
 `GET /warehouses` y `GET /warehouses/{id}` incluyen `responsableid` y `responsable` (nombre completo del usuario asignado, nulo si ya no existe), sin otros datos del usuario.
 
 Para los selectores de responsable de almacén y técnico receptor, `GET /users?q=texto` requiere `SRV_ALMACEN r`. Busca por nombre completo entre usuarios activos (`status = 1`), con mínimo 2 caracteres después de quitar espacios exteriores (422 si no se cumple). Devuelve `data` como arreglo de hasta 20 objetos `{id, nombre}`, ordenados por nombre e ID. El selector de planta reutiliza `GET /api/v1/catalogs/plants`.

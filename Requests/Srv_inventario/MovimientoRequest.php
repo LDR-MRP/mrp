@@ -40,13 +40,14 @@ class MovimientoRequest extends ReversoRequest
         if ($this->input('confirmar_variacion') !== null) {
             $this->flag('confirmar_variacion');
         }
-        $lines = $this->input('lineas');
-        if (!is_array($lines) || !array_is_list($lines) || !$lines) {
+        $inputLines = $this->input('lineas');
+        if (!is_array($inputLines) || !array_is_list($inputLines) || !$inputLines) {
             $this->addError('lineas', 'Captura al menos un insumo.');
             return;
         }
+        $lines = [];
         $seen = [];
-        foreach ($lines as $i => $line) {
+        foreach ($inputLines as $i => $line) {
             if (!is_array($line)) {
                 $this->addError("lineas.$i", 'Línea no válida.');
                 continue;

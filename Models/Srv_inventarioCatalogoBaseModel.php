@@ -22,16 +22,18 @@ abstract class Srv_inventarioCatalogoBaseModel extends Mysql
 
     public function rows(string $table, array $parent = []): array
     {
-        [$keys] = static::TABLES[$table];
+        [$keys, $fields] = static::TABLES[$table];
+        $filters = in_array('plantaid', $fields, true) ? [...$keys, 'plantaid'] : $keys;
         $where = $table === 'srv_cat_parametros' ? ['1 = 1'] : ['estado != 0'];
-        foreach ($keys as $key) {
+        $params = [];
+        foreach ($filters as $key) {
             if (array_key_exists($key, $parent)) {
                 $where[] = "$key = ?";
+                $params[] = $parent[$key];
             }
         }
-        $params = array_intersect_key($parent, array_flip($keys));
         return $this->select_all("SELECT * FROM $table WHERE " . implode(' AND ', $where)
-            . ' ORDER BY ' . implode(', ', $keys), array_values($params));
+            . ' ORDER BY ' . implode(', ', $keys), $params);
     }
 
     public function find(string $table, array $identity, bool $lock = false): array|false

@@ -20,10 +20,17 @@ class Srv_inventario extends Controllers
             exit('Acceso restringido.');
         }
 
+        // Mismo contexto de sesión que Inv_llaves::getPlantaFiltro().
+        $scope = (new Srv_permisosService())->plantScopeFilters([
+            'id' => $_SESSION['idUser'] ?? 0,
+            'rolid' => $_SESSION['userData']['idrol'] ?? $_SESSION['rolid'] ?? 0,
+            'plantaid' => $_SESSION['userData']['plantaid'] ?? $_SESSION['plantaid'] ?? 0,
+        ]);
         $this->views->getView($this, '../Srv_inventario/index', [
             'page_tag' => 'Almacén',
             'page_title' => 'Almacén',
             'page_name' => 'Almacén',
+            'plant_scope' => $scope,
         ]);
     }
 }

@@ -8,7 +8,7 @@
             <li class="breadcrumb-item active" aria-current="page">Almacén</li>
         </ol></nav>
     </div>
-    <ul class="nav srv-tabs mb-3" role="tablist" id="inv-tabs">
+    <ul class="nav srv-tabs mb-3" role="tablist" id="inv-tabs" data-planta-alcance="<?= isset($data['plant_scope']['plantaid']) ? (int)$data['plant_scope']['plantaid'] : ''; ?>">
         <?php foreach (['existencias' => 'Existencias', 'vales' => 'Vales', 'kardex' => 'Kárdex', 'configuracion' => 'Configuración'] as $tab => $label): ?>
         <li class="nav-item" role="presentation"><button class="nav-link<?= $tab === 'existencias' ? ' active' : ''; ?>" id="inv-tab-<?= $tab; ?>" data-bs-toggle="tab" data-bs-target="#inv-<?= $tab; ?>" type="button" role="tab" aria-controls="inv-<?= $tab; ?>" aria-selected="<?= $tab === 'existencias' ? 'true' : 'false'; ?>"><?= $label; ?></button></li>
         <?php endforeach; ?>

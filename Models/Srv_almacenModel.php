@@ -11,12 +11,13 @@ class Srv_almacenModel extends Srv_inventarioCatalogoBaseModel
 
     public function rows(string $table, array $parent = []): array
     {
-        if ($table !== self::ALMACEN || $parent !== []) {
+        if ($table !== self::ALMACEN || array_diff_key($parent, ['plantaid' => true])) {
             return parent::rows($table, $parent);
         }
+        $scope = isset($parent['plantaid']) ? ' AND a.plantaid = ?' : '';
         return $this->select_all("SELECT a.*, CONCAT(u.nombres, ' ', u.apellidos) AS responsable
             FROM srv_cat_almacenes a LEFT JOIN usuarios u ON u.idusuario = a.responsableid
-            WHERE a.estado != 0 ORDER BY a.idalmacen");
+            WHERE a.estado != 0$scope ORDER BY a.idalmacen", array_values($parent));
     }
 
     public function find(string $table, array $identity, bool $lock = false): array|false

@@ -13,17 +13,17 @@ class Srv_insumosService extends Srv_inventarioCatalogoBaseService
 
     public function index(string $table, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->listing($table));
+        return $this->run($user, 'r', __FUNCTION__, 0, fn() => $this->listing($table));
     }
 
     public function show(int $id, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->present($this->find(Srv_insumoModel::INSUMO, ['idinsumo' => $id])));
+        return $this->run($user, 'r', __FUNCTION__, $id, fn() => $this->present($this->find(Srv_insumoModel::INSUMO, ['idinsumo' => $id])));
     }
 
     public function save(string $table, int $id, array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, $id === 0 ? 'w' : 'u', function () use ($table, $id, $payload, $user) {
+        return $this->run($user, $id === 0 ? 'w' : 'u', __FUNCTION__, $id, function () use ($table, $id, $payload, $user) {
             $isSupply = $table === Srv_insumoModel::INSUMO;
             $request = match ($table) {
                 Srv_insumoModel::INSUMO => new InsumoRequest($payload),
@@ -51,7 +51,7 @@ class Srv_insumosService extends Srv_inventarioCatalogoBaseService
 
     public function status(string $table, int $id, bool $active, array $user): ServiceResponse
     {
-        return $this->run($user, 'd', function () use ($table, $id, $active, $user) {
+        return $this->run($user, 'd', __FUNCTION__, $id, function () use ($table, $id, $active, $user) {
             $identity = match ($table) {
                 Srv_insumoModel::UNIDAD => ['idunidad' => $id],
                 Srv_insumoModel::INSUMO => ['idinsumo' => $id],
@@ -72,7 +72,7 @@ class Srv_insumosService extends Srv_inventarioCatalogoBaseService
 
     public function conversions(int $id, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', function () use ($id) {
+        return $this->run($user, 'r', __FUNCTION__, $id, function () use ($id) {
             $identity = ['idinsumo' => $id];
             $this->find(Srv_insumoModel::INSUMO, $identity);
             return $this->listing(Srv_insumoModel::CONVERSION, $identity);
@@ -81,7 +81,7 @@ class Srv_insumosService extends Srv_inventarioCatalogoBaseService
 
     public function saveConversion(int $id, int $unit, array $payload, array $user, bool $create): ServiceResponse
     {
-        return $this->run($user, $create ? 'w' : 'u', function () use ($id, $unit, $payload, $user, $create) {
+        return $this->run($user, $create ? 'w' : 'u', __FUNCTION__, $id, function () use ($id, $unit, $payload, $user, $create) {
             $data = $this->request(new ConversionRequest($create, $payload));
             $unit = $create ? (int)$data['idunidad'] : $unit;
             $this->validateConversion($id, $unit);
@@ -100,7 +100,7 @@ class Srv_insumosService extends Srv_inventarioCatalogoBaseService
 
     public function conversionStatus(int $id, int $unit, bool $active, array $user): ServiceResponse
     {
-        return $this->run($user, 'd', function () use ($id, $unit, $active, $user) {
+        return $this->run($user, 'd', __FUNCTION__, $id, function () use ($id, $unit, $active, $user) {
             $identity = ['idinsumo' => $id, 'idunidad' => $unit];
             $table = Srv_insumoModel::CONVERSION;
             if ($active) {

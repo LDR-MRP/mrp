@@ -84,6 +84,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D78 | Los vales de OT no se revierten. Una salida equivocada se corrige con una devolución de OT. Las devoluciones parciales usan half-up al costo de la salida, limitadas al importe pendiente; la devolución total pendiente toma el importe restante exacto. |
 | D79 | Los selectores de responsable y receptor de almacén consultan usuarios activos por nombre con SRV_ALMACEN r, mínimo dos caracteres y máximo 20 resultados de ID y nombre. Planta reutiliza el catálogo del MRP. |
 | D80 | El estimado de OT consulta insumos activos por clave o descripción con SRV_ORDENES r, mínimo dos caracteres y máximo 20 resultados de ID, clave, descripción y unidad base. Editar el estimado no exige permiso de almacén. Registrar salidas y devoluciones exige SRV_ALMACEN w. |
+| D81 | El acceso a almacén reutiliza `Srv_permisosService::scopeFilters()` y los alcances de `RoleEnum`. `total` = todas las plantas (filtros `[]`), `planta` y `propio` = planta del usuario autenticado. Los vales con OT exigen además `canView` de la OT. Almacenes, centros, vales, existencias, kárdex y salidas de OT se filtran por planta. Detalle, existencias o kárdex de almacén ajeno devuelven 404. Los listados filtran filas y totales. Escrituras y reintentos UUID ajenos devuelven 403 sin datos. La planta inmutable de almacenes y centros se valida antes de la transacción. En una escritura, el alcance de la OT se valida después de su `FOR UPDATE` y un rechazo revierte la transacción. El reintento UUID comprueba el alcance del vale existente mediante lectura. Se conserva OT → folio → catálogos `FOR SHARE` → existencias `FOR UPDATE`. Insumos, unidades, conversiones, motivos y parámetro son globales. |
 
 ### MVP4 — planificación de los bloques siguientes
 
@@ -136,7 +137,7 @@ Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_auto
 | `srv_tra_materiales` (ampliada) | `idinsumo` para el estimado de OT con almacén |
 | `srv_tra_ordenes` (ampliada) | `materiales_historicos`, `consumo_cero_por` y `consumo_cero_fecha` |
 
-`srv_011_modulo_almacen.sql` habilita el módulo 214 `SRV_ALMACEN` y los permisos iniciales del rol local. Las decisiones aplicables son D69–D80 de la tabla anterior. Ver [habilitación](habilitacion.md) para las migraciones y carga inicial, [contrato API](contrato-api.md) para rutas y respuestas, [guion de pruebas](guion-pruebas.md) para aceptación y [guía visual](guia-visual.md) para las pantallas.
+`srv_011_modulo_almacen.sql` habilita el módulo 214 `SRV_ALMACEN` y los permisos iniciales del rol local. Las decisiones aplicables son D69–D81 de la tabla anterior. Ver [habilitación](habilitacion.md) para las migraciones y carga inicial, [contrato API](contrato-api.md) para rutas y respuestas, [guion de pruebas](guion-pruebas.md) para aceptación y [guía visual](guia-visual.md) para las pantallas.
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.

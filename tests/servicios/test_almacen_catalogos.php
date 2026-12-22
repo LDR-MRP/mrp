@@ -24,7 +24,13 @@ trait Loggable
         $GLOBALS['inventoryLogs'][] = [$message, $level, $context];
     }
 }
-class Srv_permisosService
+foreach (['COMPRAS_ADMINISTRADOR', 'COMPRAS_GERENTE', 'COMPRAS_COMPRADOR', 'COMPRAS_JEFE_DEPARTAMENTO',
+    'COMPRAS_SOLICITANTE', 'RADMINISTRADOR', 'COMPRAS_DIRECTOR', 'COMPRAS_DIRECTOR_CORPORATIVO', 'COMPRAS_CONTADOR', 'COMPRAS_TESORERO'] as $index => $constant) {
+    define($constant, $index + 1);
+}
+require_once "$root/Enums/RoleEnum.php";
+require_once "$root/Services/Srv_permisosService.php";
+class InventoryPolicy extends Srv_permisosService
 {
     public function can(array $user, string $permission, ?int $module = null): bool
     {
@@ -55,11 +61,13 @@ class InventoryPDO extends PDO
     public bool $failAudit = false;
     public bool $locked = false;
     public bool $available = true;
+    public int $starts = 0;
     private ?array $snapshot = null;
 
     public function __construct() {}
     public function beginTransaction(): bool
     {
+        $this->starts++;
         $this->snapshot = [$this->rows, $this->audit];
         return true;
     }
@@ -167,7 +175,7 @@ class WarehouseFake extends Srv_almacenModel
 
     public function rows(string $table, array $parent = []): array
     {
-        return $table === self::ALMACEN && $parent === []
+        return $table === self::ALMACEN && !array_diff_key($parent, ['plantaid' => true])
             ? parent::rows($table, $parent) : $this->memoryRows($table, $parent);
     }
 
@@ -181,7 +189,7 @@ class WarehouseFake extends Srv_almacenModel
     {
         if (str_contains($query, 'FROM srv_cat_almacenes a')) {
             $this->warehouseQueries[] = [$query, $params];
-            return array_map(static fn(array $row): array => $row + ['responsable' => 'Usuario Prueba'], $this->memoryRows(self::ALMACEN));
+            return array_map(static fn(array $row): array => $row + ['responsable' => 'Usuario Prueba'], $this->memoryRows(self::ALMACEN, $params ? ['plantaid' => $params[0]] : []));
         }
         $this->userQueries[] = [$query, $params];
         return [['id' => '2', 'nombre' => 'Usuario Prueba']];
@@ -271,15 +279,15 @@ function check(bool $ok, string $message): void
 try {
     $db = new InventoryPDO();
     $warehouseModel = new WarehouseFake($db);
-    $warehouses = new Srv_almacenesService($warehouseModel);
-    $supplies = new Srv_insumosService(new SupplyFake($db));
-    $catalogs = new Srv_almacenCatalogosService(new WarehouseCatalogFake($db));
-    $user = ['id' => 7, 'permissions' => ['r', 'w', 'u', 'd']];
-    $denied = ['id' => 7, 'permissions' => []];
-    $read = ['id' => 7, 'permissions' => ['r']];
-    $write = ['id' => 7, 'permissions' => ['w']];
-    $update = ['id' => 7, 'permissions' => ['u']];
-    $delete = ['id' => 7, 'permissions' => ['d']];
+    $warehouses = new Srv_almacenesService($warehouseModel, new InventoryPolicy());
+    $supplies = new Srv_insumosService(new SupplyFake($db), new InventoryPolicy());
+    $catalogs = new Srv_almacenCatalogosService(new WarehouseCatalogFake($db), new InventoryPolicy());
+    $user = ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['r', 'w', 'u', 'd']];
+    $denied = ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => []];
+    $read = ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['r']];
+    $write = ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['w']];
+    $update = ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['u']];
+    $delete = ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['d']];
     $unit = Srv_insumoModel::UNIDAD;
     $supply = Srv_insumoModel::INSUMO;
     $center = Srv_almacenCatalogoModel::CENTRO;
@@ -414,8 +422,12 @@ try {
     $db->failAudit = true;
     $GLOBALS['inventoryLogs'] = [];
     check($catalogs->updateParameter($key, ['valor' => '15'], $user)->code === 500, 'Auditoría fallida');
-    check(count($GLOBALS['inventoryLogs']) === 1 && $GLOBALS['inventoryLogs'][0][1] === LogLevel::CRITICAL, 'Error 500 registrado');
-    check(array_keys($GLOBALS['inventoryLogs'][0][2]) === ['accion', 'excepcion', 'codigo', 'archivo', 'linea'], 'Log sin payload');
+    check(count($GLOBALS['inventoryLogs']) === 1, 'Error 500 registrado');
+    [$message, $logLevel, $context] = $GLOBALS['inventoryLogs'][0];
+    check($logLevel === LogLevel::ERROR && $message === 'Catálogos de almacén Srv_almacenCatalogosService updateParameter, ID 0, código 500.'
+        && array_keys($context) === ['excepcion', 'archivo', 'linea'] && $context['excepcion'] === RuntimeException::class
+        && basename($context['archivo']) === 'Srv_inventarioCatalogoBaseService.php' && is_int($context['linea']) && $context['linea'] > 0,
+        'Log ERROR con clase, archivo y línea, sin mensaje de excepción ni payload');
     check($before === [$db->rows, $db->audit], 'Rollback revierte valor y auditoría');
     check(!$db->locked && !$db->inTransaction(), 'Liberación tras rollback');
     $db->failAudit = false;
@@ -425,7 +437,7 @@ try {
     $db->available = true;
 
     $controller = new InventoryControllerFake();
-    foreach (['warehousesService' => $warehouses, 'suppliesService' => $supplies, 'catalogsService' => $catalogs] as $property => $service) {
+    foreach (['warehousesService' => $warehouses, 'suppliesService' => $supplies, 'catalogsService' => $catalogs, 'policy' => new InventoryPolicy()] as $property => $service) {
         (new ReflectionProperty(Controllers\Api\V1\Srv_inventarioController::class, $property))->setValue($controller, $service);
     }
     $actions = [
@@ -435,7 +447,7 @@ try {
         'd' => ['warehouseStatus' => [1], 'unitStatus' => [1], 'supplyStatus' => [1], 'conversionStatus' => [1, 2], 'consumptionCenterStatus' => [1], 'reasonStatus' => [1]],
     ];
     foreach ($actions as $permission => $methods) {
-        $controller->request = ['auth_user' => ['id' => 7, 'permissions' => array_values(array_diff($user['permissions'], [$permission]))]];
+        $controller->request = ['auth_user' => ['id' => 7, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => array_values(array_diff($user['permissions'], [$permission]))]];
         foreach ($methods as $method => $arguments) {
             check($controller->$method(...$arguments)->code === 403, "Permiso $permission requerido en $method");
         }
@@ -489,6 +501,46 @@ try {
             check(($registered[$method] ?? null) === $methodsByPermission[$permission], "Verbo HTTP de $method");
         }
     }
+
+    $plantX = array_replace($user, ['rolid' => COMPRAS_JEFE_DEPARTAMENTO]);
+    $plantY = array_replace($plantX, ['plantaid' => 2]);
+    $own = array_replace($plantX, ['rolid' => COMPRAS_SOLICITANTE]);
+    $warehouseModel->warehouseQueries = [];
+    check(array_column($warehouses->index($plantX)->data, 'plantaid') === [1], 'Selector de almacenes limitado a planta X');
+    check(array_column($warehouses->index($plantY)->data, 'plantaid') === [2], 'Selector de almacenes limitado a planta Y');
+    check(array_column($warehouses->index($own)->data, 'plantaid') === [1], 'Alcance propio usa planta X');
+    check(count($warehouses->index($user)->data) === 2, 'Alcance total lista ambos almacenes');
+    check(str_contains($warehouseModel->warehouseQueries[0][0], 'a.plantaid = ?') && $warehouseModel->warehouseQueries[0][1] === [1], 'Almacenes filtrados en SQL parametrizado');
+    check($warehouses->show(2, $plantX)->code === 404 && $warehouses->levels(2, $plantX)->code === 404, 'Detalle y niveles de almacén ajeno ocultos');
+    check($warehouses->show(2, $user)->code === 200 && $warehouses->levels(2, $user)->code === 200, 'Alcance total permite consultar almacén y niveles de Y');
+    check(array_column($catalogs->index($center, $plantX)->data, 'plantaid') === [1]
+        && array_column($catalogs->index($center, $plantY)->data, 'plantaid') === [2]
+        && count($catalogs->index($center, $user)->data) === 2, 'Centros por planta y alcance total');
+    $warehouseY = array_replace($warehouse, ['plantaid' => 2]);
+    $centerY = array_replace($centerData, ['plantaid' => 2]);
+    $snapshot = [$db->rows, $db->audit, $db->starts];
+    $GLOBALS['inventoryLogs'] = [];
+    foreach ([
+        $warehouses->save(0, $warehouseY, $plantX),
+        $warehouses->save(2, $warehouseY, $plantX),
+        $warehouses->status(2, false, $plantX),
+        $warehouses->saveLevel(2, 1, $level, $plantX),
+        $catalogs->save($center, 0, $centerY, $plantX),
+        $catalogs->save($center, 2, $centerY, $plantX),
+        $catalogs->status($center, 2, false, $plantX),
+    ] as $forbidden) {
+        check($forbidden->code === 403 && $forbidden->data === null, 'Catálogo ajeno 403 sin datos');
+    }
+    check($snapshot === [$db->rows, $db->audit, $db->starts] && !$db->locked, 'Catálogos fuera de alcance no toman lock ni abren transacción');
+    check(count($GLOBALS['inventoryLogs']) === 7 && $GLOBALS['inventoryLogs'][1] === ['Catálogos de almacén Srv_almacenesService save, ID 2, código 403.', LogLevel::WARNING, []], 'WARNING de catálogo sin payload');
+    check($warehouses->save(2, $warehouseY, $plantY)->code === 200 && $catalogs->save($center, 2, $centerY, $user)->code === 200, 'Escrituras permitidas por planta y alcance total');
+    check($supplies->index($supply, $plantX)->data === $supplies->index($supply, $plantY)->data
+        && $supplies->index($unit, $plantX)->data === $supplies->index($unit, $plantY)->data
+        && $supplies->conversions(1, $plantX)->data === $supplies->conversions(1, $plantY)->data
+        && $catalogs->index($reason, $plantX)->data === $catalogs->index($reason, $plantY)->data
+        && $catalogs->index($parameter, $plantX)->data === $catalogs->index($parameter, $plantY)->data, 'Catálogos globales conservan alcance');
+    $GLOBALS['inventoryLogs'] = [];
+    check($warehouses->save(0, $warehouse, $plantX)->code === 422 && $GLOBALS['inventoryLogs'] === [], 'Validación 422 no registra log');
 
     echo "OK: almacén catálogos, $checks comprobaciones; sin BD.\n";
 } catch (Throwable $e) {

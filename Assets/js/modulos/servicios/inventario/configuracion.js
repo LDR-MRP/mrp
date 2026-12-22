@@ -72,10 +72,11 @@ const SrvInventarioConfiguracion = {
         $('#inv-config-status').text('Cargando catálogos…');
         this.renderList();
         this.renderDetail();
+        const plant = $('#inv-tabs').attr('data-planta-alcance');
         const results = await Promise.all([
             SrvInventario.request(`/${section}`),
             ...meta.references.map(ref => ref === 'plants'
-                ? SrvInventario.request('/api/v1/catalogs/plants', {external: true})
+                ? SrvInventario.request(`/api/v1/catalogs/plants${plant ? `?plantaid=${encodeURIComponent(plant)}` : ''}`, {external: true})
                 : SrvInventario.request(`/${ref}`))
         ]);
         if (sequence !== this.loadSequence) return;
@@ -85,7 +86,10 @@ const SrvInventarioConfiguracion = {
         }
         this.rows = section === 'parameters'
             ? results[0].filter(row => row.clave === 'SRV_ALMACEN_VARIACION_PCT') : results[0];
-        meta.references.forEach((ref, i) => { this.references[ref] = results[i + 1]; });
+        meta.references.forEach((ref, i) => {
+            this.references[ref] = ref === 'plants' && plant
+                ? results[i + 1].filter(row => String(row.idplanta) === plant) : results[i + 1];
+        });
         $('#inv-config-new').text(`Nuevo ${meta.singular}`).toggleClass('d-none', section === 'parameters' || !this.can('w'));
         if (section === 'units') $('#inv-config-new').text('Nueva unidad');
         $('#inv-config-status').text(`${this.rows.length} registro(s)`);

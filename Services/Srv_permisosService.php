@@ -39,6 +39,19 @@ class Srv_permisosService
         return $plantId > 0 ? ['plantaid' => $plantId] : ['idorden' => 0];
     }
 
+    /** En almacén, los alcances propio y planta se limitan a la planta del usuario. */
+    public function plantScopeFilters(array $user): array
+    {
+        $scope = $this->scopeFilters($user);
+        return $scope === [] ? [] : ['plantaid' => isset($scope['idorden']) ? 0 : max(0, (int)($user['plantaid'] ?? 0))];
+    }
+
+    public function canViewPlant(array $user, int $plant): bool
+    {
+        $scope = $this->plantScopeFilters($user);
+        return $plant > 0 && ($scope === [] || $scope['plantaid'] === $plant);
+    }
+
     /** @return string[] Valores de acciones para acciones_permitidas del contrato. */
     public function allowedActions(array $user, array $orden): array
     {

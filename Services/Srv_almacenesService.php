@@ -13,12 +13,12 @@ class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
 
     public function index(array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->listing(Srv_almacenModel::ALMACEN));
+        return $this->run($user, 'r', __FUNCTION__, 0, fn() => $this->listing(Srv_almacenModel::ALMACEN, $this->policy->plantScopeFilters($user)));
     }
 
     public function users(array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', function () use ($payload): array {
+        return $this->run($user, 'r', __FUNCTION__, 0, function () use ($payload): array {
             $data = $this->request(new UsuarioRequest($payload));
             return array_map(static fn(array $row): array => [
                 'id' => (int)$row['id'], 'nombre' => $row['nombre'],
@@ -28,14 +28,13 @@ class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
 
     public function show(int $id, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', fn() => $this->present($this->find(Srv_almacenModel::ALMACEN, ['idalmacen' => $id])));
+        return $this->run($user, 'r', __FUNCTION__, $id, fn() => $this->present($this->scopedRow(Srv_almacenModel::ALMACEN, ['idalmacen' => $id], $user)));
     }
 
     public function save(int $id, array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, $id === 0 ? 'w' : 'u', function () use ($id, $payload, $user) {
+        return $this->run($user, $id === 0 ? 'w' : 'u', __FUNCTION__, $id, function (array $data) use ($id, $user) {
             $table = Srv_almacenModel::ALMACEN;
-            $data = $this->request(new AlmacenRequest($payload));
             $identity = $id === 0 ? [] : ['idalmacen' => $id];
             if ($id !== 0) {
                 $previous = $this->find($table, $identity, true);
@@ -48,12 +47,19 @@ class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
             }
             $this->unique($table, $data, $id);
             return $this->saveRow($table, $identity, $data, (int)$user['id'], $id === 0);
-        }, $id === 0 ? 201 : 200);
+        }, $id === 0 ? 201 : 200, function () use ($id, $payload, $user) {
+            if ($id !== 0) {
+                $this->scopedRow(Srv_almacenModel::ALMACEN, ['idalmacen' => $id], $user, true);
+            }
+            $data = $this->request(new AlmacenRequest($payload));
+            $this->checkPlant($user, (int)$data['plantaid']);
+            return $data;
+        });
     }
 
     public function status(int $id, bool $active, array $user): ServiceResponse
     {
-        return $this->run($user, 'd', function () use ($id, $active, $user) {
+        return $this->run($user, 'd', __FUNCTION__, $id, function () use ($id, $active, $user) {
             $table = Srv_almacenModel::ALMACEN;
             $identity = ['idalmacen' => $id];
             $row = $this->find($table, $identity, true);
@@ -61,21 +67,21 @@ class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
                 throw new Exception('El almacén tiene existencias positivas.', 409);
             }
             return $this->setStatus($table, $identity, $row, $active, (int)$user['id']);
-        });
+        }, 200, fn() => $this->scopedRow(Srv_almacenModel::ALMACEN, ['idalmacen' => $id], $user, true));
     }
 
     public function levels(int $id, array $user): ServiceResponse
     {
-        return $this->run($user, 'r', function () use ($id) {
+        return $this->run($user, 'r', __FUNCTION__, $id, function () use ($id, $user) {
             $identity = ['idalmacen' => $id];
-            $this->find(Srv_almacenModel::ALMACEN, $identity);
+            $this->scopedRow(Srv_almacenModel::ALMACEN, $identity, $user);
             return $this->listing(Srv_almacenModel::NIVEL, $identity);
         });
     }
 
     public function saveLevel(int $id, int $supply, array $payload, array $user): ServiceResponse
     {
-        return $this->run($user, 'u', function () use ($id, $supply, $payload, $user) {
+        return $this->run($user, 'u', __FUNCTION__, $id, function () use ($id, $supply, $payload, $user) {
             $data = $this->request(new NivelRequest($payload));
             $this->active(Srv_almacenModel::ALMACEN, ['idalmacen' => $id], 'idalmacen');
             if (!$this->model->activeSupply($supply)) {
@@ -85,6 +91,6 @@ class Srv_almacenesService extends Srv_inventarioCatalogoBaseService
             $table = Srv_almacenModel::NIVEL;
             $previous = $this->model->find($table, $identity, true);
             return $this->saveRow($table, $identity, $data, (int)$user['id'], !$previous);
-        });
+        }, 200, fn() => $this->scopedRow(Srv_almacenModel::ALMACEN, ['idalmacen' => $id], $user, true));
     }
 }

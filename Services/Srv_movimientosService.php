@@ -21,12 +21,12 @@ class Srv_movimientosService
 
     public function store(array $user, MovimientoRequest $request): ServiceResponse
     {
-        return $this->write($user, 'w', $request, function (array $data, int $actor): array {
+        return $this->write($user, 'w', __FUNCTION__, $request, function (array $data, int $actor) use ($user): array {
             $warehouse = (int)$data['idalmacen'];
             $type = $data['tipo'];
             if (in_array($type, ['salida_ot', 'devolucion_ot'], true)) {
                 // Primer bloqueo de la transacción, también al devolver una salida.
-                $plant = $this->validateOrder((int)$data['idorden'], $type);
+                $plant = $this->validateOrder((int)$data['idorden'], $type, $user);
             } else {
                 $origin = $this->model->catalog('almacen', $warehouse);
                 if (!$origin) {
@@ -54,8 +54,12 @@ class Srv_movimientosService
             $this->validateHeader($header, $warehouses);
             $prepared = [];
             foreach ($data['lineas'] as $line) {
-                $supply = $supplies[(int)$line['idinsumo']];
+                $supplyId = (int)$line['idinsumo'];
+                $supply = $supplies[$supplyId];
                 $this->active($supply, 'idinsumo');
+                if (in_array($type, ['inventario_inicial', 'compra', 'ajuste_positivo'], true) && $supply['variacion_pct'] === null) {
+                    $supplies[$supplyId]['variacion_pct'] = $this->model->variationThreshold();
+                }
                 $prepared[] = $this->prepareLine($line, $supply);
             }
             $stocks = $this->lockStocks($pairs, $actor);
@@ -82,10 +86,13 @@ class Srv_movimientosService
 
     public function reverse(array $user, int $id, ReversoRequest $request): ServiceResponse
     {
-        return $this->write($user, 'u', $request, function (array $data, int $actor) use ($id): array {
+        return $this->write($user, 'u', __FUNCTION__, $request, function (array $data, int $actor) use ($id, $user): array {
             $original = $this->model->document($id);
             if (!$original) {
                 throw new Exception('Vale no encontrado.', 404);
+            }
+            if (!empty($original['idorden'])) {
+                $this->checkOrderScope($user, $this->model->lockOrder((int)$original['idorden']));
             }
             if ($original['serie'] === 'R' || !isset(MovimientoRequest::SERIES[$original['tipo']])
                 || in_array($original['tipo'], ['salida_ot', 'devolucion_ot'], true)) {
@@ -98,10 +105,16 @@ class Srv_movimientosService
             $originalLines = $this->model->lines($id);
             $pairs = array_map(static fn($line) => [(int)$line['idalmacen'], (int)$line['idinsumo']], $originalLines);
             [$warehouses, $supplies] = $this->lockReferences($pairs);
-            $stocks = $this->lockStocks($pairs, $actor);
             foreach ($warehouses as $warehouse) {
                 $this->active($warehouse, 'idalmacen');
             }
+            foreach ($originalLines as $line) {
+                $supply = $supplies[(int)$line['idinsumo']];
+                $this->active($supply, 'idinsumo');
+                $this->active($this->model->catalog('unidad', (int)$supply['idunidad'], true), 'idunidad_capturada');
+                $this->active($this->model->catalog('unidad', (int)$line['idunidad_capturada'], true), 'idunidad_capturada');
+            }
+            $stocks = $this->lockStocks($pairs, $actor);
             $lines = [];
             foreach ($originalLines as $line) {
                 $warehouse = (int)$line['idalmacen'];
@@ -109,9 +122,6 @@ class Srv_movimientosService
                 if ($this->model->hasLaterLines($warehouse, $supply, (int)$line['idlinea'])) {
                     throw new Exception('El vale ya fue revertido o tiene movimientos posteriores.', 409);
                 }
-                $this->active($supplies[$supply], 'idinsumo');
-                $this->active($this->model->catalog('unidad', (int)$supplies[$supply]['idunidad'], true), 'idunidad_capturada');
-                $this->active($this->model->catalog('unidad', (int)$line['idunidad_capturada'], true), 'idunidad_capturada');
                 $line['cantidad_base'] = bcsub('0', $line['cantidad_base'], 4);
                 $line['importe'] = bcsub('0', $line['importe'], 2);
                 $line['idlinea_origen'] = $line['idlinea'];
@@ -125,9 +135,9 @@ class Srv_movimientosService
 
     public function show(array $user, int $id): ServiceResponse
     {
-        return $this->read($user, function () use ($id): array {
+        return $this->read($user, __FUNCTION__, $id, function () use ($id, $user): array {
             $document = $this->model->document($id);
-            if (!$document) {
+            if (!$document || !$this->canViewDocument($user, $document)) {
                 throw new Exception('Vale no encontrado.', 404);
             }
             return $this->detail($document);
@@ -136,7 +146,10 @@ class Srv_movimientosService
 
     public function orderOutputs(array $user, int $id): ServiceResponse
     {
-        return $this->read($user, function () use ($id): array {
+        return $this->read($user, __FUNCTION__, $id, function () use ($id, $user): array {
+            if (!$this->canViewOrder($user, $this->model->order($id))) {
+                return [];
+            }
             $items = $this->model->orderOutputs($id);
             foreach ($items as &$item) {
                 $item['cantidad_pendiente'] = bcsub($item['cantidad_salida'], $item['cantidad_devuelta'], 4);
@@ -148,26 +161,34 @@ class Srv_movimientosService
 
     public function index(array $user, ConsultaMovimientoRequest $request): ServiceResponse
     {
-        return $this->read($user, function () use ($request): array {
+        return $this->read($user, __FUNCTION__, 0, function () use ($request, $user): array {
             $request->validate();
             $filters = $request->all();
+            if (isset($filters['idalmacen'])) {
+                $warehouse = $this->model->catalog('almacen', (int)$filters['idalmacen']);
+                if (!$warehouse || !$this->policy->canViewPlant($user, (int)$warehouse['plantaid'])) {
+                    return ['items' => [], 'next_cursor' => null] + (($filters['con_total'] ?? false) ? ['total' => 0] : []);
+                }
+            }
             if (isset($filters['cursor'])) {
                 $anchor = $this->model->document((int)$filters['cursor']);
-                if (!$anchor) {
+                if (!$anchor || !$this->canViewDocument($user, $anchor)) {
                     $this->invalid('cursor', 'El vale del cursor no existe.');
                 }
                 $filters['cursor_fecha'] = $anchor['created_at'];
             }
-            return $this->model->listDocuments($filters);
+            return $this->model->listDocuments($filters + $this->scope($user));
         });
     }
 
     public function stock(array $user, ConsultaMovimientoRequest $request): ServiceResponse
     {
-        return $this->read($user, function () use ($request): array {
+        $warehouseId = filter_var($request->input('idalmacen'), FILTER_VALIDATE_INT) ?: 0;
+        return $this->read($user, __FUNCTION__, $warehouseId, function () use ($request, $user): array {
             $request->validate();
             $warehouse = (int)$request->input('idalmacen');
-            if (!$this->model->catalog('almacen', $warehouse)) {
+            $row = $this->model->catalog('almacen', $warehouse);
+            if (!$row || !$this->policy->canViewPlant($user, (int)$row['plantaid'])) {
                 throw new Exception('Almacén no encontrado.', 404);
             }
             $rows = $this->model->stock($warehouse);
@@ -183,14 +204,16 @@ class Srv_movimientosService
 
     public function kardex(array $user, ConsultaMovimientoRequest $request): ServiceResponse
     {
-        return $this->read($user, function () use ($request): array {
+        $warehouseId = filter_var($request->input('idalmacen'), FILTER_VALIDATE_INT) ?: 0;
+        return $this->read($user, __FUNCTION__, $warehouseId, function () use ($request, $user): array {
             $request->validate();
             $warehouse = (int)$request->input('idalmacen');
             $supply = (int)$request->input('idinsumo');
-            if (!$this->model->catalog('almacen', $warehouse) || !$this->model->catalog('insumo', $supply)) {
+            $row = $this->model->catalog('almacen', $warehouse);
+            if (!$row || !$this->policy->canViewPlant($user, (int)$row['plantaid']) || !$this->model->catalog('insumo', $supply)) {
                 throw new Exception('Almacén o insumo no encontrado.', 404);
             }
-            return $this->model->kardex($warehouse, $supply, $request->all());
+            return $this->model->kardex($warehouse, $supply, $request->all() + $this->scope($user));
         });
     }
 
@@ -212,17 +235,17 @@ class Srv_movimientosService
         return bccomp($quantity, $row['punto_reorden'], 4) <= 0 ? 'reorden' : 'normal';
     }
 
-    private function read(array $user, Closure $operation): ServiceResponse
+    private function read(array $user, string $name, int $id, Closure $operation): ServiceResponse
     {
         try {
             $this->checkPermission($user, 'r');
             return ServiceResponse::success($operation());
         } catch (Throwable $e) {
-            return $this->failure($e);
+            return $this->failure($e, $name, $id);
         }
     }
 
-    private function write(array $user, string $permission, ReversoRequest $request, Closure $operation, ?int $reverseId = null): ServiceResponse
+    private function write(array $user, string $permission, string $name, ReversoRequest $request, Closure $operation, ?int $reverseId = null): ServiceResponse
     {
         $uuid = null;
         $started = false;
@@ -235,12 +258,23 @@ class Srv_movimientosService
             $uuid = $request->uuid();
             $existing = $uuid === null ? false : $this->model->byUuid($uuid);
             if ($existing) {
-                return $this->replay($existing, $reverseId);
+                return $this->replay($user, $existing, $reverseId);
             }
             if ($permission !== 'u') {
                 $request->validate();
             }
             $data = $request->all();
+            if ($reverseId !== null) {
+                $original = $this->model->document($reverseId);
+                if (!$original) {
+                    throw new Exception('Vale no encontrado.', 404);
+                }
+                $this->checkPlant($user, (int)$original['plantaid']);
+                $dataForScope = $original;
+            } else {
+                $dataForScope = $data;
+            }
+            $this->checkCatalogScope($user, $dataForScope);
             $this->persisted($started = $this->db->beginTransaction());
             $result = $operation($data, (int)$user['id']);
             $this->persisted($this->db->commit());
@@ -250,17 +284,17 @@ class Srv_movimientosService
                 $this->db->rollBack();
             }
             // La clave única cubre también reintentos concurrentes de distintas series.
-            if ($uuid !== null) {
+            if ($started && $uuid !== null && $e->getCode() !== 403) {
                 try {
                     $existing = $this->model->byUuid($uuid);
                     if ($existing) {
-                        return $this->replay($existing, $reverseId);
+                        return $this->replay($user, $existing, $reverseId);
                     }
                 } catch (Throwable $lookupError) {
-                    return $this->failure($lookupError);
+                    return $this->failure($lookupError, $name, $reverseId ?? 0);
                 }
             }
-            return $this->failure($e);
+            return $this->failure($e, $name, $reverseId ?? 0);
         }
     }
 
@@ -271,30 +305,87 @@ class Srv_movimientosService
         }
     }
 
-    private function replay(array $document, ?int $reverseId): ServiceResponse
+    private function replay(array $user, array $document, ?int $reverseId): ServiceResponse
     {
+        $this->checkReplayScope($user, $document);
         if ($reverseId !== null && (int)($document['iddocumento_revertido'] ?? 0) !== $reverseId) {
-            return ServiceResponse::error('El UUID corresponde a otro movimiento.', 409);
+            $original = $this->model->document($reverseId);
+            if ($original) {
+                $this->checkReplayScope($user, $original);
+            }
+            throw new Exception('El UUID corresponde a otro movimiento.', 409);
         }
         return ServiceResponse::success($this->detail($document));
     }
 
-    private function failure(Throwable $e): ServiceResponse
+    private function checkReplayScope(array $user, array $document): void
+    {
+        $this->checkPlant($user, (int)$document['plantaid']);
+        $this->checkCatalogScope($user, $document);
+        if (!empty($document['idorden'])) {
+            $this->checkOrderScope($user, $this->model->order((int)$document['idorden']));
+        }
+    }
+
+    private function failure(Throwable $e, string $name, int $id): ServiceResponse
     {
         if ($e instanceof InvalidArgumentException) {
             $errors = json_decode($e->getMessage(), true);
             return ServiceResponse::validation($errors['errors'] ?? $errors);
         }
-        if ($e instanceof PDOException && in_array((int)($e->errorInfo[1] ?? 0), [1205, 1213], true)) {
-            return ServiceResponse::error('El almacén está ocupado. Intenta nuevamente.', 409);
+        $busy = $e instanceof PDOException && in_array((int)($e->errorInfo[1] ?? 0), [1205, 1213], true);
+        $business = $e instanceof Exception && !$e instanceof PDOException && $e->getCode() >= 400 && $e->getCode() <= 409;
+        $code = $busy ? 409 : ($business ? (int)$e->getCode() : 500);
+        $context = $code === 500 ? ['excepcion' => get_class($e), 'archivo' => $e->getFile(), 'linea' => $e->getLine()] : [];
+        $this->logMessage(sprintf('Movimientos %s, ID %d, código %d.', $name, $id, $code),
+            $code === 500 ? LogLevel::ERROR : LogLevel::WARNING, $context);
+        return ServiceResponse::error($busy ? 'El almacén está ocupado. Intenta nuevamente.'
+            : ($business ? $e->getMessage() : 'No se pudo completar la operación.'), $code);
+    }
+
+    private function scope(array $user): array
+    {
+        return ['plant_scope' => $this->policy->plantScopeFilters($user), 'order_scope' => $this->policy->scopeFilters($user)];
+    }
+
+    private function canViewOrder(array $user, array|false $order): bool
+    {
+        return $order && $this->policy->canViewPlant($user, (int)$order['plantaid']) && $this->policy->canView($user, $order);
+    }
+
+    private function canViewDocument(array $user, array $document): bool
+    {
+        return $this->policy->canViewPlant($user, (int)$document['plantaid'])
+            && (empty($document['idorden']) || $this->canViewOrder($user, $this->model->order((int)$document['idorden'])));
+    }
+
+    private function checkPlant(array $user, int $plant): void
+    {
+        if (!$this->policy->canViewPlant($user, $plant)) {
+            throw new Exception('No tienes permiso para esta acción.', 403);
         }
-        if (!$e instanceof PDOException && in_array($e->getCode(), [403, 404, 409], true)) {
-            return ServiceResponse::error($e->getMessage(), $e->getCode());
+    }
+
+    private function checkOrderScope(array $user, array|false $order): void
+    {
+        if (!$this->canViewOrder($user, $order)) {
+            throw new Exception('No tienes permiso para esta acción.', 403);
         }
-        $this->logMessage('Excepción en movimientos de almacén', LogLevel::CRITICAL, [
-            'excepcion' => get_class($e), 'codigo' => $e->getCode(), 'archivo' => $e->getFile(), 'linea' => $e->getLine(),
-        ]);
-        return ServiceResponse::error('No se pudo completar la operación.', 500);
+    }
+
+    private function checkCatalogScope(array $user, array $data): void
+    {
+        // La planta de almacenes y centros es inmutable: basta la lectura previa al folio
+        // y a la transacción. Su existencia y estado se revalidan con FOR SHARE al operar.
+        foreach (['idalmacen' => 'almacen', 'idalmacen_destino' => 'almacen', 'idcentro' => 'centro'] as $field => $catalog) {
+            if (isset($data[$field])) {
+                $row = $this->model->catalog($catalog, (int)$data[$field]);
+                if (!$row) {
+                    $this->invalid($field, 'Registro no encontrado.');
+                }
+                $this->checkPlant($user, (int)$row['plantaid']);
+            }
+        }
     }
 
     private function folio(int $plant, string $series, int $actor): array
@@ -345,12 +436,13 @@ class Srv_movimientosService
         }
     }
 
-    private function validateOrder(int $id, string $type): int
+    private function validateOrder(int $id, string $type, array $user): int
     {
         $order = $this->model->lockOrder($id);
         if (!$order) {
             $this->invalid('idorden', 'Orden no encontrada.');
         }
+        $this->checkOrderScope($user, $order);
         if ((int)$order['materiales_historicos'] === 1) {
             $this->invalid('idorden', 'La orden histórica conserva su captura manual de materiales.');
         }
@@ -472,7 +564,7 @@ class Srv_movimientosService
             'factor_usado' => $factor, 'umbral_variacion_pct' => null, 'alerta_variacion_confirmada' => 0,
         ], $stock);
         if ($captured) {
-            $threshold = $supply['variacion_pct'] ?? $this->model->variationThreshold();
+            $threshold = $supply['variacion_pct'];
             $movement['umbral_variacion_pct'] = $threshold;
             $new = $movement['promedio_resultante'];
             $difference = bcsub($new, $previous, 4);

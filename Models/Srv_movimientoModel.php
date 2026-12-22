@@ -25,7 +25,13 @@ class Srv_movimientoModel extends Mysql
 
     public function lockOrder(int $id): array|false
     {
-        return $this->select('SELECT idorden, plantaid, estatus, materiales_historicos FROM srv_tra_ordenes WHERE idorden = ? AND estado != 0 LIMIT 1 FOR UPDATE', [$id]);
+        return $this->order($id, true);
+    }
+
+    public function order(int $id, bool $lock = false): array|false
+    {
+        return $this->select('SELECT idorden, plantaid, usuarioid, estatus, materiales_historicos FROM srv_tra_ordenes WHERE idorden = ? AND estado != 0 LIMIT 1'
+            . ($lock ? ' FOR UPDATE' : ''), [$id]);
     }
 
     // Consultar después de bloquear la OT, dentro de la misma transacción.
@@ -61,6 +67,7 @@ class Srv_movimientoModel extends Mysql
             JOIN srv_cat_insumos s ON s.idinsumo = l.idinsumo
             JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
             WHERE d.idorden = ? AND o.estado != 0 AND o.materiales_historicos = 0
+              AND d.plantaid = o.plantaid AND a.plantaid = o.plantaid
               AND d.tipo = 'salida_ot' AND l.tipo = 'salida_ot'
             ORDER BY l.idlinea DESC", [$order]);
     }
@@ -148,7 +155,8 @@ class Srv_movimientoModel extends Mysql
             $conditions[] = 'd.created_at < DATE_ADD(?, INTERVAL 1 DAY)';
             $params[] = $filters['fecha_hasta'];
         }
-        $from = 'FROM srv_tra_alm_documentos d WHERE ' . implode(' AND ', $conditions);
+        $from = 'FROM srv_tra_alm_documentos d WHERE ' . implode(' AND ', $conditions)
+            . $this->documentScope($filters, $params);
         $after = '';
         $afterParams = [];
         if (isset($filters['cursor'])) {
@@ -181,13 +189,37 @@ class Srv_movimientoModel extends Mysql
                  JOIN srv_cat_almacenes origen ON origen.idalmacen = d.idalmacen
                  LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
                  WHERE l.idalmacen = ? AND l.idinsumo = ?';
+        $params = [$warehouse, $supply];
+        $from .= $this->documentScope($filters, $params);
         $after = isset($filters['cursor']) ? ' AND l.idlinea < ?' : '';
         $afterParams = isset($filters['cursor']) ? [(int)$filters['cursor']] : [];
         return $this->page('l.*, d.folio, d.serie, d.tipo AS tipo_documento, d.created_at, d.iddocumento_revertido,
             s.clave, s.descripcion, u.clave AS unidad, captura.clave AS unidad_capturada,
             u.decimales AS decimales_unidad, captura.decimales AS decimales_unidad_capturada,
             a.nombre AS almacen, origen.nombre AS almacen_origen, destino.nombre AS almacen_destino',
-            $from, [$warehouse, $supply], 'l.idlinea DESC', 'idlinea', $filters, $after, $afterParams);
+            $from, $params, 'l.idlinea DESC', 'idlinea', $filters, $after, $afterParams);
+    }
+
+    /** Mismos filtros de OT que Srv_ordenesService, antes del cursor y del conteo. */
+    private function documentScope(array $filters, array &$params): string
+    {
+        $where = '';
+        if (isset($filters['plant_scope']['plantaid'])) {
+            $where .= ' AND d.plantaid = ?';
+            $params[] = $filters['plant_scope']['plantaid'];
+        }
+        if (isset($filters['order_scope'])) {
+            $where .= ' AND (d.idorden IS NULL OR EXISTS (SELECT 1 FROM srv_tra_ordenes o'
+                . ' WHERE o.idorden = d.idorden AND o.estado != 0 AND o.plantaid = d.plantaid';
+            foreach (['idorden', 'plantaid', 'usuarioid'] as $field) {
+                if (isset($filters['order_scope'][$field])) {
+                    $where .= " AND o.$field = ?";
+                    $params[] = $filters['order_scope'][$field];
+                }
+            }
+            $where .= '))';
+        }
+        return $where;
     }
 
     private function page(string $columns, string $from, array $params, string $order, string $key, array $filters, string $after, array $afterParams): array

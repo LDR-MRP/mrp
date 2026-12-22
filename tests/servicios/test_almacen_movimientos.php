@@ -20,9 +20,15 @@ const SRV_ALMACEN = 214;
 class Mysql {}
 trait Loggable
 {
-    protected function logMessage(string|Throwable $message, LogLevel $level = LogLevel::ERROR, array $context = []): void {}
+    protected function logMessage(string|Throwable $message, LogLevel $level = LogLevel::ERROR, array $context = []): void { $GLOBALS['movementLogs'][] = [$message, $level, $context]; }
 }
-class Srv_permisosService
+foreach (['COMPRAS_ADMINISTRADOR', 'COMPRAS_GERENTE', 'COMPRAS_COMPRADOR', 'COMPRAS_JEFE_DEPARTAMENTO',
+    'COMPRAS_SOLICITANTE', 'RADMINISTRADOR', 'COMPRAS_DIRECTOR', 'COMPRAS_DIRECTOR_CORPORATIVO', 'COMPRAS_CONTADOR', 'COMPRAS_TESORERO'] as $index => $constant) {
+    define($constant, $index + 1);
+}
+require_once "$root/Enums/RoleEnum.php";
+require_once "$root/Services/Srv_permisosService.php";
+class InventoryPolicy extends Srv_permisosService
 {
     public function can(array $user, string $permission, ?int $module = null): bool
     {
@@ -46,11 +52,14 @@ class MovementPDO extends PDO
     public array $counters = [];
     public array $audit = [];
     public array $events = [];
+    public int $starts = 0;
+    public int $rollbacks = 0;
     private ?array $snapshot = null;
 
     public function __construct() {}
     public function beginTransaction(): bool
     {
+        $this->starts++;
         $this->events = [];
         $this->snapshot = [$this->stock, $this->documents, $this->lines, $this->counters, $this->audit];
         return true;
@@ -59,6 +68,7 @@ class MovementPDO extends PDO
     public function commit(): bool { $this->snapshot = null; return true; }
     public function rollBack(): bool
     {
+        $this->rollbacks++;
         [$this->stock, $this->documents, $this->lines, $this->counters, $this->audit] = $this->snapshot;
         $this->snapshot = null;
         return true;
@@ -103,6 +113,10 @@ class MovementMemory extends Srv_movimientoModel
             $this->writeEvent("catalog:tecnico:$id");
         }
         return $id === 2;
+    }
+    public function order(int $id, bool $lock = false): array|false
+    {
+        return $lock ? $this->lockOrder($id) : ($this->orders[$id] ?? false);
     }
     public function lockOrder(int $id): array|false
     {
@@ -176,7 +190,7 @@ class MovementMemory extends Srv_movimientoModel
     public function listDocuments(array $filters): array
     {
         $this->receivedFilters = $filters;
-        $rows = array_values($this->db->documents);
+        $rows = array_values(array_filter($this->db->documents, fn($row) => $this->visibleDocument($row, $filters)));
         usort($rows, static fn($a, $b) => [$b['created_at'], $b['iddocumento']] <=> [$a['created_at'], $a['iddocumento']]);
         $total = count($rows);
         if (isset($filters['cursor'])) {
@@ -187,12 +201,23 @@ class MovementMemory extends Srv_movimientoModel
     public function stock(int $warehouse): array { return $this->stockRows; }
     public function kardex(int $warehouse, int $supply, array $filters): array
     {
-        $rows = array_values(array_filter($this->db->lines, static fn($line) => $line['idalmacen'] === $warehouse && $line['idinsumo'] === $supply));
+        $rows = array_values(array_filter($this->db->lines, fn($line) => $line['idalmacen'] === $warehouse && $line['idinsumo'] === $supply && $this->visibleDocument($this->db->documents[$line['iddocumento']], $filters)));
         $total = count($rows);
         if (isset($filters['cursor'])) {
             $rows = array_values(array_filter($rows, static fn($line) => $line['idlinea'] < (int)$filters['cursor']));
         }
         return $this->memoryPage(array_reverse($rows), 'idlinea', $total, $filters);
+    }
+    private function visibleDocument(array $document, array $filters): bool
+    {
+        if (isset($filters['plant_scope']['plantaid']) && $document['plantaid'] !== $filters['plant_scope']['plantaid']) {
+            return false;
+        }
+        if (!empty($document['idorden']) && isset($filters['order_scope'])) {
+            $order = $this->orders[$document['idorden']] ?? false;
+            return $order && !array_diff_assoc($filters['order_scope'], $order);
+        }
+        return true;
     }
     private function memoryPage(array $rows, string $key, int $total, array $filters): array
     {
@@ -311,8 +336,8 @@ function payload(string $type, array $lines, array $header = []): array
 try {
     $db = new MovementPDO();
     $model = new MovementMemory($db);
-    $service = new Srv_movimientosService($model);
-    $user = ['id' => 1, 'permissions' => ['r', 'w', 'u']];
+    $service = new Srv_movimientosService($model, new InventoryPolicy());
+    $user = ['id' => 1, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['r', 'w', 'u']];
     $store = static fn(array $data) => $service->store($user, new MovimientoRequest($data));
     $reverse = static fn(int $id) => $service->reverse($user, $id, new ReversoRequest(['operacion_uuid' => uuid(), 'motivo_texto' => 'Corrección de prueba']));
 
@@ -418,10 +443,10 @@ try {
     // Movimientos de OT con existencias independientes de las pruebas anteriores.
     $otDb = new MovementPDO();
     $otModel = new MovementMemory($otDb);
-    $otService = new Srv_movimientosService($otModel);
+    $otService = new Srv_movimientosService($otModel, new InventoryPolicy());
     $otStore = static fn(array $data) => $otService->store($user, new MovimientoRequest($data));
     $otReverse = static fn(int $id) => $otService->reverse($user, $id, new ReversoRequest(['operacion_uuid' => uuid(), 'motivo_texto' => 'Corrección']));
-    $order = ['plantaid' => 1, 'estatus' => Srv_estatusEnum::AUTORIZADA->value, 'materiales_historicos' => 0];
+    $order = ['plantaid' => 1, 'usuarioid' => 1, 'estatus' => Srv_estatusEnum::AUTORIZADA->value, 'materiales_historicos' => 0];
     $otModel->orders = [1 => $order, 2 => ['materiales_historicos' => 1] + $order,
         3 => ['plantaid' => 2] + $order, 4 => $order];
     $otDb->stock['1:1'] = ['cantidad' => '3.0000', 'valor_total' => '1.00'];
@@ -610,11 +635,11 @@ try {
     $page = $sql->kardex(2, 1, ['cursor' => 2]);
     check($page === ['items' => $sql->resultRows, 'next_cursor' => null] && count($sql->queries) === 1 && str_contains($sql->queries[0][0], 'LIMIT 51'), 'Última página de kárdex sin conteo');
 
-    $controller = new MovementControllerFake($service);
+    $controller = new MovementControllerFake($service, new InventoryPolicy());
     $controller->request['auth_user'] = $user;
     $_GET = array_diff_key($filters, ['cursor' => true, 'con_total' => true]);
     $response = $controller->index();
-    check($response->code === 200 && count($response->data['items']) === 5 && $model->receivedFilters === $_GET && !isset($response->data['total']), 'API de movimientos con filtros y sin conteo por omisión');
+    check($response->code === 200 && count($response->data['items']) === 5 && array_diff_key($model->receivedFilters, ['plant_scope' => true, 'order_scope' => true]) === $_GET && !isset($response->data['total']), 'API de movimientos con filtros y sin conteo por omisión');
     $firstCursor = $response->data['next_cursor'];
     check($firstCursor === end($response->data['items'])['iddocumento'], 'API devuelve cursor de la última fila recibida');
     $newerId = count($db->documents) + 1;
@@ -699,6 +724,120 @@ try {
     check($controller->index()->code === 200 && $controller->store()->code === 403 && $controller->reverse('1')->code === 403, 'API distingue r, w y u');
     check($controller->orderOutputs('1')->code === 200 && $controller->orderOutputs('0')->code === 422, 'API lista salidas con r y valida identificador de OT');
     check($otService->orderOutputs($unauthorized, 1)->code === 403, 'Servicio de salidas exige permiso r de almacén');
+
+    // D81: el módulo usa la política real, con permisos de módulo simulados.
+    $scopeDb = new MovementPDO();
+    $scopeModel = new MovementMemory($scopeDb);
+    $scopePolicy = new InventoryPolicy();
+    $scoped = new Srv_movimientosService($scopeModel, $scopePolicy);
+    $plantX = array_replace($user, ['rolid' => COMPRAS_JEFE_DEPARTAMENTO, 'plantaid' => 1]);
+    $plantY = array_replace($plantX, ['plantaid' => 2]);
+    $own = array_replace($plantX, ['rolid' => COMPRAS_SOLICITANTE]);
+    check($scopePolicy->plantScopeFilters($user) === [] && $scopePolicy->canViewPlant($user, 2), 'Alcance total: todas las plantas');
+    check($scopePolicy->plantScopeFilters($plantX) === ['plantaid' => 1] && $scopePolicy->plantScopeFilters($own) === ['plantaid' => 1], 'Alcance planta y propio: planta del usuario');
+    check(!$scopePolicy->canViewPlant($plantX, 2) && !$scopePolicy->canViewPlant(['rolid' => 999], 1), 'Planta ajena o contexto sin planta denegados');
+    $scopeModel->orders = [1 => $order, 2 => ['plantaid' => 2] + $order, 3 => ['usuarioid' => 2] + $order];
+    $scopeStore = static fn(array $actor, array $data) => $scoped->store($actor, new MovimientoRequest($data));
+    $scopeReverse = static fn(array $actor, int $id, ?string $uuid = null) => $scoped->reverse($actor, $id,
+        new ReversoRequest(['operacion_uuid' => $uuid ?? uuid(), 'motivo_texto' => 'Corrección']));
+    $purchaseY = payload('compra', [line(1, '10', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba']);
+    $valeY = $scopeStore($plantY, $purchaseY);
+    $valeX = $scopeStore($plantX, payload('compra', [line(1, '10', '1')], ['proveedor' => 'Prueba']));
+    check($valeY->code === 201 && $valeX->code === 201, 'Usuarios operan su planta');
+    $idY = $valeY->data['iddocumento'];
+    $idX = $valeX->data['iddocumento'];
+    $list = static fn(array $actor, array $filter = []) => $scoped->index($actor, new ConsultaMovimientoRequest('movements', $filter + ['con_total' => true]));
+    check($scoped->show($plantX, $idY)->code === 404 && $scoped->show($user, $idY)->code === 200, 'Detalle ajeno 404; alcance total autorizado');
+    check($list($plantX)->data['total'] === 1 && $list($user)->data['total'] === 2, 'Listado y total respetan alcance');
+    check($list($plantX, ['idalmacen' => 3])->data === ['items' => [], 'next_cursor' => null, 'total' => 0], 'Filtro explícito ajeno devuelve lista vacía');
+    check($list($plantX, ['cursor' => $idY])->code === 422, 'Cursor ajeno se trata como inexistente');
+    check($scoped->stock($plantX, new ConsultaMovimientoRequest('stock', ['idalmacen' => 3]))->code === 404
+        && $scoped->stock($user, new ConsultaMovimientoRequest('stock', ['idalmacen' => 3]))->code === 200, 'Stock ajeno 404 y alcance total permitido');
+    check($scoped->kardex($plantX, new ConsultaMovimientoRequest('kardex', ['idalmacen' => 3, 'idinsumo' => 1]))->code === 404
+        && $scoped->kardex($user, new ConsultaMovimientoRequest('kardex', ['idalmacen' => 3, 'idinsumo' => 1]))->code === 200, 'Kárdex ajeno 404 y alcance total permitido');
+    $beforeScope = [$scopeDb->stock, $scopeDb->counters, $scopeDb->documents, $scopeDb->audit, $scopeDb->starts];
+    $GLOBALS['movementLogs'] = [];
+    foreach ([
+        $scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba'])),
+        $scopeStore($plantX, payload('traspaso', [line(1, '1')], ['idalmacen_destino' => 3])),
+        $scopeStore($plantX, payload('salida_centro_consumo', [line(1, '1')], ['idcentro' => 2, 'idtecnico' => 2])),
+        $scopeReverse($plantX, $idY),
+        $scopeStore($plantX, ['operacion_uuid' => $purchaseY['operacion_uuid']]),
+    ] as $forbidden) {
+        check($forbidden->code === 403 && $forbidden->data === null, 'Escritura o UUID ajeno rechazado sin datos');
+    }
+    check($beforeScope === [$scopeDb->stock, $scopeDb->counters, $scopeDb->documents, $scopeDb->audit, $scopeDb->starts], 'Alcance inmutable denegado antes de transacción y folio');
+    check(count($GLOBALS['movementLogs']) === 5 && $GLOBALS['movementLogs'][4] === ['Movimientos store, ID 0, código 403.', LogLevel::WARNING, []], 'WARNING sin datos del vale ajeno');
+    $scopeModel->missUuidOnce = true;
+    $collision = $scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['operacion_uuid' => $purchaseY['operacion_uuid'], 'proveedor' => 'Prueba']));
+    check($collision->code === 403 && $collision->data === null && !$scopeDb->inTransaction(), 'Colisión UUID ajeno también devuelve 403');
+    check(array_slice($beforeScope, 0, 4) === [$scopeDb->stock, $scopeDb->counters, $scopeDb->documents, $scopeDb->audit], 'Colisión ajena revierte existencias, folio y auditoría');
+    $otY = $scopeStore($plantY, payload('salida_ot', [line(1, '2')], ['idorden' => 2, 'idalmacen' => 3, 'idtecnico' => 2]));
+    check($otY->code === 201 && $scoped->orderOutputs($plantX, 2)->data === [] && count($scoped->orderOutputs($user, 2)->data) === 1, 'Salidas de OT ajena filtradas y visibles para alcance total');
+    foreach (['salida_ot', 'devolucion_ot'] as $type) {
+        $beforeRollback = $scopeDb->rollbacks;
+        $beforeFolio = $scopeDb->counters;
+        $entry = line(1, '1') + ['idlinea_origen' => $otY->data['lineas'][0]['idlinea']];
+        $response = $scopeStore($plantX, payload($type, [$entry], ['idorden' => 2, 'idtecnico' => 2]));
+        check($response->code === 403 && $scopeDb->events === ['ot:2'] && $scopeDb->rollbacks === $beforeRollback + 1 && $scopeDb->counters === $beforeFolio, 'OT ajena denegada después de FOR UPDATE, antes del folio');
+    }
+    $otOther = $scopeStore($plantX, payload('salida_ot', [line(1, '1')], ['idorden' => 3, 'idtecnico' => 2]));
+    check($otOther->code === 201 && $scoped->show($own, $otOther->data['iddocumento'])->code === 404 && $scoped->orderOutputs($own, 3)->data === [], 'Alcance propio exige canView de la OT en la misma planta');
+    $beforeReplay = [$scopeDb->starts, $scopeDb->rollbacks, $scopeDb->events];
+    check($scopeStore($own, ['operacion_uuid' => $otOther->data['operacion_uuid']])->code === 403, 'UUID de OT no visible en planta propia denegado');
+    check($beforeReplay === [$scopeDb->starts, $scopeDb->rollbacks, $scopeDb->events], 'Reintento de OT ajena solo comprueba lectura');
+    check($scopeStore($own, payload('salida_ot', [line(1, '1')], ['idorden' => 3, 'idtecnico' => 2]))->code === 403 && $scopeDb->events === ['ot:3'], 'Escritura con canView denegado tras bloqueo de OT');
+    check($list($own)->data['total'] === 1 && $list($plantX)->data['total'] === 2, 'Listados de alcance propio filtran vales asociados a OT');
+    check($scoped->kardex($own, new ConsultaMovimientoRequest('kardex', ['idalmacen' => 1, 'idinsumo' => 1, 'con_total' => true]))->data['total'] === 1, 'Kárdex no expone vales de OT no visibles');
+    $otOwn = $scopeStore($own, payload('salida_ot', [line(1, '1')], ['idorden' => 1, 'idtecnico' => 2]));
+    check($otOwn->code === 201 && $scopePolicy->canView($own, $scopeModel->order(1)), 'Alcance propio permite operar su OT');
+    check($scoped->show($own, $otOwn->data['iddocumento'])->code === 200 && count($scoped->orderOutputs($own, 1)->data) === 1
+        && $list($own)->data['total'] === 2, 'Alcance propio permite consultar vale, salidas y listado de su OT');
+    $beforeReplay = [$scopeDb->starts, $scopeDb->rollbacks, $scopeDb->events];
+    $replayedOwn = $scopeStore($own, ['operacion_uuid' => $otOwn->data['operacion_uuid']]);
+    check($replayedOwn->code === 200 && $replayedOwn->data['iddocumento'] === $otOwn->data['iddocumento'], 'Alcance propio permite reintento de su OT');
+    check($beforeReplay === [$scopeDb->starts, $scopeDb->rollbacks, $scopeDb->events], 'Reintento autorizado de OT sin transacción ni bloqueo');
+    check($scopeReverse($user, $idX)->code === 409, 'Alcance total conserva reglas de reverso');
+    $returnY = payload('devolucion_ot', [line(1, '1') + ['idlinea_origen' => $otY->data['lineas'][0]['idlinea']]], ['idorden' => 2, 'idalmacen' => 3]);
+    check($scopeStore($plantX, $returnY)->code === 403 && $scopeStore($user, $returnY)->code === 201, 'Devolución de OT ajena denegada y alcance total autorizado');
+    $latestY = $scopeStore($user, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba']));
+    $reversedY = $scopeReverse($user, $latestY->data['iddocumento']);
+    check($reversedY->code === 201 && $scopeReverse($plantX, $latestY->data['iddocumento'], $reversedY->data['operacion_uuid'])->code === 403, 'Alcance total revierte Y; UUID del reverso ajeno denegado');
+    check($scopeReverse($plantX, $idY, $valeX->data['operacion_uuid'])->code === 403, 'UUID propio no autoriza revertir un vale ajeno');
+    $initialScope = payload('inventario_inicial', [line(2, '1', '1', 2)], ['idalmacen' => 2]);
+    check($scopeStore($plantX, $initialScope)->code === 201, 'Inventario inicial en planta propia');
+    $scopeModel->missUuidOnce = true;
+    check($scopeStore($plantX, $initialScope)->code === 200, 'Reintento concurrente aun si una regla de negocio detecta el movimiento anterior');
+    $GLOBALS['movementLogs'] = [];
+    foreach ([['texto'], [null], [true], [line(1, '1', '1'), 'texto']] as $invalidLines) {
+        check($scopeStore($plantX, payload('compra', $invalidLines, ['proveedor' => 'Prueba']))->code === 422, 'Líneas no arreglo devuelven 422');
+    }
+    check($GLOBALS['movementLogs'] === [], '422 sin registros de log');
+    $scopeDb->stock['1:1'] = ['cantidad' => '10.0000', 'valor_total' => '10.00'];
+    $scopeModel->failAudit = true;
+    check($scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['proveedor' => 'Prueba']))->code === 500
+        && count($GLOBALS['movementLogs']) === 1 && !$scopeDb->inTransaction(), 'ERROR 500 después del rollback');
+    [$message, $level, $context] = $GLOBALS['movementLogs'][0];
+    check($message === 'Movimientos store, ID 0, código 500.' && $level === LogLevel::ERROR
+        && array_keys($context) === ['excepcion', 'archivo', 'linea'] && $context['excepcion'] === RuntimeException::class
+        && basename($context['archivo']) === 'Srv_movimientosService.php' && is_int($context['linea']) && $context['linea'] > 0,
+        'Log ERROR con clase, archivo y línea, sin mensaje de excepción ni payload');
+
+    $sql->queries = [];
+    $sql->listDocuments(['limit' => 5, 'con_total' => true, 'plant_scope' => ['plantaid' => 1], 'order_scope' => ['usuarioid' => 7]]);
+    foreach ($sql->queries as [$query, $params]) {
+        check(str_contains($query, 'd.plantaid = ?') && str_contains($query, 'o.usuarioid = ?') && $params === [1, 7], 'Alcance SQL parametrizado en página y conteo');
+    }
+    $sql->queries = [];
+    $sql->kardex(1, 1, ['limit' => 5, 'con_total' => true, 'plant_scope' => ['plantaid' => 1], 'order_scope' => ['usuarioid' => 7]]);
+    foreach ($sql->queries as [$query, $params]) {
+        check(str_contains($query, 'd.plantaid = ?') && str_contains($query, 'o.usuarioid = ?') && $params === [1, 1, 1, 7], 'Alcance SQL parametrizado en Kárdex y conteo');
+    }
+    $sql->queries = [];
+    $sql->order(7);
+    [$query, $params] = $sql->queries[0];
+    check(str_contains($query, 'SELECT idorden, plantaid, usuarioid, estatus, materiales_historicos')
+        && !str_contains($query, 'FOR UPDATE') && $params === [7], 'Consulta de OT incluye campos de canView sin bloqueo');
 
     require_once "$root/Libraries/Core/Route.php";
     require "$root/Routes/api.php";

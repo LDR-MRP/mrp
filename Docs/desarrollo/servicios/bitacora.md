@@ -8,6 +8,19 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 22:50 (America/Mexico_City) · A/B · Revisión D81
+- `Srv_inventario` usa el contexto de sesión de `Inv_llaves::getPlantaFiltro()` y `idUser` del mismo controlador. `canView` requiere `usuarioid` o `plantaid`, ambos presentes en `Srv_movimientoModel::order()`.
+- Reintento UUID de OT valida alcance por lectura sin transacción. ERROR incluye clase, archivo y línea de la excepción sin su mensaje. Pruebas de OT propia, reintentos y logs actualizadas.
+- El umbral de variación y las unidades del reverso se leen antes del bloqueo de existencias, respetando OT → folio → catálogos `FOR SHARE` → existencias `FOR UPDATE`.
+- Regresión de 12 suites PHP (2550 comprobaciones/casos, movimientos 277 y catálogos de almacén 270), E2E MVP4 11 casos con rollback y conteos idénticos en 37 tablas, JS 45 comprobaciones. Cero fallos. Lint de 5 PHP y `git diff --check` correctos.
+- Pendiente ejecutar 6-PER-05 autenticado en navegador con MySQL real. Sin migraciones ni commit.
+
+## 2026-12-21 16:49 (America/Mexico_City) · A/B · MVP6 precommit D81
+- Permisos, movimientos, modelos y servicios de catálogos de almacén: alcance por planta con la política existente, `canView` de OT bajo bloqueo, rechazo previo de catálogos ajenos, UUID protegido en ambos caminos y logs WARNING/ERROR sin payload. MovimientoRequest inicializa líneas.
+- Pantalla y configuración de almacén: selector de plantas según alcance. README D81, contrato API y guion 6-PER-05 actualizados.
+- Regresión sin fallos en las 12 suites PHP (2543 comprobaciones/casos, movimientos 270 y catálogos de almacén 270), E2E MVP4 11 casos con rollback y conteos idénticos en 37 tablas, suite JS 45 comprobaciones.
+- Lint de 14 PHP y un JS correcto. `git diff --check` correcto. Pendiente ejecutar 6-PER-05 autenticado en navegador con MySQL real. Sin migraciones ni commit.
+
 ## 2026-12-21 15:57 (America/Mexico_City) · A/B · MVP6 6c: documentación final
 - README: alcance de almacén y OT, nueve tipos de vale, diez tipos de movimiento, permisos, estatus, tablas de srv_010 y decisiones D69–D80. I2 incorporado al MVP6.
 - Guion de pruebas: 39 casos manuales MVP6 (catálogos, siete vales, conversiones, variación, reversos, existencias, kárdex, OT, cierre y permisos). Conservados los 32 casos MVP4 con requisitos de materiales y cierre actualizados.
