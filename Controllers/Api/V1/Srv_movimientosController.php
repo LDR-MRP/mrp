@@ -11,6 +11,7 @@ class Srv_movimientosController
     use \Loggable;
 
     public array $request = [];
+    private ?\Srv_proveedorMrpService $proveedorMrpService = null;
 
     public function __construct(private ?\Srv_movimientosService $service = null, private ?\Srv_permisosService $policy = null) {}
 
@@ -47,6 +48,18 @@ class Srv_movimientosController
     public function orderOutputs(int|string $id)
     {
         return $this->respond('r', fn($service, $user) => $service->orderOutputs($user, $this->positiveId($id, 'idorden')));
+    }
+
+    public function providers(int|string $id)
+    {
+        return $this->apiResponse(($this->proveedorMrpService ??= new \Srv_proveedorMrpService(null, $this->policy))
+            ->forWarehouse($id, $this->request['auth_user'], ['q' => $_GET['q'] ?? '']));
+    }
+
+    public function providerDetail(int|string $id, string $providerId)
+    {
+        return $this->apiResponse(($this->proveedorMrpService ??= new \Srv_proveedorMrpService(null, $this->policy))
+            ->forWarehouse($id, $this->request['auth_user'], [], $providerId));
     }
 
     private function positiveId(int|string $id, string $field = 'iddocumento'): int

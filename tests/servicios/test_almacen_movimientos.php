@@ -842,6 +842,8 @@ try {
     require_once "$root/Libraries/Core/Route.php";
     require "$root/Routes/api.php";
     $expectedRoutes = [
+        'providers' => ['GET', 'api/v1/service-inventory/warehouses/{id}/providers'],
+        'providerDetail' => ['GET', 'api/v1/service-inventory/warehouses/{id}/providers/{providerId}'],
         'index' => ['GET', 'api/v1/service-inventory/movements'],
         'store' => ['POST', 'api/v1/service-inventory/movements'],
         'show' => ['GET', 'api/v1/service-inventory/movements/{id}'],
@@ -858,7 +860,7 @@ try {
             check($route['middlewares'] === [Middlewares\AuthMiddleware::class] && is_callable([$controller, $method]), "Ruta protegida de $method");
         }
     }
-    check($registered === $expectedRoutes, 'Siete rutas de movimientos con verbos y URI correctos');
+    check($registered === $expectedRoutes, 'Nueve rutas de movimientos y proveedores con verbos y URI correctos');
     echo "OK: almacén movimientos, $checks comprobaciones; sin BD.\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'ERROR: ' . $e->getMessage() . "\n");

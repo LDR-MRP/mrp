@@ -8,6 +8,17 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 14:01 (America/Mexico_City) · A · D82 B1 revisión
+- Ajuste de esquema verificado por Cristian: el contacto es el vigente de menor id_contacto, el domicilio sigue siendo el principal vigente de menor id_direccion. Frecuentes de actividades excluyen estado 0; búsqueda q admite máximo 100 caracteres.
+- Lista blanca del esquema de las cuatro tablas prv_ en la suite autónoma, con comprobación de columnas calificadas y pruebas de columnas inexistentes. D82 documentada en README.
+- Lint de 3 PHP, 13 suites autónomas (2668 comprobaciones/casos), cero fallos; git diff --check correcto. Sin BD ni migraciones ejecutadas. Pendiente indicación para B2.
+
+## 2026-12-22 13:37 (America/Mexico_City) · A · D82 B1
+- Modelo de solo lectura `Srv_proveedorMrpModel`, servicio, Request y cuatro rutas GET de consulta OT/almacén aprobadas. Predicado único de elegibilidad por planta, búsqueda escapada, frecuentes y detalle de principales; IDs unsigned como texto.
+- Alta de `test_proveedores_mrp.php` y ajuste de prueba de rutas de almacén. Lint de 8 PHP, 13 suites autónomas (2656 comprobaciones/casos), cero fallos. Cuatro rutas registradas con AuthMiddleware; `git diff --check` correcto. Sin BD ni migraciones ejecutadas.
+- Cristian confirmó variante A para B5: reescribir srv_008 y srv_010, sin srv_012. Script local ignorado por Git para reconstruir tablas srv_ y retirar las filas de módulo/permisos insertadas por srv_002, 004, 006, 009 y 011; ejecución exclusiva de Cristian.
+- Pendiente B2 previa indicación de Cristian. Adicionales conservan su flujo actual, proveedor obligatorio al solicitar y cotización al autorizar; alcance original admite proveedor pendiente solo en inspeccionada, sin reapertura.
+
 ## 2026-12-21 22:50 (America/Mexico_City) · A/B · Revisión D81
 - `Srv_inventario` usa el contexto de sesión de `Inv_llaves::getPlantaFiltro()` y `idUser` del mismo controlador. `canView` requiere `usuarioid` o `plantaid`, ambos presentes en `Srv_movimientoModel::order()`.
 - Reintento UUID de OT valida alcance por lectura sin transacción. ERROR incluye clase, archivo y línea de la excepción sin su mensaje. Pruebas de OT propia, reintentos y logs actualizadas.
