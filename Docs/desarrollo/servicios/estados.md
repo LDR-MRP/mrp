@@ -23,12 +23,12 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | --- | --- | --- | --- | --- | --- |
 | `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` disponible en el catálogo (con los dos checklists). Congela `config_servicio`, versión 2 con `checklist_inicial` | CREATED |
 | `inspeccionar` | `registrada` | `inspeccionada` | w | Checklist de inspección inicial (versión 2: el congelado; versión 1: los 9 puntos) completo en los reactivos obligatorios; al menos 1 foto en total; de 1 a 3 fotos en cada reactivo `con_observacion` | UPDATED |
-| `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
-| `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional; cotización vigente y proveedor activo para cada actividad externa. Congela razón social y RFC | APPROVED |
+| `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0; actividades externas con proveedor elegible y cotización vigente | UPDATED |
+| `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional; cotización vigente y proveedor elegible para la planta de la OT en cada actividad externa. Congela razón social y RFC | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
 | `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original interna con técnico asignado; las externas conservan su proveedor autorizado. Si está programada, el técnico es el de la agenda: enviar otro da 422. Nueva asignación sin salario activo: 422; reasignación con trabajo: 409 | UPDATED |
-| `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
-| `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Externo: cotización vigente y proveedor activo, congela identidad. Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
+| `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos; proveedor elegible para la planta si es externo. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
+| `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Externo: cotización vigente y proveedor elegible para la planta de la OT, congela identidad. Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
 | `enviar_calidad` | `en_proceso` | `en_calidad` | w | Actividades autorizadas: técnicas con `fecha_fin` y `horas_reales`; externas con inicio y fin, sin exigir factura. Ningún adicional pendiente ni tramo abierto (409) | UPDATED |
 | `aprobar_calidad` | `en_calidad` | `liberada` | u | Checklist congelado en la OT completo y **sin reactivos en `rechazado`**; **PDI cargado** en ese mismo dictamen | APPROVED |
@@ -59,7 +59,7 @@ Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 - En por_autorizar, la asignación técnica recalcula el estimado de actividad y OT. Autorizar conserva ese importe; la asignación posterior congela tarifa sin modificar el estimado.
 - Cancelar o no autorizar libera todas las programaciones vigentes. Al reemplazar el alcance se liberan las reservas anteriores, con historial y auditoría.
 
-- Al autorizar un adicional externo se exige su cotización y se congela la identidad del proveedor. Un reproceso externo con cobro adicional se registra mediante un adicional sujeto a autorización.
+- D82 permite proveedor pendiente solo al guardar alcance original en inspeccionada. El envío exige proveedor elegible para la planta y cotización vigente en cada actividad externa; la autorización revalida ambos. La carga de cotización o factura con proveedor pendiente devuelve 422 antes de guardar el archivo. Al solicitar un adicional externo se exige proveedor elegible; en adicional_por_autorizar se carga su cotización y al autorizar se revalidan ambos y se congela la razón social y RFC. La ejecución autorizada continúa aunque el proveedor pierda elegibilidad. Un reproceso externo con cobro adicional se registra mediante un adicional sujeto a autorización.
 - Enviar a Calidad exige inicio/fin del proveedor, sin factura ni horas hombre. Cerrar exige documento de factura e importe real para cada proveedor autorizado, además de los requisitos vigentes de cierre. La factura puede registrarse en Calidad y Liberada con w y auditoría, sin transición de estatus.
 
 ## Permisos (provisional hasta P-01)

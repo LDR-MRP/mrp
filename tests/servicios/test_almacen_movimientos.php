@@ -349,6 +349,27 @@ function check(bool $condition, string $message): void
     if (!$condition) { throw new RuntimeException($message); }
     $checks++;
 }
+/** Condiciones de srv_tra_alm_documentos en srv_010, sobre filas persistidas por el doble. */
+function checkReverseDocument(array $row, array $original): void
+{
+    $type = $row['tipo'];
+    check($row['serie'] === 'R' && $type === $original['tipo']
+        && $row['iddocumento_revertido'] === $original['iddocumento'], 'Reverso conserva tipo y vínculo original');
+    check(!in_array($type, ['salida_ot', 'devolucion_ot'], true) || isset($row['idorden']),
+        'CHECK chk_srv_alm_documentos_orden');
+    check($type !== 'salida_centro_consumo' || isset($row['idcentro']),
+        'CHECK chk_srv_alm_documentos_centro');
+    check(($type === 'traspaso' && isset($row['idalmacen_destino']) && $row['idalmacen_destino'] !== $row['idalmacen'])
+        || ($type !== 'traspaso' && !isset($row['idalmacen_destino'])), 'CHECK chk_srv_alm_documentos_destino');
+    check(!in_array($type, ['ajuste_positivo', 'ajuste_negativo', 'devolucion_proveedor'], true) || isset($row['idmotivo']),
+        'CHECK chk_srv_alm_documentos_motivo');
+    $requiresProvider = in_array($type, ['compra', 'devolucion_proveedor'], true);
+    check(($requiresProvider && isset($row['idproveedor_mrp'], $row['proveedor']))
+        || (!$requiresProvider && !isset($row['idproveedor_mrp']) && !isset($row['proveedor'])),
+        'CHECK chk_srv_alm_documentos_proveedor');
+    check(($row['idmotivo'] ?? null) === ($original['idmotivo'] ?? null)
+        && !empty($row['motivo_texto']), 'Reverso conserva motivo de catálogo y registra motivo de corrección');
+}
 function uuid(): string
 {
     static $sequence = 0;
@@ -485,6 +506,7 @@ try {
     check($reversed->data['idproveedor_mrp'] === $zero->data['idproveedor_mrp']
         && $reversed->data['proveedor'] === $zero->data['proveedor'] && $providers->calls === $providerCalls,
         'Reverso conserva ID y razón social originales sin revalidar proveedor');
+    checkReverseDocument($db->documents[$reversed->data['iddocumento']], $db->documents[$zero->data['iddocumento']]);
     check($reversed->data['lineas'][0]['importe'] === '4.93' && $reversed->data['lineas'][0]['cantidad_base'] === '3.5000', 'Reverso exacto');
     check($reversed->data['lineas'][0]['idlinea_origen'] === $zero->data['lineas'][0]['idlinea'], 'Vínculo a línea original');
     check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => $reversed->data['operacion_uuid'], 'motivo_texto' => 'Corrección de prueba']))->code === 200, 'Reintento idempotente de reverso');
@@ -926,6 +948,7 @@ try {
     check($reversedY->data['idproveedor_mrp'] === $latestY->data['idproveedor_mrp']
         && $reversedY->data['proveedor'] === $latestY->data['proveedor'] && $scopeProviders->calls === $beforeProviderCalls,
         'Reverso de compra conserva proveedor aun después de baja y cambio fiscal');
+    checkReverseDocument($scopeDb->documents[$reversedY->data['iddocumento']], $scopeDb->documents[$latestY->data['iddocumento']]);
     $scopeProviders->eligible = true;
     $scopeProviders->plants = [1, 2];
     check($scopeReverse($plantX, $idY, $valeX->data['operacion_uuid'])->code === 403, 'UUID propio no autoriza revertir un vale ajeno');

@@ -277,7 +277,8 @@ CREATE TABLE IF NOT EXISTS srv_tra_alm_documentos (
   idorden BIGINT NULL,
   idcentro BIGINT NULL,
   idtecnico BIGINT NULL COMMENT 'Usuario que recibe',
-  proveedor VARCHAR(255) NULL,
+  idproveedor_mrp BIGINT UNSIGNED NULL COMMENT 'Proveedor del maestro MRP (FK lógica)',
+  proveedor VARCHAR(255) NULL COMMENT 'Razón social congelada al emitir',
   referencia VARCHAR(255) NULL,
   idmotivo BIGINT NULL,
   motivo_texto VARCHAR(500) NULL,
@@ -293,6 +294,7 @@ CREATE TABLE IF NOT EXISTS srv_tra_alm_documentos (
   KEY idx_srv_alm_documentos_almacen (idalmacen, created_at),
   KEY idx_srv_alm_documentos_destino (idalmacen_destino, created_at),
   KEY idx_srv_alm_documentos_centro (idcentro, created_at),
+  KEY idx_srv_alm_documentos_proveedor_mrp (plantaid, idproveedor_mrp, created_at),
   CONSTRAINT fk_srv_alm_documentos_folio FOREIGN KEY (plantaid, serie) REFERENCES srv_tra_alm_folios (plantaid, serie),
   CONSTRAINT fk_srv_alm_documentos_almacen FOREIGN KEY (idalmacen) REFERENCES srv_cat_almacenes (idalmacen),
   CONSTRAINT fk_srv_alm_documentos_destino FOREIGN KEY (idalmacen_destino) REFERENCES srv_cat_almacenes (idalmacen),
@@ -312,6 +314,10 @@ CREATE TABLE IF NOT EXISTS srv_tra_alm_documentos (
   ),
   CONSTRAINT chk_srv_alm_documentos_motivo CHECK (
     tipo NOT IN ('ajuste_positivo', 'ajuste_negativo', 'devolucion_proveedor') OR idmotivo IS NOT NULL
+  ),
+  CONSTRAINT chk_srv_alm_documentos_proveedor CHECK (
+    (tipo IN ('compra', 'devolucion_proveedor') AND idproveedor_mrp IS NOT NULL AND proveedor IS NOT NULL)
+    OR (tipo NOT IN ('compra', 'devolucion_proveedor') AND idproveedor_mrp IS NULL AND proveedor IS NULL)
   )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 

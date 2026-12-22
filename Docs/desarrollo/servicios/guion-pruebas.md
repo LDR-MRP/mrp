@@ -132,10 +132,10 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 
 | Caso | Acción | Resultado |
 | --- | --- | --- |
-| 3b-01 | Crear alcance mixto, proveedor activo sin horas, adjuntar cotización y volver a guardar con idactividad vigente. | Versión nueva con vínculos vigentes, versión anterior y archivo histórico conservados. Documento en actividad técnica o de otra OT da 422. |
-| 3b-02 | Autorizar una OT mixta sin cotización de una actividad externa, agregarla y autorizar; cambiar el catálogo. | 422 antes de adjuntar. Después, razón social y RFC congelados. El inicio exige asignar solo las actividades técnicas. |
+| 3b-01 | Crear alcance mixto con proveedor elegible sin horas, adjuntar cotización y volver a guardar con idactividad vigente y el mismo ID MRP. | Versión nueva con documentos vigentes, versión anterior y archivo histórico conservados. Documento en actividad técnica o de otra OT da 422. |
+| 3b-02 | Enviar una OT mixta sin cotización de una actividad externa; adjuntarla, enviar y autorizar. Consultar después de un cambio del maestro por su responsable. | 422 al enviar sin cotización. Después de autorizar, razón social y RFC congelados. El inicio exige asignar solo las actividades técnicas. |
 | 3b-03 | Intentar programar proveedor o registrar horas/tramo; ejecutar inicio y fin con w y enviar a Calidad sin factura. | Agenda y tramo 409, horas 422. Calidad acepta proveedores terminados sin factura. |
-| 3b-04 | Rechazar Calidad, solicitar un adicional de proveedor por cobro de reproceso, cargar su cotización y autorizar. | El adicional tiene identidad propia y autorización obligatoria; conserva la actividad original. |
+| 3b-04 | Rechazar Calidad, solicitar adicional de proveedor elegible por cobro de reproceso, cargar su cotización en adicional_por_autorizar y autorizar. | Revalida elegibilidad y cotización. El adicional congela su identidad propia y conserva la actividad original. |
 | 3b-05 | Capturar factura en Calidad o Liberada e intentar editar fechas, horas, costos internos o materiales. | Solo importe real y evidencia de factura externa permitidos; exige w y no cambia estatus. |
 | 3b-06 | Intentar cerrar OT con costo real externo pero sin factura; cargar factura y foto de cierre. En OT con almacén registrar consumo o confirmar consumo cero. | 422 antes de adjuntar; cierre después de cumplir condiciones. |
 
@@ -143,10 +143,10 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 
 | Caso | Acción | Resultado |
 | --- | --- | --- |
-| 4a-01 | Crear y editar tipo de proveedor; inactivar y reactivar sin proveedores activos. | Tabla actualizada, clave conservada y chips correctos. |
-| 4a-02 | Crear proveedor con tipo activo y RFC en minúsculas; editar contacto, teléfono y correo. | RFC en mayúsculas; datos visibles al recargar. |
-| 4a-03 | Duplicar RFC normal, usar RFC inválido e inactivar un tipo con proveedor activo. | Se muestran los mensajes del backend 409/422. |
-| 4a-04 | Inactivar y reactivar proveedor; consultar con cuenta de solo lectura. | Estados correctos; acciones w/u/d ausentes según permisos. |
+| 4a-01 | Enfocar buscador vacío de OT y escribir uno y dos caracteres; consultar razón social, nombre comercial y RFC. | Frecuentes de la planta, consulta a partir de dos caracteres, resultados con ID textual. |
+| 4a-02 | Consultar detalle de proveedor con varios contactos vigentes y domicilios principales vigentes. | Contacto vigente de menor id_contacto y domicilio principal vigente de menor id_direccion. Se muestra la identidad actual del maestro. |
+| 4a-03 | Buscar proveedores con RFC genérico compartido, incluir inactivos, eliminados y de otra planta en los datos de prueba. | Se distingue por ID; solo se muestran aprobados, activos, vigentes y asignados a la planta. Sin resultados aparece “Solicita el alta en el módulo de Proveedores”. |
+| 4a-04 | Consultar proveedores con permiso r de OT o de almacén, sin permisos de Compras; repetir sin r y con contexto fuera de alcance. | Consulta permitida en contexto propio; 403 sin permiso y 404 fuera de alcance. Catálogos de Servicios conserva tipos de servicio, campos y reactivos. |
 | 4a-05 | Consultar Tarifas con r; configurar técnico sin salario con w, cambiar con u, inactivar y reactivar con d. | Salario, periodo, tarifa y chips actualizados; cada acción exige su permiso. |
 | 4a-06 | Abrir historial de un técnico después de configurar y modificar su tarifa. | Versiones completas y ordenadas de más reciente a más antigua. |
 | 4a-07 | Cambiar horas de un periodo, cancelar la vista previa y repetir confirmando. | Vista previa muestra técnicos afectados en todas las plantas; cancelar conserva horas y tarifas; confirmar recalcula y registra historial. |
@@ -158,10 +158,10 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 
 | Caso | Acción | Resultado |
 | --- | --- | --- |
-| 4b-01 | En Alcance, crear actividad técnica y externa, guardar y adjuntar cotización al proveedor. Editar y guardar nuevamente conservando el proveedor. | Selector y campos correctos; payload conserva idactividad vigente, tipo_ejecutor e idproveedor. Cotización vinculada a la versión nueva. Cambiar proveedor exige nueva cotización. |
-| 4b-02 | Enviar a autorización sin cotización vigente, intentar autorizar, adjuntar cotización y autorizar. | Aviso y 422 tal como llega; después, razón social y RFC congelados. |
+| 4b-01 | En Alcance, crear actividad técnica y externa, guardar pendiente, seleccionar proveedor y guardar, adjuntar cotización. Editar y guardar conservando proveedor. | Payload conserva idactividad vigente, tipo_ejecutor e idproveedor_mrp textual. Cotización vinculada a nueva versión solo con el mismo ID; cambiar proveedor exige nueva cotización. |
+| 4b-02 | Enviar a autorización sin cotización vigente, adjuntarla, enviar y autorizar. Repetir con proveedor que perdió elegibilidad antes de la autorización. | 422 por cotización faltante o proveedor inelegible. Al autorizar se congelan razón social y RFC. |
 | 4b-03 | Iniciar trabajos, registrar inicio, fin y observaciones del proveedor; registrar actividad técnica por separado. | Solo se asignan técnicos a actividades internas; proveedor sin horas ni tramos; ejecución técnica conserva su flujo. |
-| 4b-04 | Solicitar adicional de proveedor como reproceso con cobro, cargar su cotización y autorizar; repetir con rechazo y comentario. | Pendiente con chip de cotización; acciones de autorización/rechazo según permisos. Rechazado queda fuera de ejecución y presupuesto autorizado. |
+| 4b-04 | Solicitar adicional externo sin proveedor y luego con proveedor elegible; cargar cotización en adicional_por_autorizar y autorizar; repetir con rechazo y comentario. | 422 sin selección; al autorizar se revalidan proveedor y cotización, y se congela identidad. Rechazado queda fuera de ejecución y presupuesto autorizado. |
 | 4b-05 | Enviar a Calidad con proveedor terminado sin factura; adjuntar factura y guardar importe durante Calidad; repetir en Liberada. | Se conservan estatus y fechas; el payload solo envía idactividad y costo_real para externos, materiales vacío. |
 | 4b-06 | En Liberada, intentar cerrar sin factura o importe de un proveedor, completar faltantes y foto de cierre, cerrar. En OT con almacén registrar consumo o confirmar consumo cero. | Aviso, lista de facturas e importes y rechazo 422 hasta completar requisitos. |
 | 4b-07 | Consultar costos con y sin SRV_TARIFAS r y comparar una OT previa al MVP4 y una OT con almacén. | Mano de obra, servicios externos, materiales y total estimado/real; importes protegidos como raya con tooltip Restringido; tarifa solo cuando llega en respuesta. Importes manuales históricos visibles y costo real de materiales de OT nuevas por consumo neto de vales. |
@@ -195,12 +195,12 @@ Usar un insumo PZA sin movimientos en A y B, sin umbral particular. Para 6-VAL-0
 | Caso | Acción | Resultado esperado |
 | --- | --- | --- |
 | 6-VAL-01 | Inventario inicial en A de 10 PZA a $10.0000. Repetir inventario inicial de ese insumo con UUID nuevo. | Vale E, A = 10 / $100.00, promedio $10.0000. Segundo intento rechazado con 422 por historial previo. |
-| 6-VAL-02 | Compra de 10 PZA a $14.0000, proveedor y referencia. | Vale E, A = 20 / $240.00, promedio $12.0000. Aviso de variación del promedio del 20 % y confirmación registrada. Rechaza compra sin proveedor o costo. |
+| 6-VAL-02 | Compra de 10 PZA a $14.0000, seleccionar proveedor elegible y referencia. | Vale E, A = 20 / $240.00, promedio $12.0000. Aviso de variación del 20 % y confirmación registrada. Rechaza compra sin ID elegible o costo. Guarda identidad congelada. |
 | 6-VAL-03 | Ajuste positivo de 2 PZA con motivo válido. En otro insumo con saldo cero, realizar ajuste positivo con costo explícito. | Vale A; A = 22 / $264.00, ajustado al promedio. En saldo cero pide costo de entrada. |
 | 6-VAL-04 | Ajuste negativo de 1 PZA con motivo válido; intentar ajuste mayor que saldo y otro con motivo de entrada. | Vale A; A = 21 / $252.00. Los intentos inválidos no modifican existencia ni folio. |
 | 6-VAL-05 | Traspasar 3 PZA de A a B. Intentar traspaso a C y al mismo A. | Vale T único con dos afectaciones; A = 18 / $216.00, B = 3 / $36.00; valor total entre ambos conservado. Destinos inválidos rechazados. |
 | 6-VAL-06 | Salida a centro de consumo de 2 PZA desde A, centro de la planta y receptor activo. Repetir sin receptor o con centro de otra planta. | Vale S, A = 16 / $192.00, sin `idorden`; inválidos rechazados con 422. |
-| 6-VAL-07 | Devolución a proveedor de 1 PZA desde A, proveedor y motivo aplicable. Omitir proveedor o el texto de un motivo que lo requiera. | Vale S valorado al promedio actual; A = 15 / $180.00. Rechazo 422 en los intentos sin datos obligatorios. |
+| 6-VAL-07 | Devolución a proveedor de 1 PZA desde A, seleccionar proveedor elegible y motivo aplicable. Omitir proveedor o texto de motivo obligatorio. | Vale S valorado al promedio actual; A = 15 / $180.00. 422 en intentos sin datos obligatorios. |
 | 6-VAL-08 | En la compra 6-VAL-02, cancelar el aviso de variación y comprobar saldos. Repetir confirmando. | Conserva A = 10 / $100.00 y el siguiente folio al cancelar. Al confirmar, persiste `umbral_variacion_pct=10.00` y `alerta_variacion_confirmada=1`; saldo del caso 6-VAL-02. |
 | 6-VAL-09 | Reenviar por API el mismo UUID de un vale registrado; repetir con un usuario sin w. | 200 y mismo vale al reintentar con permiso; 403 sin w. No se duplican líneas, existencias ni folio. |
 | 6-VAL-10 | Con otro insumo y unidad base PZA, comprar 2 CAJA de factor 12 a $120.0000 por caja; editar factor a 10 y consultar vale anterior. | Cantidad base 24, costo base $10.0000, importe $240.00 y factor de la línea 12 congelado. Nuevos movimientos usan factor vigente. |
@@ -211,7 +211,7 @@ Usar un insumo PZA sin movimientos en A y B, sin umbral particular. Para 6-VAL-0
 
 | Caso | Acción | Resultado esperado |
 | --- | --- | --- |
-| 6-INV-01 | Revertir la devolución a proveedor de 6-VAL-07 con motivo. | Vale R con vínculo al original y afectación inversa exacta; A vuelve a 16 / $192.00; vale original conserva su detalle. Repetir reverso con UUID nuevo da 409. |
+| 6-INV-01 | Revertir devolución a proveedor de 6-VAL-07 con motivo. Repetir con proveedor que perdió elegibilidad por cambios del maestro. | Vale R con vínculo al original, mismo ID y razón social congelada y afectación inversa exacta; A vuelve a 16 / $192.00. Repetir reverso con UUID nuevo da 409. |
 | 6-INV-02 | Intentar revertir el traspaso de 6-VAL-05 después de los movimientos posteriores de A. En un par independiente hacer un traspaso y revertirlo de inmediato. | 409 si hay movimientos posteriores en uno de los pares afectados; traspaso independiente revierte ambas líneas y restaura cantidades y valores de ambos almacenes. Motivo obligatorio. |
 | 6-INV-03 | Consultar Existencias, buscar insumo y filtrar indicadores; usar niveles activos 5/8/20 y cantidades 0, 4, 5, 8, 9 y 21 en insumos de prueba. Consultar sin niveles. | Sin existencia, Bajo mínimo, Reorden, Reorden, Normal y Sobre máximo, respectivamente. Con existencia y sin nivel, Sin nivel. La tabla muestra cantidad, valor, promedio y niveles con el formato de la unidad. |
 | 6-INV-04 | Abrir Kárdex desde Existencias y desde su pestaña, seleccionar A y el insumo. Filtrar Vales por almacén, insumo, tipo y fechas; cargar página siguiente. | Kárdex ordenado de reciente a anterior, folios y saldos históricos correctos; traspaso visible en A y B. Cursor sin saltos ni duplicados en los resultados filtrados; filtros y conteo opcional coherentes. |
@@ -243,3 +243,19 @@ Usar un insumo PZA sin movimientos en A y B, sin umbral particular. Para 6-VAL-0
 | 6-PER-05 | Con los permisos de almacén y un usuario de planta X, consultar y operar almacén, centro, vale, stock, kárdex y OT de planta Y por API y pantalla. Probar altas y estados, traspaso a Y, salida y devolución de OT Y, reverso, UUID de Y y reintento concurrente. Repetir con alcance propio sobre OT de otro usuario de X y con alcance total. | Selectores limitados a X; detalle, stock y kárdex de Y devuelven 404; vales y salidas de OT se filtran incluidos totales y cursores. Escrituras y UUID ajenos devuelven 403 sin datos, sin consumir folio ni alterar existencias o auditoría. Alcance de OT ajena rechazado tras su bloqueo y con rollback. Alcance propio exige `canView` de OT y alcance total opera ambas plantas bajo las reglas de negocio vigentes. Catálogos globales accesibles según permisos. |
 
 **Evidencia de desarrollo.** Al cierre de 6b pasaron 12 suites PHP autónomas (2460 comprobaciones/casos) y 45 comprobaciones JS con dobles, sin fallos. Los casos de esta sección son el guion de aceptación manual; su ejecución autenticada con MySQL real queda pendiente.
+
+## D82 — integración con proveedores MRP
+
+Usar proveedores existentes elegibles en la planta de prueba. Cuando un caso requiera cambios de elegibilidad o identidad, coordinar los datos con el dueño del maestro; las pruebas de Servicios usan el maestro en lectura.
+
+| Caso | Acción | Resultado esperado |
+| --- | --- | --- |
+| D82-01 | Guardar actividad externa pendiente en inspeccionada; intentar cargar cotización o factura por API y enviar a autorización. | UI deshabilita cotización con “Elige el proveedor primero”; API 422 “Selecciona el proveedor antes de cargar la cotización”, sin archivo ni registro. Envío 422. |
+| D82-02 | Elegir proveedor elegible, cargar cotización, enviar y autorizar. | Identidad actual antes de autorizar y congelada después. Alcance solo editable en inspeccionada. |
+| D82-03 | Seleccionar proveedor que pierde elegibilidad antes del envío o autorización; repetir en adicional pendiente. | Aviso “El proveedor ya no es elegible; elige otro” antes de autorizar; 422 en las transiciones. El adicional exige selección elegible desde la solicitud. |
+| D82-04 | Tras autorizar, consultar y ejecutar con proveedor que pierde elegibilidad o cambia razón social. | Conserva identidad congelada y permite ejecución, documentos y cierre según las reglas de la OT. Cambios de proveedor mediante adicional o reproceso existente. |
+| D82-05 | Escribir rápidamente búsquedas de dos o más caracteres, devolver respuestas en orden inverso; buscar sin coincidencias. | Solo resultados de la búsqueda vigente; aviso de alta en módulo de Proveedores; IDs grandes mantienen sus dígitos. |
+| D82-06 | Consultar frecuentes y búsqueda desde almacenes de distintas plantas; cambiar almacén seleccionado. | Frecuentes y resultados limitados a la planta, selección anterior limpia. |
+| D82-07 | Enviar compra y devolución con ID no elegible, y otro tipo de vale con ID MRP; repetir correctamente. | 422 y sin cambios de folio ni existencias en intentos inválidos. Vale válido conserva ID y razón social congelada. |
+| D82-08 | Reintentar el UUID de compra o devolución tras pérdida de elegibilidad y revertir según permisos. | Devuelve vale original y permite reverso con identidad congelada según D81; sin duplicar movimientos. |
+| D82-09 | Consultar la pantalla de Catálogos y las antiguas rutas CRUD de proveedores. | Permanecen las pestañas de catálogos de servicio; las rutas retiradas no se registran. |

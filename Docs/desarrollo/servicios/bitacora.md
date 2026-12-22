@@ -8,6 +8,20 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 16:11 (America/Mexico_City) · A · D82 B5a revisión
+- Reconstrucción local limitada a 32 tablas srv_ en orden de dependencias; se retira el bloque de borrado de módulos y permisos. Habilitación exige SHOW TABLES LIKE 'srv\_%' vacío antes de recrear. Se conservan IDs, permisos y constantes existentes.
+- Verificación estática: srv_002, srv_004, srv_006, srv_009 y srv_011 protegen altas de módulo por título (Almacén también por ID) y permisos por rol/módulo con NOT EXISTS; las cinco migraciones quedan intactas.
+- Los reversos de compra y devolución guardan tipo, ID MRP, razón social e idmotivo originales y motivo de corrección; ambos satisfacen los cinco CHECK de srv_tra_alm_documentos. Agregadas 14 comprobaciones sobre las filas del doble en test_almacen_movimientos.php.
+- Lint 5 PHP, node --check 3 JS, 12 suites PHP (2829 comprobaciones/casos) y 2 JS (84 comprobaciones), cero fallos. git diff --check correcto. Tarifas solo dobles.
+- Pendiente Cristian: reconstrucción local conforme a habilitación actualizada; después tarifas completo, E2E y guion manual. Sin consultas a BD, migraciones ni ejecución del script.
+
+## 2026-12-22 15:50 (America/Mexico_City) · A · D82 B5a (variante A)
+- Retirados modelo, servicio, request, prueba y CRUD propios de proveedores; 11 líneas de rutas eliminadas previa aprobación. Prueba de registro verifica las cuatro consultas MRP y ausencia del CRUD anterior.
+- srv_008 y srv_010 reescritos para instalación limpia con IDs MRP unsigned, referencias lógicas y CHECK de ejecutor/vale. Script ignorado `srv_reconstruir_servicios_local.sql` prepara reconstrucción local; revisión estática de 32 tablas históricas, 44 dependencias y 7 títulos exactos.
+- E2E MVP4 usa ID de proveedor elegible existente en la planta dentro de la transacción; omite 3b si no hay. Maestro de solo lectura; protege escrituras a prv_ y verifica conteos. Actualizados D82 y decisiones, contratos, estados, habilitación, guía visual y guion.
+- Lint 4 PHP, node --check 3 JS, 12 suites PHP (2815 comprobaciones/casos) y 2 JS (84 comprobaciones), cero fallos. Git diff --check correcto; sin referencias obsoletas en código vigente.
+- Pendiente Cristian: respaldo de modulo/permisos, reconstrucción 001–011, revisar constantes y permisos; después ejecutar tarifas completo (sin --solo-dobles), E2E y guion manual. Ninguna consulta a BD, migración ni script ejecutado.
+
 ## 2026-12-22 15:06 (America/Mexico_City) · B · D82 B4
 - Buscador compartido `proveedores.js`: frecuentes al enfocar, búsqueda desde 2 caracteres con espera de 300 ms, descarta respuestas anteriores y conserva IDs unsigned como texto. Sin coincidencia, solicita alta en Proveedores.
 - OT: proveedor pendiente permitido en original, alerta de inelegibilidad, cotización deshabilitada mientras falte proveedor, identidad congelada en autorización y proveedor obligatorio en adicional. Vales: selector por almacén, limpia al cambiar contexto y omite ID en otros tipos. Retirados paneles, modales y JS de proveedores propios en Catálogos.

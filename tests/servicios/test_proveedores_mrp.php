@@ -341,6 +341,10 @@ try {
             && method_exists($action[0], $action[1]), 'Ruta de consulta registrada y protegida: ' . $uri);
     }
 
+    $obsoleteRoutes = array_filter(Libraries\Core\Route::$routes,
+        static fn(array $route): bool => str_starts_with($route['uri'], 'api/v1/service-catalogs/provider'));
+    check($obsoleteRoutes === [], 'El catálogo de Servicios no registra rutas de proveedores.');
+
     echo "OK: proveedores MRP, $checks comprobaciones; sin BD.\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'ERROR: ' . $e->getMessage() . "\n");

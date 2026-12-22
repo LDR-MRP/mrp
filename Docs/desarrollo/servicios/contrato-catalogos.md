@@ -98,23 +98,6 @@ Automática = pruebas de `tests/servicios/`, con dobles y sin BD. Manual = en lo
 | CAT-20 | OT de versión 2 | La inspección inicial usa su `checklist_inicial` congelado, con etiqueta en cada respuesta | Automática y manual |
 | CAT-21 | Correr `srv_007` dos veces | Sin errores; misma estructura | Manual |
 
-## Proveedores externos (MVP4)
+## Proveedores del MRP (D82)
 
-Catálogos compartidos entre plantas, con permiso SRV_CATALOGOS. Base `/api/v1/service-catalogs`, AuthMiddleware y respuestas del contrato anterior.
-
-| Método | Ruta | Permiso | Entrada |
-| --- | --- | --- | --- |
-| GET | `/provider-types` | r | — |
-| GET | `/provider-types/{id}` | r | — |
-| POST | `/provider-types` | w | nombre, descripcion?, orden? |
-| PUT | `/provider-types/{id}` | u | nombre, descripcion?, orden? |
-| POST | `/provider-types/{id}/status` | d | activo (booleano) |
-| GET | `/providers` | r | — |
-| GET | `/providers/{id}` | r | — |
-| POST | `/providers` | w | Objeto Proveedor |
-| PUT | `/providers/{id}` | u | Objeto Proveedor |
-| POST | `/providers/{id}/status` | d | activo (booleano) |
-
-Tipo: `idtipo_proveedor, clave, nombre, descripcion, orden, activo`. Clave generada en el servidor, inmutable. Proveedor: `idproveedor, idtipo_proveedor, razon_social, rfc, contacto, telefono, correo, activo`. Se requiere tipo activo, razón social (200 caracteres) y RFC. Contacto (150), teléfono (30) y correo (150) son opcionales. El RFC es de 12 o 13 caracteres, con fecha válida, se guarda en mayúsculas y es único incluso entre inactivos, salvo XAXX010101000 y XEXX010101000.
-
-Los listados incluyen activos e inactivos; altas devuelven 201 y escrituras devuelven el objeto resultante. Desactivar un tipo con proveedores activos o registrar un RFC normal duplicado devuelve 409. Tipo no activo o RFC inválido devuelve 422. La baja lógica usa estado 1, la reactivación estado 2. Las mutaciones toman un candado MySQL de conexión propio del catálogo (timeout de cinco segundos, 409 si está ocupado), validan, persisten y auditan dentro de la transacción; el candado se libera al finalizar.
+Catálogos de Servicios administra tipos de servicio, campos y reactivos. El alta y mantenimiento de proveedores corresponde al módulo dueño del maestro MRP. Servicios consulta el maestro por contexto de OT o almacén, con sus permisos de lectura y alcance de planta. Los endpoints, filtros y campos de consulta se describen en el [contrato API](contrato-api.md#d82--consulta-de-proveedores-mrp).
