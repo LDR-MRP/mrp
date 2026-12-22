@@ -28,6 +28,7 @@ const SrvInventarioVales = {
         $('#inv-reverse-modal').on('hide.bs.modal', e => { if (this.reversing) e.preventDefault(); });
         $('#inv-vale-modal').on('hidden.bs.modal', () => {
             this.draft?.cancelUserSearch?.();
+            this.draft?.provider?.cancel();
             this.draft = null;
             ++this.stockSequence;
         });
@@ -37,6 +38,7 @@ const SrvInventarioVales = {
     modal(id) { return bootstrap.Modal.getOrCreateInstance(document.getElementById(id)); },
     get type() { return $('#inv-vale-type').val(); },
     get warehouse() { return $('#inv-vale-warehouse').val(); },
+    requiresProvider(type) { return ['compra', 'devolucion_proveedor'].includes(type); },
     find(catalog, key, value) { return (this.catalogs[catalog] || []).find(row => String(row[key]) === String(value)); },
     name(catalog, key, id) { return SrvInventario.catalogName(this.catalogs[catalog] || [], key, id); },
     types(keys) { return keys.map(key => ({key, label: SrvInventario.movementLabel(key)})); },
@@ -149,6 +151,7 @@ const SrvInventarioVales = {
         $('#inv-vale-receiver-search').off('input').val('');
         $('#inv-vale-receiver-status').text('');
         draft.cancelUserSearch = SrvInventario.bindUserSearch($('#inv-vale-receiver-search'), $('#inv-vale-receiver'), $('#inv-vale-receiver-status'));
+        draft.provider = SrvProveedores.create($('#inv-vale-provider-group'), {required: true});
         this.configureHeader();
         this.addLine();
         this.modal('inv-vale-modal').show();
@@ -166,7 +169,9 @@ const SrvInventarioVales = {
         this.group('dest', type === 'traspaso');
         this.group('center', type === 'salida_centro_consumo');
         this.group('receiver', type === 'salida_centro_consumo');
-        this.group('provider', ['compra', 'devolucion_proveedor'].includes(type));
+        const requiresProvider = this.requiresProvider(type);
+        $('#inv-vale-provider-group').toggleClass('d-none', !requiresProvider);
+        this.draft.provider.setUrl(requiresProvider && warehouse ? `/api/v1/service-inventory/warehouses/${warehouse.idalmacen}/providers` : '');
         this.group('reason', this.reasonTypes.includes(type));
         this.group('motive', this.reasonTypes.includes(type));
         if (type !== 'salida_centro_consumo') this.draft.cancelUserSearch?.();
@@ -300,6 +305,8 @@ const SrvInventarioVales = {
     },
     payload(draft) {
         const header = Object.fromEntries($('#inv-vale-form').serializeArray().filter(({value}) => value !== '').map(({name, value}) => [name, value]));
+        if (this.requiresProvider(header.tipo)) header.idproveedor_mrp = draft.provider.value();
+        else delete header.idproveedor_mrp;
         return {...header, operacion_uuid: draft.uuid, lineas: draft.lines.map(line => ({
             idinsumo: line.supply.val(), idunidad_capturada: line.unit.val(), cantidad_capturada: line.quantity.val(),
             costo_capturado: line.cost.prop('disabled') || line.cost.val() === '' ? null : line.cost.val()
@@ -315,6 +322,10 @@ const SrvInventarioVales = {
     async save() {
         const draft = this.draft;
         if (!draft || this.saving || !SrvInventario.can('w')) return;
+        if (this.requiresProvider(this.type) && !draft.provider.value()) {
+            Sys_Core.UI.notify('Selecciona el proveedor del vale.', 'warning');
+            return;
+        }
         if (!draft.lines.length || draft.lines.some(line => line.loading) || draft.stockLoading) {
             Sys_Core.UI.alert('Datos pendientes', 'Agrega al menos un insumo y espera a que terminen las consultas.', 'warning');
             return;

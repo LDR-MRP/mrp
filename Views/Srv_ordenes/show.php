@@ -97,4 +97,5 @@
 </section>
 </div></div></div>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/utils.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/proveedores.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>

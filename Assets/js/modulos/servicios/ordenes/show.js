@@ -2,7 +2,6 @@ const SrvOrdenShow = {
     api: `${Sys_Core.Config.baseUrl}/api/v1/service-orders`,
     data: null,
     users: [],
-    providers: [],
     scopeDirty: false,
     executionDirty: false,
     catalogsReady: false,
@@ -49,7 +48,8 @@ const SrvOrdenShow = {
     installSafeResponses() {
         $.ajaxPrefilter((options) => {
             if (options.url !== this.api && !options.url.startsWith(`${this.api}/`)) return;
-            if (options.url.startsWith(`${this.api}/supplies?`) || options.url === `${this.api}/${this.id}/consumption`) return;
+            if (options.url.startsWith(`${this.api}/supplies?`) || options.url === `${this.api}/${this.id}/consumption`
+                || options.url.startsWith(`${this.api}/${this.id}/providers?`)) return;
             const success = options.success;
             options.success = (res, status, xhr) => {
                 if (res.status !== 'success' && res.status !== true) {
@@ -116,11 +116,11 @@ const SrvOrdenShow = {
                 const $row = $(el);
                 return {...this.activityValues($row.children('.actividad-campos')), ...this.idField($row, 'idactividad'), campos: this.technicalValues($row.children('.campos-tecnicos')), materiales: this.materials($row.find('tbody.materiales'))};
             }).get();
-            if (!actividades.every(activity => this.validExecutor(activity))) return Sys_Core.UI.notify('Selecciona el ejecutor y proveedor de cada actividad.', 'warning');
+            if (!actividades.every(activity => this.validExecutor(activity))) return Sys_Core.UI.notify('Selecciona un ejecutor válido para cada actividad.', 'warning');
             this.save('scope', {fecha_compromiso: $('#alcance-fecha').val(), actividades, materiales_generales: this.generalMaterials()}, $('#guardar-alcance'), 'PUT');
         });
         $('#agregar-actividad').on('click', () => { this.scopeDirty = true; this.activityEditor({}); });
-        $('#form-alcance').on('input change', ':input', () => { this.scopeDirty = true; });
+        $('#form-alcance').on('input change', ':input:not([data-proveedor-busqueda])', () => { this.scopeDirty = true; });
         $('#form-alcance').on('click', '.agregar-material, .quitar-fila', () => { this.scopeDirty = true; });
         $('#form-ejecucion').on('input change', ':input', () => { this.executionDirty = true; });
         $('#srv-orden-detalle').on('click', '[data-documento]', e => this.openDocument($(e.currentTarget)));
@@ -140,7 +140,12 @@ const SrvOrdenShow = {
         });
         $('#agregar-material-adicional').on('click', () => this.materialEditor($('#adicional-materiales'), {}));
         $('#srv-orden-detalle').on('click', '.agregar-material', e => { this.materialRow($(e.currentTarget).closest('.actividad').find('tbody.materiales'), {}); this.scopeTotals(); });
-        $('#srv-orden-detalle').on('click', '.quitar-fila', e => { $(e.currentTarget).closest('.fila-editable').remove(); this.scopeTotals(); });
+        $('#srv-orden-detalle').on('click', '.quitar-fila', e => {
+            const $row = $(e.currentTarget).closest('.fila-editable');
+            this.cancelProviderSearches($row);
+            $row.remove();
+            this.scopeTotals();
+        });
         $('#form-alcance').on('input', 'input[type=number]', () => this.scopeTotals());
         $('#form-asignaciones').on('submit', e => {
             e.preventDefault();
@@ -183,9 +188,10 @@ const SrvOrdenShow = {
             e.preventDefault();
             if (!this.can('solicitar_adicional')) return;
             const activity = this.activityValues($(e.currentTarget).find('.modal-body'));
-            if (!this.validExecutor(activity)) return Sys_Core.UI.notify('Selecciona el ejecutor y proveedor del adicional.', 'warning');
+            if (!this.validExecutor(activity, true)) return Sys_Core.UI.notify('Selecciona el ejecutor y proveedor del adicional.', 'warning');
             this.save('extras', {...activity, comentario: $('#adicional-comentario').val().trim(), campos: this.technicalValues($('#adicional-campos')), materiales: this.materials($('#adicional-materiales'))}, $(e.currentTarget).find(':submit'));
         });
+        $('#modal-adicional').on('hidden.bs.modal', () => this.cancelProviderSearches($('#adicional-ejecutor')));
         $('#form-calidad').on('submit', e => {
             e.preventDefault();
             const state = this.qualityState();
@@ -228,21 +234,10 @@ const SrvOrdenShow = {
     loadCatalogs() {
         Sys_Core.Net.get({url: `${this.api}/catalogs`, onSuccess: res => {
             this.users = res.data.usuarios || [];
-            this.providers = res.data.proveedores || [];
             this.catalogsReady = true;
             if (this.data) {
                 this.fillUsers($('#datos-responsable'), this.data.responsableid);
                 this.renderAssignments();
-                $('#alcance-actividades [name=idproveedor], #adicional-ejecutor [name=idproveedor]').each((i, el) => this.fillProviders($(el), $(el).val() || $(el).data('selected')));
-                this.renderScopeRead();
-                $('#alcance-adicionales').empty();
-                (this.data.actividades || []).filter(activity => activity.origen !== 'original').forEach(activity => this.renderExtra(activity));
-                // El catálogo puede llegar después del detalle.
-                (this.data.actividades || []).forEach(activity => {
-                    $('#ejecucion-actividades > .srv-item').filter((i, el) => Number($(el).data('idactividad')) === Number(activity.idactividad))
-                        .find('.srv-ejecutor').text(this.activityMeta(activity));
-                });
-                this.renderProviderClose();
                 this.updateForms();
                 Sys_Core.Auth.applyUIPermissions();
             }
@@ -368,9 +363,12 @@ const SrvOrdenShow = {
         $('#alcance-fecha').val(d.fecha_compromiso || '');
         const read = {responsable: d.responsable, ubicacion: d.ubicacion, kilometraje: d.kilometraje == null ? null : `${d.kilometraje} km`, fecha: d.fecha_compromiso ? this.date(d.fecha_compromiso) : null, descripcion: d.descripcion_solicitud};
         Object.entries(read).forEach(([key, value]) => $(`#lectura-${key}`).text(value || '—'));
+        this.cancelProviderSearches($('#alcance-actividades'));
         $('#alcance-actividades, #alcance-generales, #alcance-adicionales, #ejecucion-actividades, #ejecucion-materiales').empty();
         (d.actividades || []).forEach((activity, index) => {
-            if (activity.origen === 'original') this.activityEditor(activity);
+            if (activity.origen === 'original') {
+                if (d.estatus === 'inspeccionada' && this.canWrite()) this.activityEditor(activity);
+            }
             else this.renderExtra(activity);
             this.renderExecution(activity, index + 1);
         });
@@ -488,27 +486,33 @@ const SrvOrdenShow = {
     },
     executor(activity) {
         if (!this.external(activity)) return activity.tecnico ?? activity.programacion?.tecnico ?? 'Sin asignar';
-        const provider = this.providers.find(row => Number(row.idproveedor) === Number(activity.idproveedor));
-        const name = activity.proveedor_razon_social || provider?.razon_social || 'Proveedor #' + activity.idproveedor;
-        const rfc = activity.proveedor_rfc || provider?.rfc;
-        return [name, rfc].filter(Boolean).join(' · ');
+        const id = SrvProveedores.id(activity.idproveedor_mrp);
+        return id === null ? 'Proveedor pendiente'
+            : [activity.proveedor_razon_social || `Proveedor #${id}`, activity.proveedor_rfc].filter(Boolean).join(' · ');
     },
-    fillProviders($select, id) {
-        $select.empty().append($('<option>', {value: '', text: 'Seleccionar proveedor'}));
-        this.providers.forEach(provider => $select.append($('<option>', {value: provider.idproveedor}).text(`${provider.razon_social} · ${provider.rfc}`)));
-        if (id && !this.providers.some(provider => Number(provider.idproveedor) === Number(id))) {
-            const activity = (this.data?.actividades || []).find(row => Number(row.idproveedor) === Number(id));
-            $select.append($('<option>', {value: id}).text(activity ? this.executor(activity) : `Proveedor #${id}`));
-        }
-        $select.val(id ?? '');
+    providerWarning(activity) {
+        return this.external(activity) && SrvProveedores.id(activity.idproveedor_mrp) !== null && activity.proveedor_elegible === false
+            ? 'El proveedor ya no es elegible; elige otro' : '';
     },
-    executorEditor($container, $fields, activity) {
+    cancelProviderSearches($container) {
+        $container.find('[data-proveedor-selector]').each((i, el) => $(el).data('providerSearch')?.cancel());
+    },
+    executorEditor($container, $fields, activity, required = false) {
         const $type = $('<select>', {name: 'tipo_ejecutor', class: 'form-select mb-2', required: true}).append(
             $('<option>', {value: 'tecnico', text: 'Técnico'}), $('<option>', {value: 'proveedor', text: 'Proveedor'}));
-        const $provider = $('<select>', {name: 'idproveedor', class: 'form-select mb-2'}).data('selected', activity.idproveedor);
-        const $providerLabel = $('<label>', {class: 'form-label d-block', text: 'Proveedor *'}).append($provider);
-        $container.append($('<label>', {class: 'form-label d-block', text: 'Ejecutor *'}).append($type), $providerLabel);
-        this.fillProviders($provider, activity.idproveedor);
+        const $providerGroup = $('<div>');
+        const $provider = $('<div>', {'data-proveedor-selector': ''});
+        const $warning = $('<p>', {class: 'srv-aviso-peligro mb-2'});
+        $providerGroup.append($provider, $warning);
+        $container.append($('<label>', {class: 'form-label d-block', text: 'Ejecutor *'}).append($type), $providerGroup);
+        const initial = SrvProveedores.id(activity.idproveedor_mrp) === null ? null : {
+            id: activity.idproveedor_mrp, razon_social: activity.proveedor_razon_social, rfc: activity.proveedor_rfc
+        };
+        const picker = SrvProveedores.create($provider, {url: `/api/v1/service-orders/${this.id}/providers`, required, initial,
+            placeholder: required ? 'Seleccionar proveedor' : 'Proveedor pendiente', onChange: selected => {
+                $warning.text(selected?.id === activity.idproveedor_mrp ? this.providerWarning(activity) : '');
+            }});
+        $warning.text(this.providerWarning(activity));
         $type.val(this.external(activity) ? 'proveedor' : 'tecnico');
         const $hours = $fields.find('[name=horas_estimadas]');
         const $cost = $fields.find('[name=costo_estimado]');
@@ -517,8 +521,8 @@ const SrvOrdenShow = {
         const separate = !$hoursLabel.length;
         const update = () => {
             const external = $type.val() === 'proveedor';
-            $providerLabel.toggleClass('d-none', !external);
-            $provider.prop({disabled: !external, required: external});
+            $providerGroup.toggleClass('d-none', !external);
+            picker.setEnabled(external);
             $hours.prop({disabled: external, required: !external}).toggleClass('d-none', external);
             if (separate) {
                 $('label[for=adicional-horas]').toggleClass('d-none', external);
@@ -539,23 +543,27 @@ const SrvOrdenShow = {
         return {
             descripcion: String(read('descripcion') ?? '').trim(),
             tipo_ejecutor: read('tipo_ejecutor'),
-            idproveedor: external ? Number(read('idproveedor')) : null,
+            idproveedor_mrp: external ? SrvProveedores.id(read('idproveedor_mrp')) : null,
             horas_estimadas: external ? 0 : Number(read('horas_estimadas')),
             costo_estimado: Number(read('costo_estimado'))
         };
     },
-    validExecutor(activity) {
-        return activity.tipo_ejecutor === 'tecnico' || (this.external(activity) && Number.isInteger(activity.idproveedor) && activity.idproveedor > 0);
+    validExecutor(activity, required = false) {
+        return activity.tipo_ejecutor === 'tecnico' || (this.external(activity)
+            && ((!required && activity.idproveedor_mrp === null) || SrvProveedores.id(activity.idproveedor_mrp) !== null));
     },
     documents(activity, type) {
         return (this.data.evidencias || []).filter(ev => Number(ev.idactividad) === Number(activity.idactividad) && ev.tipo_documento === type);
     },
-    canUploadDocument(activity, type) {
-        if (!this.canWrite() || !this.external(activity) || !activity.idactividad) return false;
+    documentStageAllowed(activity, type) {
+        if (!this.canWrite() || !this.external(activity)) return false;
         const status = this.data.estatus;
         if (type === 'cotizacion') return activity.origen === 'original' ? ['inspeccionada', 'por_autorizar'].includes(status)
             : status === 'adicional_por_autorizar' && activity.estatus_autorizacion === 'pendiente';
         return type === 'factura' && this.executable().includes(activity) && ['en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada'].includes(status);
+    },
+    canUploadDocument(activity, type) {
+        return !!activity.idactividad && SrvProveedores.id(activity.idproveedor_mrp) !== null && this.documentStageAllowed(activity, type);
     },
     documentBlock(activity, type, upload = true) {
         const files = activity.idactividad ? this.documents(activity, type) : [];
@@ -567,6 +575,9 @@ const SrvOrdenShow = {
         if (upload && this.canUploadDocument(activity, type)) {
             $block.append($('<button>', {type: 'button', class: 'btn btn-sm srv-btn', 'data-documento': type})
                 .text(`Cargar ${label.toLowerCase()}`).data('activityId', activity.idactividad));
+        } else if (upload && type === 'cotizacion' && SrvProveedores.id(activity.idproveedor_mrp) === null && this.documentStageAllowed(activity, type)) {
+            $block.append($('<button>', {type: 'button', class: 'btn btn-sm srv-btn', disabled: true}).text('Cargar cotización'),
+                $('<span>', {class: 'srv-tenue'}).text('Elige el proveedor primero'));
         }
         return $block;
     },
@@ -585,12 +596,16 @@ const SrvOrdenShow = {
     },
     renderDocumentWarnings() {
         const pending = (this.data.actividades || []).filter(activity => this.external(activity) &&
-            ((this.data.estatus === 'por_autorizar' && activity.origen === 'original') || (this.data.estatus === 'adicional_por_autorizar' && activity.estatus_autorizacion === 'pendiente')));
+            ((['inspeccionada', 'por_autorizar'].includes(this.data.estatus) && activity.origen === 'original') || (this.data.estatus === 'adicional_por_autorizar' && activity.estatus_autorizacion === 'pendiente')));
         const missing = pending.some(activity => !this.documents(activity, 'cotizacion').length);
+        const missingProvider = pending.some(activity => SrvProveedores.id(activity.idproveedor_mrp) === null);
+        const ineligible = pending.some(activity => this.providerWarning(activity));
+        const authorizationNotice = missingProvider ? 'Elige el proveedor primero' : ineligible ? 'El proveedor ya no es elegible; elige otro'
+            : missing ? 'Falta cotización vigente de una o más actividades de proveedor.' : '';
         const missingInvoice = this.data.estatus === 'liberada' && this.executable().some(activity => this.external(activity) && (!this.documents(activity, 'factura').length || activity.costo_real == null));
-        const notice = missing ? 'Falta cotización vigente de una o más actividades de proveedor.' : missingInvoice ? 'Falta factura o importe real de uno o más proveedores.' : '';
+        const notice = authorizationNotice || (missingInvoice ? 'Falta factura o importe real de uno o más proveedores.' : '');
         $('#ot-aviso-documentos').text(notice).toggleClass('d-none', !notice);
-        $('#alcance-aviso-cotizacion').text(missing ? notice : '').toggleClass('d-none', !missing);
+        $('#alcance-aviso-cotizacion').text(authorizationNotice).toggleClass('d-none', !authorizationNotice);
     },
     renderProviderClose() {
         const providers = this.executable().filter(activity => this.external(activity));
@@ -955,7 +970,11 @@ const SrvOrdenShow = {
             $data.append($('<dt>').text(external ? 'Cotización' : 'Mano de obra (estimado)'), $('<dd>').append(this.moneyNode(activity.costo_estimado)));
             const total = activity.costo_estimado == null ? null : Number(activity.costo_estimado) + materials.reduce((sum, material) => sum + this.subtotal(material.cantidad_estimada, material.costo_unitario_estimado), 0);
             $card.append($data);
-            if (external) $card.append(this.documentBlock(activity, 'cotizacion'));
+            if (external) {
+                const warning = this.providerWarning(activity);
+                if (warning) $card.append($('<p>', {class: 'srv-aviso-peligro'}).text(warning));
+                $card.append(this.documentBlock(activity, 'cotizacion'));
+            }
             $card.append(this.materialsTable(materials, false, 'Total de materiales'), $('<p>', {class: 'srv-actividad-total'}).append('Total de la actividad: ', this.moneyNode(total)));
             $read.append($card);
         });
@@ -1000,12 +1019,16 @@ const SrvOrdenShow = {
         const updateDocument = () => {
             $document.empty();
             if ($fields.find('[name=tipo_ejecutor]').val() !== 'proveedor') return;
-            const same = this.external(activity) && Number($fields.find('[name=idproveedor]').val()) === Number(activity.idproveedor);
+            const id = SrvProveedores.id($fields.find('[name=idproveedor_mrp]').val());
+            if (id === null) {
+                $document.append(this.documentBlock({tipo_ejecutor: 'proveedor', origen: 'original'}, 'cotizacion'));
+                return;
+            }
+            const same = this.external(activity) && id === activity.idproveedor_mrp;
             $document.append(this.documentBlock(same ? activity : {}, 'cotizacion', same));
             if (!same) $document.append($('<p>', {class: 'srv-tenue mb-1', text: 'Guarda el alcance para cargar la cotización de esta actividad.'}));
         };
-        $fields.on('change', '[name=tipo_ejecutor], [name=idproveedor]', updateDocument);
-        // El catálogo puede llegar después del detalle: el documento se identifica por el proveedor guardado.
+        $fields.on('change', '[name=tipo_ejecutor], [name=idproveedor_mrp]', updateDocument);
         updateDocument();
         const $technical = $('<div>', {class: 'campos-tecnicos'});
         this.technicalEditor($technical, activity.campos);
@@ -1021,7 +1044,11 @@ const SrvOrdenShow = {
         $card.append($('<h6>', {class: 'srv-item-titulo', text: activity.descripcion}),
             $('<p>', {class: 'srv-tenue'}).text(`Autorización: ${activity.estatus_autorizacion ?? '—'} · Ejecutor: ${this.executor(activity)}${external ? '' : ` · Horas: ${activity.horas_estimadas ?? '—'}`}`),
             $('<p>').append(external ? 'Cotización: ' : 'Mano de obra: ', this.moneyNode(activity.costo_estimado)));
-        if (external) $card.append(this.documentBlock(activity, 'cotizacion'));
+        if (external) {
+            const warning = this.providerWarning(activity);
+            if (warning) $card.append($('<p>', {class: 'srv-aviso-peligro'}).text(warning));
+            $card.append(this.documentBlock(activity, 'cotizacion'));
+        }
         if (activity.tarifa_hora != null) $card.append($('<p>').text(`Tarifa por hora: ${activity.tarifa_hora}`));
         if ((activity.campos || []).length) $card.append($('<div>', {class: 'srv-chips'}).append(activity.campos.map(field => $('<span>', {class: 'srv-chip', text: `${field.etiqueta}: ${field.valor ?? '—'}`}))));
         (activity.materiales || []).forEach(material => {
@@ -1358,11 +1385,13 @@ const SrvOrdenShow = {
         const action = $button.attr('data-ot-action');
         if (!this.can(action)) return;
         if (action === 'cerrar' && this.closeLoading) return;
+        if (action === 'enviar_autorizacion' && this.scopeDirty) return Sys_Core.UI.notify('Guarda los cambios de alcance antes de enviar a autorización.', 'warning');
         if (action === 'solicitar_adicional') {
             $('#form-adicional')[0].reset();
             if (!this.catalogsReady) return Sys_Core.UI.notify('Espera a que carguen los catálogos.', 'warning');
             $('#adicional-materiales').empty();
-            this.executorEditor($('#adicional-ejecutor').empty(), $('#form-adicional .modal-body'), {});
+            this.cancelProviderSearches($('#adicional-ejecutor'));
+            this.executorEditor($('#adicional-ejecutor').empty(), $('#form-adicional .modal-body'), {}, true);
             this.technicalEditor($('#adicional-campos').empty());
             this.modal('modal-adicional');
             return;
@@ -1399,7 +1428,7 @@ const SrvOrdenShow = {
                 $form.find('.modal-body').append($('<label>', {class: 'form-check mt-3 srv-confirmar-consumo'}).append($check, document.createTextNode('Confirmo que esta OT no consumió materiales')));
             }
         }
-        if (['autorizar', 'autorizar_adicional', 'cerrar'].includes(action) && !$('#ot-aviso-documentos').hasClass('d-none')) {
+        if (['enviar_autorizacion', 'autorizar', 'autorizar_adicional', 'cerrar'].includes(action) && !$('#ot-aviso-documentos').hasClass('d-none')) {
             $form.find('.modal-body').prepend($('<p>', {class: 'alert alert-warning srv-aviso-autorizacion'}).text($('#ot-aviso-documentos').text()));
         }
         $(`#${modal} .modal-title`).text(this.actions[action][0]);

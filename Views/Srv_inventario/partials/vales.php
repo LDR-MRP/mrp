@@ -39,7 +39,7 @@
                     <label for="inv-vale-receiver-search" class="form-label">Buscar técnico por nombre</label><input type="search" id="inv-vale-receiver-search" class="form-control mb-2" placeholder="Al menos dos caracteres">
                     <label for="inv-vale-receiver" class="form-label">Técnico que recibe *</label><select id="inv-vale-receiver" name="idtecnico" class="form-select"></select><p id="inv-vale-receiver-status" class="srv-tenue mb-0" role="status"></p>
                 </div>
-                <div class="col-md-6 d-none" id="inv-vale-provider-group"><label for="inv-vale-provider" class="form-label">Proveedor *</label><input id="inv-vale-provider" name="proveedor" class="form-control" maxlength="255"></div>
+                <div class="col-md-6 d-none" id="inv-vale-provider-group"></div>
                 <div class="col-md-6"><label for="inv-vale-reference" class="form-label">Referencia</label><input id="inv-vale-reference" name="referencia" class="form-control" maxlength="255"></div>
                 <div class="col-md-6 d-none" id="inv-vale-reason-group"><label for="inv-vale-reason" class="form-label">Motivo *</label><select id="inv-vale-reason" name="idmotivo" class="form-select"></select></div>
                 <div class="col-12 d-none" id="inv-vale-motive-group"><label for="inv-vale-motive" class="form-label">Descripción del motivo</label><textarea id="inv-vale-motive" name="motivo_texto" class="form-control" maxlength="500" rows="2"></textarea></div>

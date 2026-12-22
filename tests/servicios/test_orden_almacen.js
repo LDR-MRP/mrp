@@ -60,9 +60,13 @@ const env = vm.createContext({$, crypto: webcrypto, URLSearchParams, setTimeout,
 // La pantalla registra document.ready; la suite invoca directamente sus métodos.
 env.$ = (selector, attrs) => typeof selector === 'function' || selector === env.document ? {ready() {}} : $(selector, attrs);
 const root = path.resolve(__dirname, '../../Assets/js/modulos/servicios');
-for (const source of ['inventario/utils.js', 'ordenes/show.js']) vm.runInContext(fs.readFileSync(path.join(root, source), 'utf8'), env);
+for (const source of ['inventario/utils.js', 'proveedores.js', 'ordenes/show.js', 'inventario/index.js', 'inventario/vales.js', 'catalogos/index.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, source), 'utf8'), env);
+}
 const screen = vm.runInContext('SrvOrdenShow', env);
 const utils = vm.runInContext('SrvInventarioUtils', env);
+const vales = vm.runInContext('SrvInventarioVales', env);
+const catalogs = vm.runInContext('SrvCatalogos', env);
 let checks = 0;
 const check = (condition, label) => { assert.ok(condition, label); checks++; };
 const order = {materiales_historicos: 0, plantaid: 7, estatus: 'autorizada', acciones_permitidas: ['cerrar']};
@@ -179,5 +183,78 @@ const order = {materiales_historicos: 0, plantaid: 7, estatus: 'autorizada', acc
     check(searches.length === 1 && searches[0].endpoint === '/api/v1/service-orders/supplies?q=pi' && searches[0].options.external, 'Estimado consulta catálogo OT con mínimo de dos caracteres');
     picker.val('12').events.change();
     check(fields.unit.val() === 'L' && fields.unit.attrs.readonly === true, 'Selector fija unidad base de solo lectura');
+
+    const providerId = '18446744073709551615';
+    const external = {idactividad: 9, origen: 'original', tipo_ejecutor: 'proveedor', idproveedor_mrp: providerId,
+        proveedor_razon_social: 'Identidad fiscal', proveedor_rfc: 'XEXX010101000', proveedor_elegible: true};
+    const pending = {...external, idproveedor_mrp: null, proveedor_elegible: false};
+    const activityFields = new Element();
+    activityFields.find('[name=tipo_ejecutor]').val('proveedor');
+    activityFields.find('[name=idproveedor_mrp]').val(providerId);
+    check(screen.activityValues(activityFields).idproveedor_mrp === providerId, 'OT conserva ID MRP como texto unsigned completo');
+    activityFields.find('[name=idproveedor_mrp]').val('');
+    check(screen.activityValues(activityFields).idproveedor_mrp === null && screen.validExecutor(pending), 'Alcance permite proveedor pendiente');
+    check(!screen.validExecutor(pending, true) && screen.validExecutor(external, true), 'Adicional requiere proveedor seleccionado');
+    activityFields.find('[name=tipo_ejecutor]').val('tecnico');
+    activityFields.find('[name=idproveedor_mrp]').val(providerId);
+    check(screen.activityValues(activityFields).idproveedor_mrp === null, 'Técnico envía proveedor nulo al guardar alcance');
+    check(screen.executor(pending) === 'Proveedor pendiente' && screen.executor(external) === 'Identidad fiscal · XEXX010101000', 'Identidad de proveedor viene del detalle OT');
+    check(screen.providerWarning({...external, proveedor_elegible: false}) === 'El proveedor ya no es elegible; elige otro'
+        && screen.providerWarning(pending) === '' && screen.providerWarning({...external, proveedor_elegible: null}) === '', 'Aviso únicamente para proveedor seleccionado inelegible');
+    permissions.add('1:w');
+    screen.data = {...order, estatus: 'inspeccionada', evidencias: []};
+    const pendingDocument = screen.documentBlock(pending, 'cotizacion');
+    check(pendingDocument.childrenList.some(node => node.attrs.disabled === true && node.attrs.text === 'Cargar cotización')
+        && pendingDocument.childrenList.some(node => node.attrs.text === 'Elige el proveedor primero'), 'Cotización pendiente deshabilitada con ayuda');
+    check(!screen.canUploadDocument(pending, 'cotizacion') && !screen.canUploadDocument(pending, 'factura')
+        && screen.canUploadDocument(external, 'cotizacion'), 'Carga documental exige proveedor almacenado en la OT');
+    screen.data = {...order, estatus: 'autorizada', evidencias: []};
+    check(screen.executor({...external, proveedor_elegible: null}) === 'Identidad fiscal · XEXX010101000'
+        && !screen.canUploadDocument(external, 'cotizacion'), 'Actividad autorizada presenta identidad congelada y no permite nueva cotización');
+    screen.data = {...order, estatus: 'en_proceso', acciones_permitidas: ['solicitar_adicional']};
+    const additionalForm = $('#form-adicional');
+    additionalForm.find('.modal-body').find('[name=tipo_ejecutor]').val('proveedor');
+    additionalForm.find('.modal-body').find('[name=idproveedor_mrp]').val('');
+    const beforeAdditional = submitted.length;
+    additionalForm.events.submit({preventDefault() {}, currentTarget: additionalForm});
+    check(submitted.length === beforeAdditional, 'Formulario adicional externo no se envía sin proveedor');
+
+    const valesForm = $('#inv-vale-form');
+    let valveType = 'compra';
+    valesForm.serializeArray = () => [{name: 'tipo', value: valveType}, {name: 'idalmacen', value: '1'}, {name: 'idproveedor_mrp', value: providerId}];
+    const draft = {uuid: utils.uuid(), provider: {value: () => providerId}, lines: []};
+    check(vales.payload(draft).idproveedor_mrp === providerId, 'Compra envía ID MRP como texto');
+    valveType = 'devolucion_proveedor';
+    check(vales.payload(draft).idproveedor_mrp === providerId, 'Devolución a proveedor envía ID MRP');
+    valveType = 'inventario_inicial';
+    check(!('idproveedor_mrp' in vales.payload(draft)), 'Otro tipo de vale omite incluso el campo ID residual');
+    const contexts = [];
+    vales.catalogs = {warehouses: [{idalmacen: 1, plantaid: 7, estado: 2}, {idalmacen: 2, plantaid: 8, estado: 2}]};
+    vales.draft = {...draft, provider: {setUrl: url => contexts.push(url), value: () => null}};
+    vales.configureMotive = () => {};
+    vales.loadDraftStock = () => {};
+    $('#inv-vale-type').val('compra');
+    $('#inv-vale-warehouse').val('1');
+    vales.configureHeader();
+    $('#inv-vale-warehouse').val('2');
+    vales.configureHeader();
+    $('#inv-vale-type').val('ajuste_positivo');
+    vales.configureHeader();
+    check(contexts.join('|') === '/api/v1/service-inventory/warehouses/1/providers|/api/v1/service-inventory/warehouses/2/providers|', 'Selector de vales cambia contexto por almacén y se limpia para otros tipos');
+    $('#inv-vale-type').val('compra');
+    const beforeNotice = notices.length;
+    await vales.save();
+    check(notices.length === beforeNotice + 1 && notices.at(-1) === 'Selecciona el proveedor del vale.', 'Compra no se envía sin elegir proveedor');
+
+    check(Object.keys(catalogs.sections).sort().join() === 'campo,reactivo,reactivo_inicial,tipo', 'Catálogos conserva tipos, campos y ambos checklists');
+    const catalogRequests = [];
+    env.Sys_Core.Net = {post: request => catalogRequests.push(request)};
+    catalogs.values = () => ({});
+    for (const section of ['tipo', 'campo', 'reactivo_inicial', 'reactivo']) {
+        catalogs.editing = {section, id: null, typeId: 5};
+        catalogs.save(new Element());
+    }
+    check(catalogRequests.map(request => request.url).join('|') === '/mrp/api/v1/service-catalogs/types|/mrp/api/v1/service-catalogs/types/5/fields|/mrp/api/v1/service-catalogs/types/5/checklist|/mrp/api/v1/service-catalogs/types/5/checklist', 'Conserva rutas de alta de Catálogos');
+    check(catalogRequests[2].payload.checklist === 'inicial' && catalogRequests[3].payload.checklist === 'calidad', 'Conserva ambos tipos de checklist');
     process.stdout.write(`OK: pantalla OT almacén, ${checks} comprobaciones; sin HTTP.\n`);
 })().catch(error => { process.stderr.write(`${error.stack}\n`); process.exitCode = 1; });

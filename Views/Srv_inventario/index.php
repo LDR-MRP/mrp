@@ -22,6 +22,7 @@
     </div>
 </div></div></div>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/utils.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/proveedores.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/index.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/configuracion.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/existencias.js?v=<?= time(); ?>"></script>

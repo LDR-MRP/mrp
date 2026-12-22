@@ -8,6 +8,12 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 15:06 (America/Mexico_City) · B · D82 B4
+- Buscador compartido `proveedores.js`: frecuentes al enfocar, búsqueda desde 2 caracteres con espera de 300 ms, descarta respuestas anteriores y conserva IDs unsigned como texto. Sin coincidencia, solicita alta en Proveedores.
+- OT: proveedor pendiente permitido en original, alerta de inelegibilidad, cotización deshabilitada mientras falte proveedor, identidad congelada en autorización y proveedor obligatorio en adicional. Vales: selector por almacén, limpia al cambiar contexto y omite ID en otros tipos. Retirados paneles, modales y JS de proveedores propios en Catálogos.
+- Lint 6 JS y 5 PHP, suites JS buscador 21 y OT/almacén 63, PHP 13 suites (2837 comprobaciones/casos), cero fallos; git diff --check correcto. Tarifas en modo solo dobles.
+- Pendiente B5 previa indicación de Cristian, reconstrucción local y guion manual en navegador con esquema final. Sin BD ni migraciones ejecutadas.
+
 ## 2026-12-22 14:49 (America/Mexico_City) · A · D82 B3
 - Compra y devolución a proveedor requieren `idproveedor_mrp` unsigned como texto. Elegibilidad por planta del almacén dentro de la transacción mediante `requireEligible`, después de folio y referencias, antes de existencias. Se conserva D81.
 - El vale congela razón social del maestro en `proveedor`. Detalle, listado, reverso y reintento UUID conservan ID e identidad emitidos aun tras baja del proveedor. Otros tipos rechazan el campo ID, incluso si es nulo.
