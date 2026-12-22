@@ -12,8 +12,11 @@ class Srv_movimientosService
     private Srv_movimientoModel $model;
     private Srv_permisosService $policy;
 
-    public function __construct(?Srv_movimientoModel $model = null, ?Srv_permisosService $policy = null)
-    {
+    public function __construct(
+        ?Srv_movimientoModel $model = null,
+        ?Srv_permisosService $policy = null,
+        private ?Srv_proveedorMrpModel $proveedorModel = null
+    ) {
         $this->model = $model ?? new Srv_movimientoModel();
         $this->policy = $policy ?? new Srv_permisosService();
         $this->db = $this->model->getConexion();
@@ -52,6 +55,12 @@ class Srv_movimientosService
             // Bloqueos compartidos impiden la baja de catálogos durante el movimiento.
             [$warehouses, $supplies] = $this->lockReferences($pairs);
             $this->validateHeader($header, $warehouses);
+            if (in_array($type, ['compra', 'devolucion_proveedor'], true)) {
+                $provider = Srv_proveedorMrpService::requireEligible($header['idproveedor_mrp'],
+                    (int)$warehouses[$warehouse]['plantaid'], $this->proveedorModel);
+                $header['idproveedor_mrp'] = (string)$provider['id'];
+                $header['proveedor'] = $provider['razon_social'];
+            }
             $prepared = [];
             foreach ($data['lineas'] as $line) {
                 $supplyId = (int)$line['idinsumo'];
@@ -177,7 +186,9 @@ class Srv_movimientosService
                 }
                 $filters['cursor_fecha'] = $anchor['created_at'];
             }
-            return $this->model->listDocuments($filters + $this->scope($user));
+            $page = $this->model->listDocuments($filters + $this->scope($user));
+            $page['items'] = array_map([$this, 'presentDocument'], $page['items']);
+            return $page;
         });
     }
 
@@ -477,9 +488,6 @@ class Srv_movimientosService
             && !$this->model->activeReceiver((int)($header['idtecnico'] ?? 0))) {
             $this->invalid('idtecnico', 'El usuario que recibe debe estar activo.');
         }
-        if (in_array($type, ['compra', 'devolucion_proveedor'], true) && empty($header['proveedor'])) {
-            $this->invalid('proveedor', 'Captura el proveedor.');
-        }
         if (in_array($type, ['ajuste_positivo', 'ajuste_negativo', 'devolucion_proveedor'], true) || isset($header['idmotivo'])) {
             $reason = $this->model->catalog('motivo', (int)($header['idmotivo'] ?? 0), true);
             $this->active($reason, 'idmotivo');
@@ -649,6 +657,13 @@ class Srv_movimientosService
     private function detail(array $document): array
     {
         $document['lineas'] = $this->model->lines((int)$document['iddocumento']);
+        return $this->presentDocument($document);
+    }
+
+    private function presentDocument(array $document): array
+    {
+        $document['idproveedor_mrp'] = isset($document['idproveedor_mrp']) ? (string)$document['idproveedor_mrp'] : null;
+        $document['proveedor'] ??= null;
         return $document;
     }
 

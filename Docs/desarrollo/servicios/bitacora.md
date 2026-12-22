@@ -8,6 +8,12 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 14:49 (America/Mexico_City) · A · D82 B3
+- Compra y devolución a proveedor requieren `idproveedor_mrp` unsigned como texto. Elegibilidad por planta del almacén dentro de la transacción mediante `requireEligible`, después de folio y referencias, antes de existencias. Se conserva D81.
+- El vale congela razón social del maestro en `proveedor`. Detalle, listado, reverso y reintento UUID conservan ID e identidad emitidos aun tras baja del proveedor. Otros tipos rechazan el campo ID, incluso si es nulo.
+- Lint 4 PHP, 13 suites autónomas (2837 comprobaciones/casos), cero fallos; movimientos 325, ejecución externa 316, proveedores MRP 125. Git diff --check correcto, sin BD ni migraciones ejecutadas.
+- B4: enviar `idproveedor_mrp` solo para compra y devolución a proveedor. Pendientes B4 previa indicación de Cristian y esquema final en B5.
+
 ## 2026-12-22 14:35 (America/Mexico_City) · A · D82 B2 revisión
 - Cotización y factura de actividad externa requieren `idproveedor_mrp` antes de guardar archivos; pendiente devuelve 422 con «Selecciona el proveedor antes de cargar la cotización». Se conserva versionado por el mismo ID MRP.
 - Prueba con PDF ficticio en carpeta temporal: ambos documentos se rechazan sin archivo persistido ni registro; elegir proveedor, cargar cotización y enviar a autorización funciona. Lint 2 PHP, 13 suites (2791 comprobaciones/casos), cero fallos; git diff --check correcto.

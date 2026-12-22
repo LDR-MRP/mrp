@@ -17,6 +17,7 @@ use Requests\Srv_inventario\ReversoRequest;
 use Requests\Srv_inventario\ConsultaMovimientoRequest;
 
 const SRV_ALMACEN = 214;
+const PROVIDER_MRP_ID = '18446744073709551615';
 class Mysql {}
 trait Loggable
 {
@@ -36,7 +37,9 @@ class InventoryPolicy extends Srv_permisosService
     }
 }
 require_once "$root/Models/Srv_movimientoModel.php";
+require_once "$root/Models/Srv_proveedorMrpModel.php";
 require_once "$root/Services/Srv_movimientosService.php";
+require_once "$root/Services/Srv_proveedorMrpService.php";
 require_once "$root/Controllers/Api/V1/Srv_movimientosController.php";
 
 class MovementControllerFake extends Controllers\Api\V1\Srv_movimientosController
@@ -79,6 +82,7 @@ class MovementMemory extends Srv_movimientoModel
 {
     public bool $failAudit = false;
     public bool $missUuidOnce = false;
+    public bool $trackCatalogs = false;
     public array $stockRows = [];
     public array $receivedFilters = [];
     public array $orders = [];
@@ -101,7 +105,7 @@ class MovementMemory extends Srv_movimientoModel
     }
     public function catalog(string $name, int $id, bool $lock = false): array|false
     {
-        if ($lock && str_starts_with($this->db->events[0] ?? '', 'ot:')) {
+        if ($lock && ($this->trackCatalogs || str_starts_with($this->db->events[0] ?? '', 'ot:'))) {
             $this->writeEvent("catalog:$name:$id");
         }
         $row = $this->catalogs[$name][$id] ?? false;
@@ -257,7 +261,7 @@ class MovementMemory extends Srv_movimientoModel
             throw $error;
         }
         $id = count($this->db->documents) + 1;
-        $row = array_intersect_key($row, array_flip(['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idorden', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']));
+        $row = array_intersect_key($row, array_flip(['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idorden', 'idcentro', 'idtecnico', 'idproveedor_mrp', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']));
         $this->db->documents[$id] = ['iddocumento' => $id, 'created_at' => '2026-12-21 10:00:00'] + $row;
         return $id;
     }
@@ -282,6 +286,27 @@ class MovementMemory extends Srv_movimientoModel
     }
 }
 
+class MovementProviderMemory extends Srv_proveedorMrpModel
+{
+    public bool $eligible = true;
+    public array $plants = [1, 2];
+    public string $name = 'Proveedor MRP ficticio';
+    public array $calls = [];
+
+    public function __construct(private MovementPDO $db) {}
+
+    public function findEligible(string $id, int $plantId): array|false
+    {
+        if (!$this->db->inTransaction() || !in_array('folio', $this->db->events, true)) {
+            throw new LogicException('Elegibilidad fuera de transacción o antes del folio.');
+        }
+        $this->db->events[] = "proveedor:$plantId";
+        $this->calls[] = [$id, $plantId];
+        return $this->eligible && $id === PROVIDER_MRP_ID && in_array($plantId, $this->plants, true)
+            ? ['id' => $id, 'razon_social' => $this->name] : false;
+    }
+}
+
 // Ejecuta los métodos SQL reales del modelo con un doble del resultado de Mysql.
 class MovementSqlMemory extends Srv_movimientoModel
 {
@@ -289,6 +314,11 @@ class MovementSqlMemory extends Srv_movimientoModel
     public array $resultRows = [];
 
     public function __construct() {}
+    public function insert(string $query, array $params)
+    {
+        $this->queries[] = [$query, $params];
+        return '7';
+    }
     public function update(string $query, array $params)
     {
         $this->queries[] = [$query, $params];
@@ -336,7 +366,8 @@ function payload(string $type, array $lines, array $header = []): array
 try {
     $db = new MovementPDO();
     $model = new MovementMemory($db);
-    $service = new Srv_movimientosService($model, new InventoryPolicy());
+    $providers = new MovementProviderMemory($db);
+    $service = new Srv_movimientosService($model, new InventoryPolicy(), $providers);
     $user = ['id' => 1, 'rolid' => COMPRAS_ADMINISTRADOR, 'plantaid' => 1, 'permissions' => ['r', 'w', 'u']];
     $store = static fn(array $data) => $service->store($user, new MovimientoRequest($data));
     $reverse = static fn(int $id) => $service->reverse($user, $id, new ReversoRequest(['operacion_uuid' => uuid(), 'motivo_texto' => 'Corrección de prueba']));
@@ -346,20 +377,70 @@ try {
     check(str_contains($sql->queries[1][0], 'FOR UPDATE'), 'Contador existente bloqueado');
     check($sql->lockStock(1, 1, 1) === ['cantidad' => '2.0000', 'valor_total' => '3.50'], 'Upsert de existencia con cero filas afectadas');
     check(str_contains($sql->queries[4][0], 'FOR UPDATE'), 'Existencia existente bloqueada');
+    check($sql->createDocument(['idproveedor_mrp' => PROVIDER_MRP_ID, 'proveedor' => 'Identidad ficticia']) === 7, 'Inserción de documento MRP');
+    [$insertSql, $insertParams] = end($sql->queries);
+    check(str_contains($insertSql, 'idproveedor_mrp, proveedor') && $insertParams[11] === PROVIDER_MRP_ID
+        && $insertParams[12] === 'Identidad ficticia', 'SQL guarda ID unsigned y razón social congelada');
 
     $initial = $store(payload('inventario_inicial', [line(1, '3', '1.01')]));
     check($initial->code === 201 && $initial->data['folio'] === 'E-000001', 'Folio de entrada inicial');
     check($initial->data['lineas'][0]['valor_resultante'] === '3.03', 'Importe entrada inicial');
+    check($initial->data['idproveedor_mrp'] === null && $initial->data['proveedor'] === null, 'Movimiento sin proveedor devuelve ambos campos nulos');
     check($db->events === ['folio', 'lock:1:1', 'document', 'line', 'stock', 'audit'], 'Orden de escritura');
     check($store(payload('inventario_inicial', [line(1, '1', '1')]))->code === 422, 'Inventario inicial único');
 
-    $purchase = payload('compra', [line(1, '2', '2.01')], ['proveedor' => 'Proveedor de prueba']);
+    $beforeValidation = [$db->starts, $db->stock, $db->counters, $db->documents, $db->audit, $providers->calls];
+    foreach (['compra', 'devolucion_proveedor'] as $type) {
+        $header = $type === 'devolucion_proveedor' ? ['idmotivo' => 3] : [];
+        foreach ([[], ['proveedor' => 'Texto libre'], ['idproveedor_mrp' => null], ['idproveedor_mrp' => '0'],
+            ['idproveedor_mrp' => '18446744073709551616'], ['idproveedor_mrp' => '1e10'], ['idproveedor_mrp' => 1.5]] as $invalidProvider) {
+            $failure = $store(payload($type, [line(1, '1', '1.01')], $header + $invalidProvider));
+            check($failure->code === 422 && isset($failure->data['idproveedor_mrp']), 'Exige ID MRP unsigned válido: ' . $type);
+        }
+    }
+    foreach (array_diff(array_keys(MovimientoRequest::SERIES), ['compra', 'devolucion_proveedor']) as $type) {
+        $failure = $store(payload($type, [line(1, '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID]));
+        check($failure->code === 422 && isset($failure->data['idproveedor_mrp']), 'Tipo sin proveedor rechaza ID MRP: ' . $type);
+    }
+    $failure = $store(payload('ajuste_negativo', [line(1, '1')], ['idmotivo' => 2, 'idproveedor_mrp' => null]));
+    check($failure->code === 422 && isset($failure->data['idproveedor_mrp']), 'Tipo sin proveedor rechaza el campo explícito nulo');
+    check($beforeValidation === [$db->starts, $db->stock, $db->counters, $db->documents, $db->audit, $providers->calls], 'Validación de forma antes de transacción y consultas al maestro');
+    $normalized = new MovimientoRequest(payload('compra', [line(1, '1', '1')], ['idproveedor_mrp' => 1000000001, 'proveedor' => 'Texto ajeno']));
+    $normalized->validate();
+    check($normalized->all()['idproveedor_mrp'] === '1000000001' && !array_key_exists('proveedor', $normalized->all()), 'Request normaliza ID y omite texto libre');
+
+    $beforeEligibility = [$db->stock, $db->counters, $db->documents, $db->lines, $db->audit];
+    $providers->eligible = false;
+    $failure = $store(payload('compra', [line(1, '1', '1.01')], ['idproveedor_mrp' => PROVIDER_MRP_ID]));
+    check($failure->code === 422 && isset($failure->data['idproveedor_mrp']), 'Compra rechaza proveedor inelegible');
+    $failure = $store(payload('devolucion_proveedor', [line(1, '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID, 'idmotivo' => 3]));
+    check($failure->code === 422 && isset($failure->data['idproveedor_mrp']), 'Devolución rechaza proveedor inelegible');
+    $providers->eligible = true;
+    $providers->plants = [2];
+    $failure = $store(payload('compra', [line(1, '1', '1.01')], ['idproveedor_mrp' => PROVIDER_MRP_ID]));
+    check($failure->code === 422 && isset($failure->data['idproveedor_mrp']) && end($providers->calls) === [PROVIDER_MRP_ID, 1], 'Proveedor sin asignación a planta del almacén');
+    $providers->plants = [1, 2];
+    $failure = $store(payload('compra', [line(1, '1', '1.01')], ['idproveedor_mrp' => '1000000001']));
+    check($failure->code === 422 && isset($failure->data['idproveedor_mrp']), 'Proveedor inexistente');
+    check($beforeEligibility === [$db->stock, $db->counters, $db->documents, $db->lines, $db->audit]
+        && !$db->inTransaction(), 'Inelegibilidad revierte folio y no cambia existencias, documentos ni auditoría');
+
+    $purchase = payload('compra', [line(1, '2', '2.01')], ['idproveedor_mrp' => PROVIDER_MRP_ID, 'proveedor' => 'Texto ajeno']);
     $alert = $store($purchase);
     check($alert->code === 422 && $alert->data['requiere_confirmacion'] === true, 'Alerta sin confirmación');
     check($alert->data['promedio_anterior'] === '1.0100' && $alert->data['promedio_nuevo'] === '1.4100', 'Promedios de la alerta');
     check($db->counters['1:E'] === 1 && count($db->audit) === 1, 'Alerta revierte folio y auditoría');
+    $model->trackCatalogs = true;
     $confirmed = $store($purchase + ['confirmar_variacion' => true]);
+    $model->trackCatalogs = false;
     check($confirmed->code === 201 && $confirmed->data['folio'] === 'E-000002', 'Confirmación sin huecos');
+    check($confirmed->data['idproveedor_mrp'] === PROVIDER_MRP_ID && $confirmed->data['proveedor'] === $providers->name
+        && $db->documents[$confirmed->data['iddocumento']]['idproveedor_mrp'] === PROVIDER_MRP_ID, 'Emisión congela identidad MRP y no acepta el nombre del cliente');
+    $unitLock = array_search('catalog:unidad:1', $db->events, true);
+    $stockLock = array_search('lock:1:1', $db->events, true);
+    check(array_slice($db->events, 0, 4) === ['folio', 'catalog:almacen:1', 'catalog:insumo:1', 'proveedor:1']
+        && is_int($unitLock) && is_int($stockLock) && $unitLock < $stockLock,
+        'Elegibilidad dentro de transacción después de folio y referencias y antes de existencias');
     check($confirmed->data['lineas'][0]['umbral_variacion_pct'] === '10.00' && $confirmed->data['lineas'][0]['alerta_variacion_confirmada'] === 1, 'Alerta congelada');
     check($store(['operacion_uuid' => $purchase['operacion_uuid']])->code === 200 && count($db->documents) === 2, 'Reintento idempotente');
     $model->missUuidOnce = true;
@@ -367,21 +448,48 @@ try {
     $retry = $store($purchase + ['confirmar_variacion' => true]);
     check($retry->code === 200 && $retry->data['iddocumento'] === $confirmed->data['iddocumento'], 'Colisión concurrente de UUID devuelve vale existente');
     check($beforeRetry === [$db->stock, $db->counters, $db->audit], 'Colisión de UUID conserva saldo, folio y auditoría');
+    $providers->name = 'Razón social MRP modificada';
+    $providers->eligible = false;
+    $beforeReplay = [$providers->calls, $db->starts, $db->stock, $db->counters, $db->documents, $db->audit];
+    $replayed = $store(['operacion_uuid' => $purchase['operacion_uuid']]);
+    $detail = $service->show($user, $confirmed->data['iddocumento']);
+    $listed = $service->index($user, new ConsultaMovimientoRequest('movements', ['tipo' => 'compra']));
+    check($replayed->code === 200 && $replayed->data === $confirmed->data, 'Reintento UUID devuelve vale original tras baja del proveedor');
+    check($detail->code === 200 && $detail->data['idproveedor_mrp'] === PROVIDER_MRP_ID
+        && $detail->data['proveedor'] === $confirmed->data['proveedor'], 'Detalle conserva identidad emitida');
+    check($listed->code === 200 && $listed->data['items'][0]['idproveedor_mrp'] === PROVIDER_MRP_ID
+        && $listed->data['items'][0]['proveedor'] === $confirmed->data['proveedor'], 'Listado conserva identidad emitida');
+    check($beforeReplay === [$providers->calls, $db->starts, $db->stock, $db->counters, $db->documents, $db->audit], 'Reintento, detalle y listado carecen de nuevas consultas al maestro y escrituras');
+    $model->missUuidOnce = true;
+    $beforeRetry = [$db->stock, $db->counters, $db->documents, $db->audit];
+    $retry = $store($purchase + ['confirmar_variacion' => true]);
+    check($retry->code === 200 && $retry->data === $confirmed->data
+        && $beforeRetry === [$db->stock, $db->counters, $db->documents, $db->audit], 'Colisión concurrente recupera vale original aun si pierde elegibilidad');
+    $providers->eligible = true;
 
     $negative = $store(payload('ajuste_negativo', [line(1, '6')], ['idmotivo' => 2]));
     check($negative->code === 422 && $db->stock['1:1']['cantidad'] === '5.0000', 'Existencia negativa rechazada');
     $out = $store(payload('salida_centro_consumo', [line(1, '1.5')], ['idcentro' => 1, 'idtecnico' => 2]));
     check($out->code === 201 && $out->data['lineas'][0]['importe'] === '-2.12', 'Salida half-up');
     check($out->data['lineas'][0]['promedio_resultante'] === '1.4086', 'Promedio posterior redondeado');
-    $zero = $store(payload('devolucion_proveedor', [line(1, '3.5')], ['proveedor' => 'Prueba', 'idmotivo' => 3]));
+    $zero = $store(payload('devolucion_proveedor', [line(1, '3.5')], ['idproveedor_mrp' => PROVIDER_MRP_ID, 'idmotivo' => 3]));
     check($zero->code === 201 && $zero->data['lineas'][0]['importe'] === '-4.93', 'Salida a cero toma valor exacto');
+    check($zero->data['idproveedor_mrp'] === PROVIDER_MRP_ID && $zero->data['proveedor'] === $providers->name, 'Devolución congela la identidad actual');
     check($db->stock['1:1'] === ['cantidad' => '0.0000', 'valor_total' => '0.00'], 'Saldo y valor en cero');
     check($reverse($out->data['iddocumento'])->code === 409, 'Reverso con líneas posteriores rechazado');
+    $providers->eligible = false;
+    $providers->name = 'Otra modificación posterior';
+    $providerCalls = $providers->calls;
     $reversed = $reverse($zero->data['iddocumento']);
     check($reversed->code === 201 && $reversed->data['folio'] === 'R-000001', 'Reverso permitido');
+    check($reversed->data['idproveedor_mrp'] === $zero->data['idproveedor_mrp']
+        && $reversed->data['proveedor'] === $zero->data['proveedor'] && $providers->calls === $providerCalls,
+        'Reverso conserva ID y razón social originales sin revalidar proveedor');
     check($reversed->data['lineas'][0]['importe'] === '4.93' && $reversed->data['lineas'][0]['cantidad_base'] === '3.5000', 'Reverso exacto');
     check($reversed->data['lineas'][0]['idlinea_origen'] === $zero->data['lineas'][0]['idlinea'], 'Vínculo a línea original');
     check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => $reversed->data['operacion_uuid'], 'motivo_texto' => 'Corrección de prueba']))->code === 200, 'Reintento idempotente de reverso');
+    check($providers->calls === $providerCalls, 'Reintento de reverso tampoco consulta proveedores');
+    $providers->eligible = true;
     check($reversed->data['motivo_texto'] === 'Corrección de prueba', 'Motivo de reverso persistido');
     check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => uuid()]))->code === 422, 'Reverso exige motivo');
     check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => $reversed->data['operacion_uuid'], 'motivo_texto' => '   ']))->code === 422, 'Reverso exige motivo incluso en reintento');
@@ -394,17 +502,17 @@ try {
     check($emptyAdjustment->code === 422, 'Ajuste de saldo cero exige costo');
     $emptyAdjustment = $store(payload('ajuste_positivo', [line(2, '2', '3', 2)], ['idmotivo' => 1, 'motivo_texto' => 'Conteo']));
     check($emptyAdjustment->code === 201 && $emptyAdjustment->data['lineas'][0]['importe'] === '6.00', 'Ajuste de saldo cero a costo capturado');
-    $gallon = $store(payload('compra', [line(1, '1', '10', 3)], ['idalmacen' => 2, 'proveedor' => 'Prueba']));
+    $gallon = $store(payload('compra', [line(1, '1', '10', 3)], ['idalmacen' => 2, 'idproveedor_mrp' => PROVIDER_MRP_ID]));
     check($gallon->code === 201 && $gallon->data['lineas'][0]['cantidad_base'] === '3.7854', 'Conversión galón a base');
     check($gallon->data['lineas'][0]['costo_unitario_base'] === '2.6417' && $gallon->data['lineas'][0]['importe'] === '10.00', 'Costo convertido y valor capturado');
     check($gallon->data['lineas'][0]['factor_usado'] === '3.785411', 'Factor congelado');
     $model->catalogs['unidad'][3]['estado'] = 1;
     check($reverse($gallon->data['iddocumento'])->code === 422, 'Reverso con unidad inactiva');
     $model->catalogs['unidad'][3]['estado'] = 2;
-    check($store(payload('compra', [line(2, '1', '10', 3)], ['proveedor' => 'Prueba']))->code === 422, 'Unidad base sin decimales');
-    check($store(payload('compra', [line(2, '1.5', '10', 2)], ['proveedor' => 'Prueba']))->code === 422, 'Unidad capturada entera rechaza fracciones');
+    check($store(payload('compra', [line(2, '1', '10', 3)], ['idproveedor_mrp' => PROVIDER_MRP_ID]))->code === 422, 'Unidad base sin decimales');
+    check($store(payload('compra', [line(2, '1.5', '10', 2)], ['idproveedor_mrp' => PROVIDER_MRP_ID]))->code === 422, 'Unidad capturada entera rechaza fracciones');
     $model->catalogs['unidad'][3]['decimales'] = 2;
-    check($store(payload('compra', [line(1, '1.001', '10', 3)], ['proveedor' => 'Prueba']))->code === 422, 'Unidad alterna respeta decimales de captura');
+    check($store(payload('compra', [line(1, '1.001', '10', 3)], ['idproveedor_mrp' => PROVIDER_MRP_ID]))->code === 422, 'Unidad alterna respeta decimales de captura');
     $model->catalogs['unidad'][3]['decimales'] = 4;
     $transfer = $store(payload('traspaso', [line(2, '1', null, 2), line(1, '1')], ['idalmacen_destino' => 2]));
     check($transfer->code === 201 && $transfer->data['folio'] === 'T-000001', 'Traspaso registrado');
@@ -428,22 +536,22 @@ try {
         payload('salida_centro_consumo', [line(1, '1')], ['idcentro' => 1, 'idtecnico' => 3]),
         payload('ajuste_positivo', [line(1, '1')], ['idmotivo' => 1]),
         payload('ajuste_negativo', [line(1, '1')], ['idmotivo' => 3]),
-        payload('compra', [line(3, '1', '1')], ['proveedor' => 'Prueba']),
-        payload('compra', [line(1, '1', '1', 4)], ['proveedor' => 'Prueba']),
-        payload('compra', [line(1, '1', '1'), line(1, '2', '1')], ['proveedor' => 'Prueba']),
-        payload('compra', [line(1, '0', '1')], ['proveedor' => 'Prueba']),
+        payload('compra', [line(3, '1', '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID]),
+        payload('compra', [line(1, '1', '1', 4)], ['idproveedor_mrp' => PROVIDER_MRP_ID]),
+        payload('compra', [line(1, '1', '1'), line(1, '2', '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID]),
+        payload('compra', [line(1, '0', '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID]),
         payload('salida_ot', [line(1, '1')]),
         payload('compra', [line(1, '1', '1')], ['operacion_uuid' => 'malformado']),
     ];
     foreach ($invalid as $index => $data) {
         check($store($data)->code === 422, "Validación de captura $index");
     }
-    $threshold = $store(payload('compra', [line(2, '2', '4', 2)], ['proveedor' => 'Prueba']));
+    $threshold = $store(payload('compra', [line(2, '2', '4', 2)], ['idproveedor_mrp' => PROVIDER_MRP_ID]));
     check($threshold->code === 201 && $threshold->data['lineas'][0]['umbral_variacion_pct'] === '20.00', 'Umbral específico del insumo');
     // Movimientos de OT con existencias independientes de las pruebas anteriores.
     $otDb = new MovementPDO();
     $otModel = new MovementMemory($otDb);
-    $otService = new Srv_movimientosService($otModel, new InventoryPolicy());
+    $otService = new Srv_movimientosService($otModel, new InventoryPolicy(), new MovementProviderMemory($otDb));
     $otStore = static fn(array $data) => $otService->store($user, new MovimientoRequest($data));
     $otReverse = static fn(int $id) => $otService->reverse($user, $id, new ReversoRequest(['operacion_uuid' => uuid(), 'motivo_texto' => 'Corrección']));
     $order = ['plantaid' => 1, 'usuarioid' => 1, 'estatus' => Srv_estatusEnum::AUTORIZADA->value, 'materiales_historicos' => 0];
@@ -466,7 +574,7 @@ try {
     check($otService->reverse($user, $otOut->data['iddocumento'], new ReversoRequest([
         'operacion_uuid' => $otOut->data['operacion_uuid'], 'motivo_texto' => 'Corrección',
     ]))->code === 409, 'Reusar el UUID de salida OT tampoco admite reverso');
-    $otPurchase = $otStore(payload('compra', [line(1, '1', '10')], ['proveedor' => 'Prueba']));
+    $otPurchase = $otStore(payload('compra', [line(1, '1', '10')], ['idproveedor_mrp' => PROVIDER_MRP_ID]));
     check($otPurchase->code === 201, 'Compra posterior cambia el promedio');
     $returnLine = static fn(string $quantity, int $origin, int $supply = 1, int $unit = 1) =>
         line($supply, $quantity, null, $unit) + ['idlinea_origen' => $origin];
@@ -540,7 +648,7 @@ try {
         payload('devolucion_ot', [$returnLine('1', $otPurchase->data['lineas'][0]['idlinea'])], $returnHeader),
         payload('devolucion_ot', [line(1, '1')], $returnHeader),
         payload('devolucion_ot', [$returnLine('1', $sourceLine), $returnLine('1', $sourceLine)], $returnHeader),
-        payload('compra', [line(1, '1', '1')], ['idorden' => 1, 'proveedor' => 'Prueba']),
+        payload('compra', [line(1, '1', '1')], ['idorden' => 1, 'idproveedor_mrp' => PROVIDER_MRP_ID]),
     ];
     foreach ($invalidOt as $index => $data) {
         check($otStore($data)->code === 422, "Validación de movimiento OT $index");
@@ -707,7 +815,7 @@ try {
     check($controller->stock()->code === 404, 'Stock de almacén inexistente');
     $_GET = [];
     check($controller->show('1')->code === 200 && $controller->show('mal')->code === 422 && $controller->show('999')->code === 404, 'Detalle de vale y validación de ID');
-    $_POST = payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba']);
+    $_POST = payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'idproveedor_mrp' => PROVIDER_MRP_ID]);
     $created = $controller->store();
     check($created->code === 201, 'API registra vale');
     $_POST = ['operacion_uuid' => uuid(), 'motivo_texto' => 'Reversión de prueba'];
@@ -729,7 +837,8 @@ try {
     $scopeDb = new MovementPDO();
     $scopeModel = new MovementMemory($scopeDb);
     $scopePolicy = new InventoryPolicy();
-    $scoped = new Srv_movimientosService($scopeModel, $scopePolicy);
+    $scopeProviders = new MovementProviderMemory($scopeDb);
+    $scoped = new Srv_movimientosService($scopeModel, $scopePolicy, $scopeProviders);
     $plantX = array_replace($user, ['rolid' => COMPRAS_JEFE_DEPARTAMENTO, 'plantaid' => 1]);
     $plantY = array_replace($plantX, ['plantaid' => 2]);
     $own = array_replace($plantX, ['rolid' => COMPRAS_SOLICITANTE]);
@@ -740,10 +849,11 @@ try {
     $scopeStore = static fn(array $actor, array $data) => $scoped->store($actor, new MovimientoRequest($data));
     $scopeReverse = static fn(array $actor, int $id, ?string $uuid = null) => $scoped->reverse($actor, $id,
         new ReversoRequest(['operacion_uuid' => $uuid ?? uuid(), 'motivo_texto' => 'Corrección']));
-    $purchaseY = payload('compra', [line(1, '10', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba']);
+    $purchaseY = payload('compra', [line(1, '10', '1')], ['idalmacen' => 3, 'idproveedor_mrp' => PROVIDER_MRP_ID]);
     $valeY = $scopeStore($plantY, $purchaseY);
-    $valeX = $scopeStore($plantX, payload('compra', [line(1, '10', '1')], ['proveedor' => 'Prueba']));
+    $valeX = $scopeStore($plantX, payload('compra', [line(1, '10', '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID]));
     check($valeY->code === 201 && $valeX->code === 201, 'Usuarios operan su planta');
+    check($scopeProviders->calls === [[PROVIDER_MRP_ID, 2], [PROVIDER_MRP_ID, 1]], 'D81 usa planta real del almacén de cada vale');
     $idY = $valeY->data['iddocumento'];
     $idX = $valeX->data['iddocumento'];
     $list = static fn(array $actor, array $filter = []) => $scoped->index($actor, new ConsultaMovimientoRequest('movements', $filter + ['con_total' => true]));
@@ -756,9 +866,10 @@ try {
     check($scoped->kardex($plantX, new ConsultaMovimientoRequest('kardex', ['idalmacen' => 3, 'idinsumo' => 1]))->code === 404
         && $scoped->kardex($user, new ConsultaMovimientoRequest('kardex', ['idalmacen' => 3, 'idinsumo' => 1]))->code === 200, 'Kárdex ajeno 404 y alcance total permitido');
     $beforeScope = [$scopeDb->stock, $scopeDb->counters, $scopeDb->documents, $scopeDb->audit, $scopeDb->starts];
+    $beforeProviderCalls = $scopeProviders->calls;
     $GLOBALS['movementLogs'] = [];
     foreach ([
-        $scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba'])),
+        $scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'idproveedor_mrp' => PROVIDER_MRP_ID])),
         $scopeStore($plantX, payload('traspaso', [line(1, '1')], ['idalmacen_destino' => 3])),
         $scopeStore($plantX, payload('salida_centro_consumo', [line(1, '1')], ['idcentro' => 2, 'idtecnico' => 2])),
         $scopeReverse($plantX, $idY),
@@ -767,9 +878,10 @@ try {
         check($forbidden->code === 403 && $forbidden->data === null, 'Escritura o UUID ajeno rechazado sin datos');
     }
     check($beforeScope === [$scopeDb->stock, $scopeDb->counters, $scopeDb->documents, $scopeDb->audit, $scopeDb->starts], 'Alcance inmutable denegado antes de transacción y folio');
+    check($scopeProviders->calls === $beforeProviderCalls, 'Alcance ajeno no consulta proveedores');
     check(count($GLOBALS['movementLogs']) === 5 && $GLOBALS['movementLogs'][4] === ['Movimientos store, ID 0, código 403.', LogLevel::WARNING, []], 'WARNING sin datos del vale ajeno');
     $scopeModel->missUuidOnce = true;
-    $collision = $scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['operacion_uuid' => $purchaseY['operacion_uuid'], 'proveedor' => 'Prueba']));
+    $collision = $scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['operacion_uuid' => $purchaseY['operacion_uuid'], 'idproveedor_mrp' => PROVIDER_MRP_ID]));
     check($collision->code === 403 && $collision->data === null && !$scopeDb->inTransaction(), 'Colisión UUID ajeno también devuelve 403');
     check(array_slice($beforeScope, 0, 4) === [$scopeDb->stock, $scopeDb->counters, $scopeDb->documents, $scopeDb->audit], 'Colisión ajena revierte existencias, folio y auditoría');
     $otY = $scopeStore($plantY, payload('salida_ot', [line(1, '2')], ['idorden' => 2, 'idalmacen' => 3, 'idtecnico' => 2]));
@@ -800,9 +912,22 @@ try {
     check($scopeReverse($user, $idX)->code === 409, 'Alcance total conserva reglas de reverso');
     $returnY = payload('devolucion_ot', [line(1, '1') + ['idlinea_origen' => $otY->data['lineas'][0]['idlinea']]], ['idorden' => 2, 'idalmacen' => 3]);
     check($scopeStore($plantX, $returnY)->code === 403 && $scopeStore($user, $returnY)->code === 201, 'Devolución de OT ajena denegada y alcance total autorizado');
-    $latestY = $scopeStore($user, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'proveedor' => 'Prueba']));
+    $scopeProviders->plants = [1];
+    $failure = $scopeStore($user, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'idproveedor_mrp' => PROVIDER_MRP_ID]));
+    check($failure->code === 422 && isset($failure->data['idproveedor_mrp']) && end($scopeProviders->calls) === [PROVIDER_MRP_ID, 2],
+        'Alcance total también exige asignación a la planta del almacén seleccionado');
+    $scopeProviders->plants = [2];
+    $latestY = $scopeStore($user, payload('compra', [line(1, '1', '1')], ['idalmacen' => 3, 'idproveedor_mrp' => PROVIDER_MRP_ID]));
+    $scopeProviders->eligible = false;
+    $scopeProviders->name = 'Cambio posterior a la compra';
+    $beforeProviderCalls = $scopeProviders->calls;
     $reversedY = $scopeReverse($user, $latestY->data['iddocumento']);
     check($reversedY->code === 201 && $scopeReverse($plantX, $latestY->data['iddocumento'], $reversedY->data['operacion_uuid'])->code === 403, 'Alcance total revierte Y; UUID del reverso ajeno denegado');
+    check($reversedY->data['idproveedor_mrp'] === $latestY->data['idproveedor_mrp']
+        && $reversedY->data['proveedor'] === $latestY->data['proveedor'] && $scopeProviders->calls === $beforeProviderCalls,
+        'Reverso de compra conserva proveedor aun después de baja y cambio fiscal');
+    $scopeProviders->eligible = true;
+    $scopeProviders->plants = [1, 2];
     check($scopeReverse($plantX, $idY, $valeX->data['operacion_uuid'])->code === 403, 'UUID propio no autoriza revertir un vale ajeno');
     $initialScope = payload('inventario_inicial', [line(2, '1', '1', 2)], ['idalmacen' => 2]);
     check($scopeStore($plantX, $initialScope)->code === 201, 'Inventario inicial en planta propia');
@@ -810,12 +935,12 @@ try {
     check($scopeStore($plantX, $initialScope)->code === 200, 'Reintento concurrente aun si una regla de negocio detecta el movimiento anterior');
     $GLOBALS['movementLogs'] = [];
     foreach ([['texto'], [null], [true], [line(1, '1', '1'), 'texto']] as $invalidLines) {
-        check($scopeStore($plantX, payload('compra', $invalidLines, ['proveedor' => 'Prueba']))->code === 422, 'Líneas no arreglo devuelven 422');
+        check($scopeStore($plantX, payload('compra', $invalidLines, ['idproveedor_mrp' => PROVIDER_MRP_ID]))->code === 422, 'Líneas no arreglo devuelven 422');
     }
     check($GLOBALS['movementLogs'] === [], '422 sin registros de log');
     $scopeDb->stock['1:1'] = ['cantidad' => '10.0000', 'valor_total' => '10.00'];
     $scopeModel->failAudit = true;
-    check($scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['proveedor' => 'Prueba']))->code === 500
+    check($scopeStore($plantX, payload('compra', [line(1, '1', '1')], ['idproveedor_mrp' => PROVIDER_MRP_ID]))->code === 500
         && count($GLOBALS['movementLogs']) === 1 && !$scopeDb->inTransaction(), 'ERROR 500 después del rollback');
     [$message, $level, $context] = $GLOBALS['movementLogs'][0];
     check($message === 'Movimientos store, ID 0, código 500.' && $level === LogLevel::ERROR
