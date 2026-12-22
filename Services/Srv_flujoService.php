@@ -28,7 +28,7 @@ class Srv_flujoService
         ?Srv_tramoModel $tramoModel = null,
         ?Srv_relojService $reloj = null,
         private ?Srv_tarifasService $tarifas = null,
-        private ?Srv_proveedorModel $proveedorModel = null
+        private ?Srv_proveedorMrpModel $proveedorModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -264,7 +264,7 @@ class Srv_flujoService
         if ($accion === Srv_accionEnum::AUTORIZAR) {
             foreach ($this->allRows('getActivities', $idorden) as $activity) {
                 if ($activity['origen'] === 'original') {
-                    $this->freezeProvider($idorden, $activity, $userId);
+                    $this->freezeProvider($orden, $activity, $userId);
                 }
             }
             return [];
@@ -288,6 +288,9 @@ class Srv_flujoService
                 }
                 if ($errores) {
                     $this->invalid($errores);
+                }
+                foreach ($originales as $activity) {
+                    $this->validateProvider($orden, $activity);
                 }
                 return [];
             case Srv_accionEnum::INICIAR:
@@ -353,7 +356,7 @@ class Srv_flujoService
                 }
                 $aprobado = $accion === Srv_accionEnum::AUTORIZAR_ADICIONAL;
                 if ($aprobado) {
-                    $this->freezeProvider($idorden, $extra, $userId);
+                    $this->freezeProvider($orden, $extra, $userId);
                 }
                 $this->persisted($this->alcanceModel->resolveExtra($idorden, $id, $aprobado, $userId));
                 return $aprobado ? $this->updateTotals($orden, $userId, false) : [];
@@ -486,14 +489,24 @@ class Srv_flujoService
         }
     }
 
-    private function freezeProvider(int $orderId, array $activity, int $userId): void
+    private function validateProvider(array $order, array $activity): ?array
     {
         if (($activity['tipo_ejecutor'] ?? 'tecnico') !== 'proveedor') {
+            return null;
+        }
+        $provider = Srv_proveedorMrpService::requireEligible($activity['idproveedor_mrp'] ?? null,
+            (int)$order['plantaid'], $this->proveedorModel);
+        $this->requireDocument((int)$order['idorden'], $activity, 'cotizacion');
+        return $provider;
+    }
+
+    private function freezeProvider(array $order, array $activity, int $userId): void
+    {
+        $provider = $this->validateProvider($order, $activity);
+        if ($provider === null) {
             return;
         }
-        $this->requireDocument($orderId, $activity, 'cotizacion');
-        $provider = Srv_proveedoresService::activeProvider((int)$activity['idproveedor'], $this->proveedorModel);
-        $this->persisted($this->alcanceModel->updateActivity($orderId, (int)$activity['idactividad'],
+        $this->persisted($this->alcanceModel->updateActivity((int)$order['idorden'], (int)$activity['idactividad'],
             ['proveedor_razon_social' => $provider['razon_social'], 'proveedor_rfc' => $provider['rfc']], $userId));
     }
 
@@ -504,7 +517,7 @@ class Srv_flujoService
             || mb_strlen($payload['descripcion'], 'UTF-8') > 500) {
             $this->invalid(['descripcion' => 'Se requiere una descripción de hasta 500 caracteres.']);
         }
-        $executor = Srv_proveedoresService::executorFields($payload, $this->proveedorModel);
+        $executor = Srv_proveedorMrpService::executorFields($payload, (int)$orden['plantaid'], true, $this->proveedorModel);
         foreach ($executor['tipo_ejecutor'] === 'proveedor' ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado'] as $campo) {
             if (!$this->captured($payload[$campo] ?? null)) {
                 $this->invalid([$campo => 'Se requiere un número mayor o igual a cero.']);

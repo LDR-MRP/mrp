@@ -15,6 +15,46 @@ class Srv_proveedorMrpService
         $this->policy ??= new Srv_permisosService();
     }
 
+    /** Campos de originales y adicionales; solo el alcance original admite proveedor pendiente. */
+    public static function executorFields(array $row, int $plantId, bool $required, ?Srv_proveedorMrpModel $model = null): array
+    {
+        $type = $row['tipo_ejecutor'] ?? 'tecnico';
+        if (!in_array($type, ['tecnico', 'proveedor'], true)) {
+            throw new InvalidArgumentException(json_encode(['tipo_ejecutor' => 'Selecciona técnico o proveedor.']));
+        }
+        $value = $row['idproveedor_mrp'] ?? null;
+        if ($type === 'tecnico') {
+            if ($value !== null) {
+                throw new InvalidArgumentException(json_encode(['idproveedor_mrp' => 'Una actividad interna no tiene proveedor.']));
+            }
+            return ['tipo_ejecutor' => 'tecnico'];
+        }
+        if (isset($row['tecnicoid']) || isset($row['tarifa_hora']) || isset($row['idhistorial_tarifa'])
+            || isset($row['tarifa_asignada_at']) || isset($row['horas_reales'])
+            || (isset($row['horas_estimadas']) && (!is_numeric($row['horas_estimadas']) || (float)$row['horas_estimadas'] !== 0.0))) {
+            throw new InvalidArgumentException(json_encode(['idproveedor_mrp' => 'Una actividad de proveedor no tiene técnico, tarifa ni horas.']));
+        }
+        $id = null;
+        if ($required || $value !== null) {
+            $provider = self::requireEligible($value, $plantId, $model);
+            $id = (string)$provider['id'];
+        }
+        return ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => $id, 'horas_estimadas' => '0.00'];
+    }
+
+    public static function requireEligible(mixed $value, int $plantId, ?Srv_proveedorMrpModel $model = null): array
+    {
+        $id = Srv_proveedorMrpModel::normalizeId($value);
+        if ($id === null) {
+            throw new InvalidArgumentException(json_encode(['idproveedor_mrp' => 'Selecciona un proveedor.']));
+        }
+        $provider = ($model ?? new Srv_proveedorMrpModel())->findEligible($id, $plantId);
+        if (!$provider) {
+            throw new InvalidArgumentException(json_encode(['idproveedor_mrp' => 'El proveedor no es elegible para la planta.']));
+        }
+        return $provider;
+    }
+
     public function forOrder(int|string $orderId, array $user, array $query, int|string|null $providerId = null): ServiceResponse
     {
         return $this->run($user, SRV_ORDENES, $orderId, function (int $id) use ($user, $query, $providerId): array {

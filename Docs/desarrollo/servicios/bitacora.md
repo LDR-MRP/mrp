@@ -8,6 +8,18 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 14:35 (America/Mexico_City) · A · D82 B2 revisión
+- Cotización y factura de actividad externa requieren `idproveedor_mrp` antes de guardar archivos; pendiente devuelve 422 con «Selecciona el proveedor antes de cargar la cotización». Se conserva versionado por el mismo ID MRP.
+- Prueba con PDF ficticio en carpeta temporal: ambos documentos se rechazan sin archivo persistido ni registro; elegir proveedor, cargar cotización y enviar a autorización funciona. Lint 2 PHP, 13 suites (2791 comprobaciones/casos), cero fallos; git diff --check correcto.
+- B4: deshabilitar botón de cargar cotización mientras el proveedor esté pendiente, con ayuda «Elige el proveedor primero».
+- B5: tras reconstruir la base local y aplicar migraciones, ejecutar `test_tarifas.php` completo, sin `--solo-dobles`. Pendiente B3 previa indicación de Cristian. Sin BD ni migraciones ejecutadas.
+
+## 2026-12-22 14:15 (America/Mexico_City) · A · D82 B2
+- Backend OT consume `idproveedor_mrp` unsigned como texto. Alcance original admite proveedor pendiente solo en inspeccionada; envío y autorización validan elegibilidad por planta y cotización vigente. Adicional exige proveedor al solicitar y revalida con cotización al autorizar.
+- Identidad congelada al autorizar, documentos versionados por ID MRP y continuidad de actividades autorizadas ante baja. `show` consulta identidad actual y elegibilidad solo en actividades sin congelamiento; `catalogs` retira proveedores.
+- Pruebas con dobles de esquema final, ID completo, rollback de autorización, continuidad y cierre. Lint 11 PHP, 13 suites (2780 comprobaciones/casos), cero fallos; tarifas en modo `--solo-dobles`. Git diff --check correcto.
+- Pendiente B3 previa indicación de Cristian; scripts E2E y migraciones en B5. Sin BD, migraciones ni commit.
+
 ## 2026-12-22 14:01 (America/Mexico_City) · A · D82 B1 revisión
 - Ajuste de esquema verificado por Cristian: el contacto es el vigente de menor id_contacto, el domicilio sigue siendo el principal vigente de menor id_direccion. Frecuentes de actividades excluyen estado 0; búsqueda q admite máximo 100 caracteres.
 - Lista blanca del esquema de las cuatro tablas prv_ en la suite autónoma, con comprobación de columnas calificadas y pruebas de columnas inexistentes. D82 documentada en README.

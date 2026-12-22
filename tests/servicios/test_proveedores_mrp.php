@@ -94,7 +94,8 @@ class Mysql
         ], ' ', $sql);
         preg_match_all('/\b[A-Za-z_][A-Za-z0-9_]*\b/', $remaining, $identifiers);
         $keywords = ['SELECT', 'FROM', 'JOIN', 'LEFT', 'ON', 'WHERE', 'AND', 'OR', 'EXISTS', 'IS', 'NULL', 'NOT',
-            'CAST', 'MAX', 'LIKE', 'ESCAPE', 'ORDER', 'BY', 'GROUP', 'LIMIT', 'UNION', 'ALL', 'DESC', 'ASC', 'IN', 'DISTINCT'];
+            'CAST', 'MAX', 'LIKE', 'ESCAPE', 'ORDER', 'BY', 'GROUP', 'LIMIT', 'UNION', 'ALL', 'DESC', 'ASC', 'IN', 'DISTINCT',
+            'CASE', 'WHEN', 'THEN', 'ELSE', 'END'];
         foreach ($identifiers[0] as $identifier) {
             if (!in_array(strtoupper($identifier), $keywords, true)) {
                 throw new LogicException('Identificador sin calificar fuera de la lista blanca: ' . $identifier);
@@ -225,6 +226,16 @@ try {
     [$sql, $params] = end($model->calls);
     eligibilitySql($sql);
     check(str_contains($sql, 'p.id_proveedor = CAST(? AS UNSIGNED)') && $params === [1, $id], 'ID unsigned parametrizado.');
+    $model->rows = [$item + ['elegible' => 1], $second + ['elegible' => 0]];
+    check($model->identities([$id, $second['id'], $id], 2) === $model->rows, 'Identidades actuales incluyen inelegibles.');
+    [$sql, $params] = end($model->calls);
+    eligibilitySql($sql);
+    check(str_contains($sql, 'CASE WHEN') && str_contains($sql, 'END AS elegible')
+        && str_contains($sql, 'FROM prv_cat_proveedores p WHERE p.id_proveedor IN (CAST(? AS UNSIGNED), CAST(? AS UNSIGNED))')
+        && $params === [2, $id, $second['id']], 'Identidad por ID sin filtrar al inelegible, con predicado compartido.');
+    $count = count($model->calls);
+    check($model->identities([], 1) === [] && count($model->calls) === $count, 'Sin seleccionados no consulta el maestro.');
+    $model->rows = [$item, $second];
     foreach (['Pendiente onboarding', 'Inactivo', 'Baja', 'Sin planta'] as $reason) {
         $model->row = false;
         check($model->findEligible($id, 1) === false, 'Sin identidad elegible: ' . $reason);

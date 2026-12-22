@@ -351,6 +351,9 @@ class Srv_evidenciasService
         if (!$activity || ($activity['tipo_ejecutor'] ?? 'tecnico') !== 'proveedor') {
             $this->invalid(['idactividad' => 'Selecciona una actividad vigente de proveedor de esta OT.']);
         }
+        if (!isset($activity['idproveedor_mrp'])) {
+            $this->invalid(['idproveedor_mrp' => 'Selecciona el proveedor antes de cargar la cotización']);
+        }
         $pending = $activity['origen'] === 'original'
             ? in_array($order['estatus'], [Srv_estatusEnum::INSPECCIONADA->value, Srv_estatusEnum::POR_AUTORIZAR->value], true)
             : $activity['estatus_autorizacion'] === 'pendiente';

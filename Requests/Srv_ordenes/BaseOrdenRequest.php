@@ -104,7 +104,7 @@ abstract class BaseOrdenRequest extends \Requests
         return $rows;
     }
 
-    protected function estimate(array $row, string $path, bool $material = false): void
+    protected function estimate(array $row, string $path, bool $material = false, bool $requireProvider = false): void
     {
         $catalogMaterial = $material && isset($row['idinsumo']);
         $this->text($row, 'descripcion', $path . '.descripcion', !$catalogMaterial);
@@ -120,12 +120,15 @@ abstract class BaseOrdenRequest extends \Requests
                 $this->addError($path . '.tipo_ejecutor', 'Selecciona técnico o proveedor.');
             }
             if ($provider) {
-                $this->integer($row['idproveedor'] ?? null, $path . '.idproveedor');
+                if (($requireProvider || isset($row['idproveedor_mrp']))
+                    && \Srv_proveedorMrpModel::normalizeId($row['idproveedor_mrp'] ?? null) === null) {
+                    $this->addError($path . '.idproveedor_mrp', 'Selecciona un proveedor válido.');
+                }
                 if (isset($row['horas_estimadas']) && (!is_numeric($row['horas_estimadas']) || (float)$row['horas_estimadas'] !== 0.0)) {
                     $this->addError($path . '.horas_estimadas', 'El proveedor no registra horas.');
                 }
-            } elseif (isset($row['idproveedor'])) {
-                $this->addError($path . '.idproveedor', 'Una actividad interna no tiene proveedor.');
+            } elseif (isset($row['idproveedor_mrp'])) {
+                $this->addError($path . '.idproveedor_mrp', 'Una actividad interna no tiene proveedor.');
             }
         }
         foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado']) as $key) {

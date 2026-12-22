@@ -10,7 +10,7 @@ class Srv_alcanceModel extends Mysql
         'fecha_inicio', 'fecha_fin', 'horas_reales', 'costo_real', 'observaciones',
         'estatus_autorizacion', 'resuelto_por', 'fecha_resolucion', 'estado',
         'tarifa_hora', 'idhistorial_tarifa', 'tarifa_asignada_at',
-        'tipo_ejecutor', 'idproveedor', 'proveedor_razon_social', 'proveedor_rfc',
+        'tipo_ejecutor', 'idproveedor_mrp', 'proveedor_razon_social', 'proveedor_rfc',
     ];
     private const MATERIAL_FIELDS = [
         'idactividad', 'idinsumo', 'descripcion', 'unidad', 'cantidad_estimada', 'cantidad_consumida',

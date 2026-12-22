@@ -29,7 +29,7 @@ class Srv_ordenesService
         ?Srv_camposService $camposService = null,
         ?Srv_agendaModel $agendaModel = null,
         ?Srv_tramoModel $tramoModel = null,
-        private ?Srv_proveedorModel $proveedorModel = null
+        private ?Srv_proveedorMrpModel $proveedorModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -71,8 +71,6 @@ class Srv_ordenesService
                 'tipos_servicio' => $this->catalogosService->typeOptions(),
                 'estatus' => array_map(static fn($e): array =>
                     ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_estatusEnum::cases()),
-                'proveedores' => $this->pages(fn(int $offset): array =>
-                    ($this->proveedorModel ??= new Srv_proveedorModel())->activeOptions(500, $offset)),
                 'usuarios' => array_map(static fn(array $u): array =>
                     ['idusuario' => (int)$u['idusuario'], 'nombre' => $u['nombre']], $users),
             ];
@@ -230,7 +228,7 @@ class Srv_ordenesService
             $config = $this->camposService->configOf($order);
             foreach ($payload['actividades'] as $index => $activity) {
                 $this->validateEstimate($activity, false);
-                $executor = Srv_proveedoresService::executorFields($activity, $this->proveedorModel);
+                $executor = Srv_proveedorMrpService::executorFields($activity, (int)$order['plantaid'], false, $this->proveedorModel);
                 $priorId = (int)($activity['idactividad'] ?? 0);
                 if ($priorId && (!isset($previous[$priorId]) || isset($referenced[$priorId]))) {
                     $this->invalid(['idactividad' => 'La versión anterior debe ser una actividad original única de esta OT.']);
@@ -242,7 +240,8 @@ class Srv_ordenesService
                 $this->persisted($id);
                 if ($priorId && $executor['tipo_ejecutor'] === 'proveedor'
                     && ($previous[$priorId]['tipo_ejecutor'] ?? 'tecnico') === 'proveedor'
-                    && (int)$previous[$priorId]['idproveedor'] === $executor['idproveedor']) {
+                    && $executor['idproveedor_mrp'] !== null
+                    && (string)($previous[$priorId]['idproveedor_mrp'] ?? '') === $executor['idproveedor_mrp']) {
                     foreach ($this->pages(fn(int $offset): array => $this->evidenciaModel->list($idorden,
                         ['idactividad' => $priorId, 'limit' => 500, 'offset' => $offset])) as $document) {
                         if (in_array($document['tipo_documento'] ?? null, ['cotizacion', 'factura'], true)
@@ -448,8 +447,17 @@ class Srv_ordenesService
             $values[(int)$value['idactividad']][] = $this->numbers(
                 $this->fields($value, 'clave etiqueta tipo_dato valor idopcion'), ['idopcion']);
         }
+        $pendingProviderIds = [];
         foreach ($activities as $activity) {
-            $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion tipo_ejecutor idproveedor proveedor_razon_social proveedor_rfc');
+            if (($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor' && isset($activity['idproveedor_mrp'])
+                && !$this->providerFrozen($activity)) {
+                $pendingProviderIds[] = (string)$activity['idproveedor_mrp'];
+            }
+        }
+        $providers = $pendingProviderIds === [] ? [] : array_column(
+            ($this->proveedorModel ??= new Srv_proveedorMrpModel())->identities($pendingProviderIds, (int)$order['plantaid']), null, 'id');
+        foreach ($activities as $activity) {
+            $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion tipo_ejecutor idproveedor_mrp proveedor_razon_social proveedor_rfc');
             $item = $this->numbers($item, ['idactividad', 'tecnicoid'], ['horas_estimadas', 'costo_estimado', 'horas_reales', 'costo_real']);
             $item['tipo_ejecutor'] ??= 'tecnico';
             if (!$canReadCosts || ($item['tipo_ejecutor'] === 'tecnico' && isset($activity['tarifa_hora']) && !$canReadRates)) {
@@ -460,7 +468,14 @@ class Srv_ordenesService
                 $item['idhistorial_tarifa'] = isset($activity['idhistorial_tarifa']) ? (int)$activity['idhistorial_tarifa'] : null;
                 $item['tarifa_asignada_at'] = $activity['tarifa_asignada_at'] ?? null;
             }
-            $item['idproveedor'] = isset($item['idproveedor']) ? (int)$item['idproveedor'] : null;
+            $item['idproveedor_mrp'] = isset($item['idproveedor_mrp']) ? (string)$item['idproveedor_mrp'] : null;
+            $item['proveedor_elegible'] = null;
+            if ($item['tipo_ejecutor'] === 'proveedor' && !$this->providerFrozen($activity)) {
+                $provider = $providers[$item['idproveedor_mrp']] ?? [];
+                $item['proveedor_razon_social'] = $provider['razon_social'] ?? null;
+                $item['proveedor_rfc'] = $provider['rfc'] ?? null;
+                $item['proveedor_elegible'] = (int)($provider['elegible'] ?? 0) === 1;
+            }
             $item['campos'] = $values[(int)$activity['idactividad']] ?? [];
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
             $data['actividades'][] = $item;
@@ -645,6 +660,11 @@ class Srv_ordenesService
         if (!$date || $date->format($format) !== $value) {
             $this->invalid([$field => 'Fecha no válida.']);
         }
+    }
+
+    private function providerFrozen(array $activity): bool
+    {
+        return isset($activity['proveedor_razon_social'], $activity['proveedor_rfc']);
     }
 
     private function executable(array $activity): bool

@@ -72,6 +72,21 @@ class Srv_proveedorMrpModel extends Mysql
             AND p.id_proveedor = CAST(? AS UNSIGNED) LIMIT 1', [$plantId, $id]);
     }
 
+    /** Identidad actual de proveedores seleccionados, incluso si perdieron elegibilidad. */
+    public function identities(array $ids, int $plantId): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map([self::class, 'normalizeId'], $ids))));
+        $rows = [];
+        foreach (array_chunk($ids, 500) as $batch) {
+            $placeholders = implode(', ', array_fill(0, count($batch), 'CAST(? AS UNSIGNED)'));
+            $rows = array_merge($rows, $this->select_all('SELECT ' . self::FIELDS . ',
+                CASE WHEN ' . $this->eligibleQuery() . ' THEN 1 ELSE 0 END AS elegible
+                FROM prv_cat_proveedores p WHERE p.id_proveedor IN (' . $placeholders . ')',
+                [$plantId, ...$batch]));
+        }
+        return $rows;
+    }
+
     public function detail(string $id, int $plantId): array|false
     {
         if (self::normalizeId($id) === null) {

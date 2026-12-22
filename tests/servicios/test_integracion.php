@@ -83,10 +83,10 @@ class Srv_vinService
     public function lookup(string $vin): ?array { return ['vin' => $vin, 'marca' => null, 'modelo' => 'Demo', 'anio' => null, 'color' => null]; }
 }
 
-foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel', 'Srv_proveedorModel', 'Srv_tramoModel'] as $model) {
+foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel', 'Srv_proveedorMrpModel', 'Srv_tramoModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedoresService'] as $file) {
+foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedorMrpService'] as $file) {
     require_once $project . '/Services/' . $file . '.php';
 }
 foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest', 'StoreExecutionRequest', 'UploadEvidenceRequest', 'ChangeStatusRequest', 'SupplySearchRequest'] as $file) {
@@ -160,10 +160,10 @@ class AgendaFake extends Srv_agendaModel
     { $this->pdo->t['programacion'][$id]['estado'] = 1; return true; }
     public function logAudit(int $resourceId, AuditAction $action, ?string $comment = '', ?int $userId = null): bool { return true; }
 }
-class ProveedorScopeFake extends Srv_proveedorModel
+class ProveedorScopeFake extends Srv_proveedorMrpModel
 {
     use EnMemoria;
-    public function activeOptions(int $limit = 500, int $offset = 0): array { return []; }
+    public function identities(array $ids, int $plantId): array { return []; }
 }
 class AlcanceFake extends Srv_alcanceModel
 {
@@ -508,6 +508,18 @@ try {
     verify(Mysql::$lastParams === ['%a!%!_!!%', '%a!%!_!!%'] && str_contains($supplySql, "ESCAPE '!'")
         && str_contains($supplySql, 's.estado = 2') && str_contains($supplySql, 'LIMIT 20')
         && str_contains($supplySql, 'u.clave AS unidad') && !str_contains($supplySql, 'existencias'), 'SQL de insumos activos, escape literal, unidad base y límite');
+
+    $activityModel = new Srv_alcanceModel();
+    $providerId = '18446744073709551615';
+    $activityModel->insertActivity(1, ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => $providerId], 7);
+    verify(str_contains(end(Mysql::$queries), '(tipo_ejecutor, idproveedor_mrp, idorden, created_by)')
+        && Mysql::$lastParams === ['proveedor', $providerId, 1, 7], 'SQL persiste el ID unsigned como texto en la columna MRP.');
+    $activityModel->insertActivity(1, ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => null], 7);
+    verify(str_contains(end(Mysql::$queries), 'idproveedor_mrp') && Mysql::$lastParams === ['proveedor', null, 1, 7],
+        'SQL conserva nulo para proveedor pendiente.');
+    $activityModel->updateActivity(1, 2, ['proveedor_razon_social' => 'Ficticio', 'proveedor_rfc' => 'XAXX010101000'], 7);
+    verify(str_contains(end(Mysql::$queries), 'proveedor_razon_social = ?, proveedor_rfc = ?')
+        && Mysql::$lastParams === ['Ficticio', 'XAXX010101000', 7, 1, 2], 'SQL congela identidad sin cambiar referencia del proveedor.');
 
     echo "OK: integración de catálogos con la OT, {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {
