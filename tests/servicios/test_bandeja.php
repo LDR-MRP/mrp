@@ -80,8 +80,8 @@ class Srv_camposService { public function configOf(array $o): array { return ['c
 foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_agendaModel', 'Srv_tramoModel', 'Srv_bandejaModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_relojService', 'Srv_tallerService', 'Srv_costosService', 'Srv_tiemposService', 'Srv_tramosService', 'Srv_bandejaService',
-    'Srv_flujoService', 'Srv_ordenesService'] as $service) {
+foreach (['Srv_tarifasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_costosService', 'Srv_tiemposService', 'Srv_tramosService', 'Srv_bandejaService',
+    'Srv_flujoService', 'Srv_ordenesService', 'Srv_agendaService'] as $service) {
     require_once $project . '/Services/' . $service . '.php';
 }
 require_once $project . '/Requests/Srv_ordenes/BaseOrdenRequest.php';
@@ -113,6 +113,16 @@ trait EnMemoria
     { if (!$this->pdo->inTransaction()) { throw new LogicException('Escritura o bloqueo fuera de transacción.'); } }
     private function duplicate(): never { $e = new PDOException('Duplicado'); $e->errorInfo = ['23000', 1062, '']; throw $e; }
 }
+class RateFake extends Srv_tarifasService
+{
+    public function __construct(private PDO $pdo) {}
+    public function lockActiveRate(int $technician): array
+    {
+        if (!$this->pdo->inTransaction()) { throw new LogicException('Tarifa fuera de transacción.'); }
+        if ($technician === 31) { throw new Exception('El técnico no tiene salario activo configurado.', 422); }
+        return ['tarifa_hora' => $technician === 21 ? '10.1250' : '20.1250', 'idhistorial_tarifa' => $technician];
+    }
+}
 class OrdenFake extends Srv_ordenModel
 {
     use EnMemoria;
@@ -129,6 +139,8 @@ class AlcanceFake extends Srv_alcanceModel
 {
     use EnMemoria;
     public function getTableName(): string { return 'srv_tra_actividades'; }
+    public function getActivity(int $orderId, int $activityId): array|false
+    { return $this->pdo->t['actividades'][$activityId] ?? false; }
     public function getActivities(int $orderId, int $limit = 100, int $offset = 0): array
     { return array_values(array_map(fn(array $a): array => $a + ['tecnico' => null], array_filter($this->pdo->t['actividades'], fn(array $a): bool => $a['idorden'] === $orderId))); }
     public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array { return []; }
@@ -148,6 +160,8 @@ class AgendaFake extends Srv_agendaModel
         return array_values(array_map(fn(array $p): array => $p + ['terminada' => '0', 'tecnico' => 'T', 'lugar' => null],
             array_filter($this->pdo->t['programacion'], fn(array $p): bool => $p['idorden'] === $orderId)));
     }
+    public function archive(int $id, string $reason, string $now, int $userId): bool
+    { $this->pdo->t['programacion'][$id]['estado'] = 1; return true; }
     public function lockPlant(int $plantId, int $seconds): bool { return true; }
     public function unlockPlant(int $plantId): void {}
 }
@@ -260,7 +274,7 @@ try {
     $bandeja = new Srv_bandejaService(new BandejaFake($pdo), $tramoModel, $ordenModel, $tiempos, $policy, $clock);
     $tramos = new Srv_tramosService($tramoModel, $agendaModel, $ordenModel, $policy, $clock, $tiempos);
     $flujo = new Srv_flujoService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy,
-        new Srv_costosService(), new Srv_camposService(), $agendaModel, $tramoModel, $clock);
+        new Srv_costosService(), new Srv_camposService(), $agendaModel, $tramoModel, $clock, new RateFake($pdo));
     $ordenes = new Srv_ordenesService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy, new Srv_costosService(),
         new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel);
 
@@ -447,6 +461,30 @@ try {
     $expect($flujo->start($o4, $coord, ['asignaciones' => [['idactividad' => $e2, 'tecnicoid' => 21]]]), 200, 'Usa el técnico programado');
     verify($pdo->t['actividades'][$e1]['tecnicoid'] === 22, 'No tomó el técnico de la agenda.');
 
+    foreach (['cancel', 'reject'] as $action) {
+        $pending = $order('por_autorizar');
+        $pendingActivity = $activity($pending);
+        $reservation = $plan($pending, $pendingActivity, 21, '2026-12-23 08:00:00', '2026-12-23 09:00:00');
+        $expect($flujo->$action($pending, $coord, ['comentario' => 'Cliente cancela la autorización']), 200, 'Liberación de programación');
+        verify($pdo->t['programacion'][$reservation]['estado'] === 1, 'Reserva liberada tras ' . $action);
+    }
+    verify($pdo->t['actividades'][$e2]['tarifa_hora'] === '10.1250'
+        && $pdo->t['actividades'][$e2]['idhistorial_tarifa'] === 21
+        && $pdo->t['actividades'][$e2]['costo_estimado'] === '10.00', 'Congelación al iniciar conserva estimado');
+    $missingOrder = $order('autorizada');
+    $missingActivity = $activity($missingOrder, null);
+    $fail($flujo->start($missingOrder, $coord, ['asignaciones' => [['idactividad' => $missingActivity, 'tecnicoid' => 31]]]), 422,
+        'Inicio sin salario', $pdo->t);
+
+    $measuredOrder = $order('en_proceso');
+    $measuredActivity = $activity($measuredOrder, 21, ['tarifa_hora' => '10.1250']);
+    $clock->hora = '2026-12-24 08:00:00';
+    $started = $expect($bandeja->start($measuredActivity, $ana), 200, 'Inicio con tarifa');
+    $clock->hora = '2026-12-24 09:00:00';
+    $finished = $expect($bandeja->finish($measuredActivity, [], $ana), 200, 'Fin con tarifa');
+    verify($pdo->t['actividades'][$measuredActivity]['costo_real'] === '10.13', 'Costo real de los tramos');
+    verify(!str_contains(json_encode([$started, $finished]), 'tarifa_hora') && !str_contains(json_encode([$started, $finished]), 'salario_neto'), 'Bandeja no expone salario ni tarifa');
+
     // --- Ejecución: lo medido no se captura a mano ---
     $execute = fn(array $data): ServiceResponse => $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $a1] + $data], 'materiales' => []], $coord);
     $same = ['fecha_inicio' => '2026-12-17 08:00:00', 'fecha_fin' => '2026-12-18 08:00:00', 'horas_reales' => '2.00'];
@@ -457,8 +495,22 @@ try {
     $expect($execute($same + ['costo_real' => 350]), 200, 'Capturar el costo reenviando los mismos tiempos');
     $expect($execute(['costo_real' => 400]), 200, 'Capturar solo el costo');
     verify($pdo->t['actividades'][$a1]['costo_real'] === 400 && $pdo->t['actividades'][$a1]['horas_reales'] === 2.0, 'Costo manual con horas medidas.');
+    $rated = $activity($o1, 21, ['tarifa_hora' => '10.1250', 'idhistorial_tarifa' => 21]);
+    $expect($ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $rated, 'fecha_inicio' => '2026-12-17 08:00:00',
+        'fecha_fin' => '2026-12-17 09:00:00', 'horas_reales' => '1.00', 'costo_real' => 999]], 'materiales' => []], $coord), 200, 'Costo automático');
+    verify($pdo->t['actividades'][$rated]['costo_real'] === '10.13', 'Half-up y costo calculado');
     $manual = $activity($o1);
-    $response = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual, 'horas_reales' => 3] + $same], 'materiales' => []], $coord);
+    $before = $pdo->t;
+    $missingStart = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
+        'fecha_fin' => $same['fecha_fin'], 'horas_reales' => 3]], 'materiales' => []], $coord);
+    verify(isset($fail($missingStart, 422, 'Técnico termina sin fecha de inicio', $before)->fecha_inicio),
+        'El error debe señalar la fecha de inicio.');
+    verify($pdo->t['actividades'][$manual]['fecha_inicio'] === null && $pdo->t['actividades'][$manual]['fecha_fin'] === null,
+        'No se guardó el fin de una actividad sin inicio.');
+    $expect($ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
+        'fecha_inicio' => $same['fecha_inicio']]], 'materiales' => []], $coord), 200, 'Registrar inicio técnico');
+    $response = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual, 'horas_reales' => 3,
+        'fecha_fin' => $same['fecha_fin']]], 'materiales' => []], $coord);
     $expect($response, 200, 'Sin tramos: captura manual como hoy');
     verify($pdo->t['actividades'][$manual]['horas_reales'] === 3, 'Horas capturadas a mano.');
     $pdo->t['actividades'][$manual]['fecha_fin'] = null;
@@ -523,12 +575,15 @@ try {
     $plan($o5, $running, 21, '2026-12-30 08:00:00', '2026-12-30 10:00:00');
     $expect($bandeja->start($running, $ana), 200, 'Iniciar antes de su fecha');
     $at('12:30', '2026-12-17');
+    $pdo->t['actividades'][$late]['tarifa_hora'] = '100.0000';
+    $pdo->t['actividades'][$late]['salario_neto'] = '9600.00';
     $groups = $expect($bandeja->index($ana), 200, 'Bandeja');
     $ids = array_map(fn(array $rows): array => array_column($rows, 'idactividad'), $groups);
     verify($ids === ['hoy' => [$late, $today, $running], 'proximas' => [$tomorrow], 'sin_fecha' => [$none]], 'Grupos de la bandeja: ' . json_encode($ids));
     verify(array_column($groups['hoy'], 'atrasada') === [true, false, false] && $groups['hoy'][2]['horas_hombre'] === 0.5, 'Atraso o tiempo corriendo.');
     verify($groups['proximas'][0]['acciones'] === [] && $groups['sin_fecha'][0]['acciones'] === ['iniciar'], 'Acciones según el estatus de la OT.');
     verify(!preg_match('/costo|total_|precio/', json_encode($groups)), 'La bandeja expone costos.');
+    verify(!preg_match('/"(salario_neto|tarifa_hora)"\s*:/', json_encode($groups)), 'La bandeja expone salarios o tarifas.');
     verify(count($expect($bandeja->index($beto), 200, 'Bandeja de otro técnico')['sin_fecha']) === 1, 'Cada técnico ve lo suyo.');
     $expect($bandeja->index($lector), 200, 'Bandeja de solo lectura');
     $expect($bandeja->index($nadie), 403, 'Bandeja sin permiso');

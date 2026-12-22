@@ -35,7 +35,7 @@ class Srv_bandejaModel extends Mysql
              LEFT JOIN srv_tra_programacion p ON p.actividad_vigente = a.idactividad AND p.ciclo = o.ciclo
              LEFT JOIN srv_cat_lugares l ON l.idlugar = p.idlugar
              LEFT JOIN srv_tra_tramos t ON t.actividad_abierta = a.idactividad
-             WHERE a.tecnicoid = ? AND a.estado != 0
+             WHERE a.tecnicoid = ? AND a.estado != 0 AND a.tipo_ejecutor = 'tecnico'
                AND (a.origen = 'original' OR a.estatus_autorizacion = 'autorizada'){$filter}
              ORDER BY p.inicio IS NULL, p.inicio, a.idactividad LIMIT 500",
             [Srv_accionEnum::RECHAZAR_CALIDAD->value, ...$statuses, $technicianId, $technicianId,

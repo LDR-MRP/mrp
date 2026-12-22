@@ -8,6 +8,80 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-20 18:19 (America/Mexico_City) · B frontend · MVP4 bloque 4b
+- OT: selector de ejecutor, cotización y factura por ID vigente, alertas y ejecución externa sin horas; lectura con identidad del ejecutor y evidencias vinculadas.
+- Alcance: revisión del payload confirma idactividad existente, tipo_ejecutor explícito e idproveedor (null para técnico); proveedor con horas cero. Inicio asigna solo técnicos.
+- Costos desglosados y restringidos en KPI, tarjeta y cierre; tarifa solo si la respuesta la incluye. Restaurados adicionales y acciones de autorización/rechazo, con D68 (D66/D67 existentes).
+- Modificados show.js, show.php, partials modales, tab_alcance y tab_cierre; README, guía visual y guion manual actualizados. Materiales generales conservan D41.
+- Verificación: lint de cuatro PHP en mrp-app, node --check y git diff --check correctos. Pendiente validar flujo manual en navegador; sin E2E.
+
+## 2026-12-20 18:08 (America/Mexico_City) · B frontend · Ajuste MVP4 bloque 4a
+- Catálogos: pestañas Tipos de servicio y Proveedores externos, restauradas por hash; contenido de tipos de servicio conservado.
+- Proveedores: lista de tipos con estado y conteo activo, detalle con búsqueda por razón social o RFC y alta con tipo seleccionado.
+- Modificados Views/Srv_catalogos/index.php, servicios/catalogos/index.js y guia-visual.md; modales y API reutilizados.
+- Verificación: node --check, php -l en mrp-app y git diff --check correctos. Pendiente validación manual.
+
+## 2026-12-20 17:54 (America/Mexico_City) · B frontend · MVP4 bloque 4a
+- Catálogos: tablas y modales de tipos de proveedor y proveedores; RFC en mayúsculas, permisos y mensajes 409/422.
+- Tarifas: controlador con bloqueo 403 sin r, vista y JS de técnicos, historial y periodos con vista previa y confirmación; aviso de tarifa congelada.
+- Actualizadas guía visual y pruebas manuales 4a. Reutilizados estilos existentes.
+- Lint de cuatro PHP en mrp-app, node --check de dos JS y git diff --check correctos. Sin E2E ni navegador.
+- Menú: inserción aprobada en nav_admin.php antes de Agenda del taller; lint correcto. MODS se genera dinámicamente en footer_admin.php y sys_core.js resuelve el permiso sin registro adicional. Pendiente regenerar autoload y validar manualmente.
+
+## 2026-12-20 17:31 (America/Mexico_City) · A · Revisión 3c
+- Costos manuales de técnicos sin tarifa congelada, incluidos históricos, visibles con SRV_ORDENES r. Solo importes de actividades con tarifa no nula (también cero) requieren SRV_TARIFAS r.
+- Srv_costosService acumula importes con BCMath a dos decimales. Materiales: productos y acumulación a siete, half-up a dos al final; conserva números JSON. Regresiones de precisión y visibilidad actualizadas.
+- Suites afectadas mrp-app: costos 6, tarifas 81, integración 165, agenda 470, bandeja 300, ejecución externa 104; cero fallos. Lint de cuatro PHP y git diff --check correctos. E2E sin ejecutar.
+
+## 2026-12-20 17:24 (America/Mexico_City) · A · MVP4 bloque 3c: costos y visibilidad
+- Srv_costosService separa mano_obra, servicios_externos y materiales en estimado/real; conserva total, criterio de adicionales y captura histórica.
+- Srv_ordenesService calcula agregados con datos originales, protege costos internos por actividad y metadatos de tarifa con SRV_TARIFAS r; Srv_flujoService y escrituras de OT devuelven importes nulos cuando falta SRV_ORDENES r, preservando permisos de operación.
+- Pruebas de tarifas con config_servicio v1/v2, permisos, totales no afectados por ocultamiento, escritura sin lectura; agenda/bandeja con filas sensibles y ejecución externa verificadas. Contrato API actualizado.
+- mrp-app: lint 8 PHP; diez suites (enums 241, costos 5, catálogos 336, evidencias 145, integración 165, agenda 470, bandeja 300, proveedores 18, tarifas 77, ejecución externa 104), 1,861 comprobaciones/casos, cero fallos. Regresión de arranque de tarifas correcta.
+- Git diff --check correcto. E2E sin modificar ni ejecutar por decisión de Cristian; validación funcional al terminar MVP4. Pendiente: revisión, commit y pantallas 4.
+
+## 2026-12-20 17:14 (America/Mexico_City) · A · Revisión 3b
+- La validación contextual de ejecución exige inicio guardado o enviado; 422 al terminar sin inicio. La captura exclusiva de factura en Calidad/Liberada no exige reenviar fechas. Se rechaza inicio nulo explícito.
+- E2E exige SRV_E2E=1, host mrp-db y base db_mrp. Sin hostname fijo. Ejecución: `docker exec -e SRV_E2E=1 mrp-app php tests/servicios/test_e2e_mvp4.php`.
+- Suites afectadas en mrp-app: bandeja 299, ejecución externa 99, integración 165, cero fallos. E2E 11 escenarios y rollback en 25 tablas (7,479 registros antes/después); sin variable aborta. Lint de 5 PHP y git diff --check correctos.
+- El borrado físico solo revierte archivos recién escritos en la operación fallida; versionar alcance conserva los archivos compartidos. Pendiente: revisión y commit, después 3c.
+
+## 2026-12-20 17:04 (America/Mexico_City) · A · MVP4 bloque 3b: ejecución externa
+- Alcance, adicionales, autorización y ejecución con proveedor activo, cotización/factura, identidad congelada, inicio/fin sin horas, reproceso con adicional autorizado; agenda, bandeja y tramos excluyen proveedor.
+- Documentos externos con idactividad, tipo_documento y auditoría; al versionar con el mismo proveedor se conserva archivo privado mediante vínculos históricos/nuevos. Factura tardía en Calidad/Liberada con permiso w y sin transición.
+- Actualizados contrato-api, contrato-taller, estados y guion. Ajustados dobles de integración sin reducir sus 165 comprobaciones; nueva suite de ejecución externa (98).
+- Verificación mrp-app: lint 19 PHP, diez suites (enums 241, costos 3, catálogos 336, evidencias 145, integración 165, agenda 462, bandeja 292, proveedores 18, tarifas 37, ejecución externa 98), 1,797 comprobaciones/casos, cero fallos.
+- E2E 3a+3b: 11 escenarios de servicios reales, archivos ficticios en directorio temporal eliminado, auditoría real de factura; rollback y conteos idénticos en 25 tablas (7,479 registros antes/después). Git diff --check correcto.
+- Pendiente: revisión y commit de Cristian, 3c (tres renglones y visibilidad de costos internos) y pantallas 4. Sin rutas nuevas, migraciones, infraestructura ni modificación de config_servicio.
+
+## 2026-12-20 16:15 (America/Mexico_City) · A · MVP4 bloque 3a: asignación y tarifas
+- Srv_tarifasService, Srv_agendaService, Srv_flujoService, Srv_ordenesService, Srv_tiemposService, Srv_tallerService; modelos Srv_agenda y Srv_alcance: congelamiento transaccional, estimado previo, costo real automático, captura manual histórica, 422 sin salario y 409 con trabajo.
+- Agenda en por_autorizar con empalmes; cancelación, rechazo y nueva versión de alcance liberan reservas con historial y auditoría. Reasignación posterior a autorizar conserva estimado.
+- Ampliadas pruebas agenda, bandeja, integración y tarifas; README D66-D67, contrato-api, contrato-taller, estados y guion de pruebas actualizados.
+- Verificación mrp-app: lint 12 PHP, nueve suites (enums 241, costos 3, catálogos 336, evidencias 145, integración 165, agenda 462, bandeja 292, proveedores 18, tarifas 37), 1,699 comprobaciones/casos, cero fallos.
+- Arranque local real: 2 respuestas 200, 8 respuestas 403, asignación sin salario 422 con bloqueo real y consulta de columnas congeladas, transacción revertida. Consultas limitadas, sin datos expuestos. Git diff --check correcto.
+- Pendiente: validación de Cristian en navegador y commit; bloque 3b proveedor/evidencias, 3c costos/visibilidad. Sin cambios de pantallas, rutas, config_servicio, infraestructura ni migraciones.
+
+## 2026-12-20 15:04 (America/Mexico_City) · A · MVP4 bloque 2, regresión de arranque
+- CLI reprodujo 500 en periods e index: SRV_TARIFAS ausente en configuración local; el permiso 81/213 existía. Cristian corrigió la constante local y confirmó ambos 200 en navegador.
+- Ampliado test_tarifas.php: proceso separado con arranque local real, validación de constante y módulo, SQL del modelo acotado con LIMIT 1, caché de permisos reales consultados por módulo; dos endpoints 200 y ocho 403 con rol de usuario activo sin permiso, sin exponer datos.
+- Lint correcto, nueve suites en mrp-app, 1,657 comprobaciones en memoria y diez respuestas de regresión local, cero fallos. Git diff --check correcto.
+- Diagnóstico mediante CLI sin archivo temporal, sin cambios en código productivo, Config, Logs ni BD. Pendiente: bloque 3.
+
+## 2026-12-20 12:25 (America/Mexico_City) · A · MVP4 bloque 2 (proveedores y tarifas)
+- Creados srv_009_modulo_tarifas.sql y srv_009_rollback_local.sql; Cristian confirmó dos ejecuciones exitosas y SRV_TARIFAS = 213, r/w/u/d rol 81.
+- Proveedores: Srv_proveedorModel, Srv_proveedoresService, ProveedorRequest, TipoRequest y EstadoRequest reutilizados; RFC normal único salvo genéricos, bloqueo GET_LOCK 5 s y baja lógica.
+- Tarifas: Srv_tarifaModel, Srv_tarifasService, Requests/Srv_tarifas y Srv_tarifasController; BCMath half-up, historial y auditoría transaccionales, vista previa, recálculo, baja/reactivación y método lockActiveRate para bloque 3.
+- Routes/api.php: 21 inserciones aprobadas, 18 endpoints con AuthMiddleware; sin ruta genérica de catálogos. Contratos, habilitación y README D65 actualizados.
+- Verificación mrp-app: lint de 12 PHP, enums 241, costos 3, catálogos 336, evidencias 145, integración 164, agenda 440, bandeja 273, proveedores 18, tarifas 37; todas sin fallos. Git diff --check correcto. Pruebas con dobles, sin BD/HTTP real.
+- Pendiente: Cristian realiza autoload si hace falta; prueba de API y concurrencia con MySQL real en entorno local, bloque 3. Las migraciones SQL están ignoradas por Git; no se agregó nada al índice.
+
+## 2026-12-19 21:19 (America/Mexico_City) · A · MVP4 bloque 1 (diseño y migración srv_008)
+- Creados srv_008_proveedores_tarifas.sql y srv_008_rollback_local.sql (solo local). Cinco tablas nuevas, actividades y evidencias ampliadas; semillas por periodo e idempotencia por estructura.
+- README: D45–D48 y D52–D64, precisión, RFC genéricos, versionado de evidencia, permisos, tarifas, costos y planificación de bloques 2–4.
+- Rollback protegido ante datos MVP4; migración sin ejecución. Verificación estática y git diff --check.
+- Pendiente: Cristian ejecuta migración con respaldo; bloque 2 incluye srv_009_modulo_tarifas.sql y constante SRV_TARIFAS en Config, que define Cristian.
+
 ## 2026-12-18 10:14 (America/Mexico_City) · B · Bloque 7, ajuste D44 y cierre de D43 (Costos)
 - D44, solo textos visibles: KPI y pestaña "Tiempos por validar", enlace "Validar en la agenda", Revisión y motivo por omisión "Por validar" (`show.php`, `Srv_agenda/index.php`, `ordenes/show.js`, `agenda/index.js`). Sin cambios en `por_revisar`, ids, API, enums ni `SRV_TRAMO_MAX_HORAS`; la bandeja no tenía textos de revisión.
 - D43: tabla `.srv-costos` en `--srv-fs-sm` (13px); a 1366px vuelve a verse como antes del ajuste.

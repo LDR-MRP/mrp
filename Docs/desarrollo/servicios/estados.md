@@ -24,16 +24,16 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | `abrir` | (nueva) | `registrada` | w | VIN de 17 caracteres que existe en el WMS; `tipo_servicio` disponible en el catálogo (con los dos checklists). Congela `config_servicio`, versión 2 con `checklist_inicial` | CREATED |
 | `inspeccionar` | `registrada` | `inspeccionada` | w | Checklist de inspección inicial (versión 2: el congelado; versión 1: los 9 puntos) completo en los reactivos obligatorios; al menos 1 foto en total; de 1 a 3 fotos en cada reactivo `con_observacion` | UPDATED |
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0 | UPDATED |
-| `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional | APPROVED |
+| `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional; cotización vigente y proveedor activo para cada actividad externa. Congela razón social y RFC | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
-| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original con técnico asignado. Si está programada, el técnico es el de la agenda: enviar otro da 422 | UPDATED |
+| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original interna con técnico asignado; las externas conservan su proveedor autorizado. Si está programada, el técnico es el de la agenda: enviar otro da 422. Nueva asignación sin salario activo: 422; reasignación con trabajo: 409 | UPDATED |
 | `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
-| `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
+| `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Externo: cotización vigente y proveedor activo, congela identidad. Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
-| `enviar_calidad` | `en_proceso` | `en_calidad` | w | Toda actividad original o adicional autorizada tiene `fecha_fin` y `horas_reales`; ningún adicional pendiente; ningún tramo de tiempo abierto (409) | UPDATED |
+| `enviar_calidad` | `en_proceso` | `en_calidad` | w | Actividades autorizadas: técnicas con `fecha_fin` y `horas_reales`; externas con inicio y fin, sin exigir factura. Ningún adicional pendiente ni tramo abierto (409) | UPDATED |
 | `aprobar_calidad` | `en_calidad` | `liberada` | u | Checklist congelado en la OT completo y **sin reactivos en `rechazado`**; **PDI cargado** en ese mismo dictamen | APPROVED |
 | `rechazar_calidad` | `en_calidad` | `en_proceso` | u | Al menos un reactivo en `rechazado`, aunque sea opcional (si no, 422); de 1 a 3 fotos en cada reactivo `rechazado`, en cualquier versión. Observaciones opcionales, sin mínimo (D42). Queda el dictamen con su `intento` | REJECTED |
-| `cerrar` | `liberada` | `finalizada` | u | Costos reales capturados en actividades y consumos en materiales; al menos 1 foto de etapa `cierre`. Fija `total_real` | FINALIZED |
+| `cerrar` | `liberada` | `finalizada` | u | Costos reales capturados en actividades, factura vigente por proveedor autorizado y consumos en materiales; al menos 1 foto de etapa `cierre`. Fija `total_real` | FINALIZED |
 | `cancelar` | Cualquiera excepto `finalizada` y `cancelada` | `cancelada` | d | Motivo obligatorio (mínimo 10 caracteres). Cierra los tramos abiertos con el motivo "OT cancelada" | CANCELED |
 
 Ambos dictámenes responden 409 si la OT no tiene `config_servicio` (ver `habilitacion.md`, paso 5). Inspección y dictamen admiten máximo 20 archivos y 100 MB por envío (422).
@@ -47,13 +47,20 @@ Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | --- | --- | --- |
 | Editar datos generales | `registrada`, `inspeccionada` | w |
 | Guardar alcance y presupuesto (exige los campos técnicos obligatorios) | `inspeccionada` | w |
-| Registrar ejecución (horas, consumos, costos reales). Los tiempos medidos con tramos no se capturan a mano (422) | `en_proceso` | w |
-| Programar, reprogramar y quitar de la agenda | `autorizada`, `en_proceso` | `SRV_AGENDA` w, u, d |
+| Registrar ejecución (horas internas, inicio/fin de proveedor, consumos, costos reales). Los tiempos medidos con tramos no se capturan a mano (422) | `en_proceso` | w |
+| Capturar exclusivamente importe real de factura de actividad externa autorizada | `en_calidad`, `liberada` | w |
+| Programar, reprogramar y quitar de la agenda | `por_autorizar`, `autorizada`, `en_proceso` | `SRV_AGENDA` w, u, d |
 | Iniciar y reanudar en la bandeja | `en_proceso` | `SRV_BANDEJA` u |
 | Pausar, poner en proceso y terminar en la bandeja | `en_proceso`, `adicional_por_autorizar` | `SRV_BANDEJA` u |
 | Corregir un tramo | Cualquiera excepto `finalizada` y `cancelada` | `SRV_AGENDA` u |
 | Subir evidencias | Cualquiera excepto `finalizada` y `cancelada` | w |
 | Consultar | Todos | r |
+
+- En por_autorizar, la asignación técnica recalcula el estimado de actividad y OT. Autorizar conserva ese importe; la asignación posterior congela tarifa sin modificar el estimado.
+- Cancelar o no autorizar libera todas las programaciones vigentes. Al reemplazar el alcance se liberan las reservas anteriores, con historial y auditoría.
+
+- Al autorizar un adicional externo se exige su cotización y se congela la identidad del proveedor. Un reproceso externo con cobro adicional se registra mediante un adicional sujeto a autorización.
+- Enviar a Calidad exige inicio/fin del proveedor, sin factura ni horas hombre. Cerrar exige documento de factura e importe real para cada proveedor autorizado, además de los requisitos vigentes de cierre. La factura puede registrarse en Calidad y Liberada con w y auditoría, sin transición de estatus.
 
 ## Permisos (provisional hasta P-01)
 Mientras no se definan los roles, **las acciones se autorizan con los permisos del módulo `SRV_ORDENES`** en la tabla `permisos` (los mismos que configura la pantalla de Roles):

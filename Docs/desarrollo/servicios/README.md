@@ -51,6 +51,33 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D42 | Dictamen de calidad único: el botón "Dictamen de calidad" sustituye a "Aprobar calidad" y "Rechazar calidad", y el resultado se deriva del checklist de inspección final. "Pendiente" mientras falte un reactivo obligatorio (Guardar deshabilitado); "Rechazada" si algún reactivo, aunque sea opcional, está en Rechazado: pide de 1 a 3 fotos de cada uno y oculta el PDI; "Aprobada" si no hay rechazados: pide el PDI. Las fotos generales siguen en ambos casos y lo oculto no se envía. Observaciones opcionales en ambos resultados y sin mínimo de caracteres. La API responde 422 si `resultado` no coincide con las respuestas. Sin checklist de calidad se conserva el 409 y el aviso actual |
 | D43 | Tipografía más legible en todo el módulo, sin cambiar fuente (Poppins), colores, padding ni alto de botones: cuerpo, tablas, pestañas, tarjetas laterales y modales de 13 a 14px; texto secundario y avance de estatus +1px con tope de 13px; etiquetas en mayúsculas de 11 a 12px. Botones, chips, eventos del calendario, valores de indicador y títulos sin cambio; la tabla de Costos del detalle queda en 13px porque a 1366px la columna lateral parte los montos. Se aplica con las variables `--srv-fs-base`, `--srv-fs-sm` y `--srv-fs-xs` de `.srv-modulo`, solo en `servicios.css` |
 | D44 | Solo texto de la interfaz: "Tramos por revisar" se muestra como "Tiempos por validar" (KPI del detalle y pestaña de la agenda), "Revisar en la agenda" como "Validar en la agenda", y el estado y motivo por omisión `por_revisar` como "Por validar". Internamente sigue siendo "tramo por revisar": no cambian campos de la API, columnas, enums, claves JSON, ids ni `SRV_TRAMO_MAX_HORAS`. La bandeja no muestra la revisión |
+| D45 | Proveedores externos compartidos entre plantas, con catálogo propio de tipos configurables y proveedores (tipo, razón social, RFC, contacto, teléfono, correo y estado). Los proveedores ejecutan actividades y cobran a LDR. Clientes externos fuera del alcance |
+| D46 | Sin catálogo de conceptos de cargo. Todo cargo extra se representa mediante una actividad de proveedor. El proveedor no registra tramos ni horas hombre. Un usuario con permiso w marca inicio y fin (P-20). Costo estimado de cotización y costo real de factura, ambas como evidencia |
+| D47 | Una actividad tiene un único ejecutor: un técnico interno o un proveedor externo. Se conserva un técnico por actividad |
+| D48 | Salario neto por técnico mensual, quincenal o semanal, horas configurables por periodo (P-18: 208, 96 y 48 respectivamente), tarifa por hora calculada al guardar, sin vigencia, con historial auditable. La tarifa se congela al asignar el técnico. El diseño admite cargas sociales futuras. Costos de OT en tres renglones: mano de obra interna, servicios externos y materiales |
+| D52 | Importes nuevos DECIMAL(14,2) y tarifas DECIMAL(14,4), igual que el esquema actual |
+| D53 | RFC obligatorio, normalizado a mayúsculas y único salvo XAXX010101000 y XEXX010101000. Validación en el Service con control de concurrencia; índice normal en BD |
+| D54 | Al versionar el alcance de una actividad de proveedor, vincular sus cotizaciones y facturas vigentes a la nueva versión y conservar los vínculos históricos |
+| D55 | Permiso independiente SRV_TARIFAS, con migración srv_009_modulo_tarifas.sql separada. Cristian define la constante en Config. Proveedores compartidos entre plantas |
+| D56 | Bloquear nuevas asignaciones de técnicos sin salario configurado con mensaje claro. Las OT abiertas existentes conservan sus asignaciones, tiempos y costos; si fueron asignadas sin tarifa congelada se conserva su captura manual según P-15 |
+| D57 | Cambiar horas por periodo recalcula las tarifas actuales con historial en la misma transacción. Mostrar cuántos técnicos se afectan antes de confirmar. Las tarifas congeladas se conservan |
+| D58 | Bloquear reasignación de técnico después de registrar trabajo |
+| D59 | Cotización obligatoria para autorizar; factura obligatoria para cerrar. Se permite enviar a Calidad sin factura |
+| D60 | Si se asigna al técnico antes de autorizar, costo estimado = horas estimadas × tarifa congelada. Si se asigna después, conservar el estimado autorizado. El costo real de nuevas asignaciones usa horas reales × tarifa congelada |
+| D61 | Congelar razón social y RFC del proveedor en la actividad al autorizar |
+| D62 | SRV_ORDENES r permite consultar el total de mano de obra interna por OT; el desglose interno por actividad, salarios e historial requieren SRV_TARIFAS r. Mantener D24 para técnicos |
+| D63 | Reproceso de proveedor con cobro extra se registra como nueva actividad autorizada |
+| D64 | srv_008 amplía actividades y evidencias y crea catálogos e historial salarial. Las actividades existentes quedan como tecnico, sin recálculo retroactivo. config_servicio conserva su versión; materiales siguen asociados a OT y opcionalmente a actividad para MVP6 |
+| D65 | Tarifas con BCMath y redondeo half-up a 4 decimales; costo de actividad a 2 al final. Baja y reactivación de tarifa con historial, ID de ruta = tecnicoid. Escrituras de proveedores serializadas con GET_LOCK propio y timeout de 5 s (409). |
+| D66 | Agenda desde por_autorizar. Al cancelar, rechazar la autorización o versionar el alcance se liberan las reservas afectadas con baja lógica y auditoría. Reasignar antes de autorizar recalcula estimado y total de OT; luego se conserva el presupuesto autorizado. |
+| D67 | Se admite registrar importe y evidencia de factura de proveedor en en_calidad y liberada, con auditoría y sin transición de estatus (implementación en 3b). |
+| D68 | Se restablece en pantalla la solicitud y autorización de adicionales; D41 sigue vigente para materiales generales. |
+
+### MVP4 — planificación de los bloques siguientes
+
+- Bloque 2 (catálogos y tarifas): API, Requests, Services y Models de proveedores y tarifas; habilitación separada de SRV_TARIFAS en srv_009. Validar unicidad concurrente de RFC salvo genéricos y recalcular tarifas con historial.
+- Bloque 3 (alcance, ejecución y costos): aplicar D54 en la transacción que versiona el alcance. Crear registros de evidencia asociados a la actividad nueva con los documentos vigentes, manteniendo los registros de la versión anterior. Si comparten el archivo privado, protegerlo mientras existan referencias históricas o vigentes. Validar pertenencia a la OT y permiso de descarga. Congelar identidad del proveedor al autorizar y tarifa al asignar en agenda e inicio; separar ejecución externa de los tramos y presentar los tres conceptos de costo.
+- Bloque 4 (pantallas y pruebas): probar versionado con cotización y factura, conservación de vínculos anteriores, múltiples versiones, vigencia, descarga y rollback transaccional fallido. Probar RFC genéricos y duplicados, permisos salariales, congelamiento, recálculo, asignación antes/después de autorización, cotización/factura, reprocesos y regresión de OT anteriores.
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.
@@ -64,14 +91,14 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 - Rediseño visual (17-dic-2026, rama `feature/servicios-ui`): solo presentación. No cambia el contrato de la API, los estatus ni las acciones, las rutas, los permisos ni la base de datos; no hay migraciones ni constantes nuevas.
 - Estilos en `Assets/css/modulos/servicios/servicios.css`, cargado desde cada vista del módulo; los archivos compartidos de la plantilla no se tocan. Clases y colores en `guia-visual.md`.
 
-## Tablas (scripts `srv_001_ddl.sql`, `srv_003_catalogos.sql`, `srv_005_agenda.sql` y `srv_007_checklist_inicial.sql` de `migrations/`)
+## Tablas (scripts `srv_001_ddl.sql`, `srv_003_catalogos.sql`, `srv_005_agenda.sql`, `srv_007_checklist_inicial.sql` y `srv_008_proveedores_tarifas.sql` de `migrations/`)
 | Tabla | Uso |
 | --- | --- |
 | `srv_tra_ordenes` | Cabecera: folio, VIN, tipo, estatus, planta, solicitante (`usuarioid`), responsable, totales |
-| `srv_tra_actividades` | Alcance y ejecución; un adicional es una actividad con `origen='adicional'` y `estatus_autorizacion` |
+| `srv_tra_actividades` | Alcance y ejecución; un adicional es una actividad con `origen='adicional'` y `estatus_autorizacion`; ejecutor, proveedor, identidad fiscal congelada y tarifa congelada (MVP4) |
 | `srv_tra_materiales` | Cantidades y costos estimados y consumidos |
 | `srv_tra_inspecciones` | Inicial y de calidad; `respuestas` en JSON; `intento` en calidad |
-| `srv_tra_evidencias` | Fotos y archivos; `tipo_archivo` foto, pdi o documento; `idinspeccion` liga el PDI y las fotos a su inspección, y `reactivo_clave` a su reactivo |
+| `srv_tra_evidencias` | Fotos y archivos; `tipo_archivo` foto, pdi o documento; `idinspeccion` liga el PDI y las fotos a su inspección, y `reactivo_clave` a su reactivo; `idactividad` y `tipo_documento` identifican cotizaciones y facturas |
 | `srv_tra_historial` | Línea de tiempo: acción, estatus anterior y nuevo, comentario |
 | `srv_tra_actividad_campos` | Campos técnicos capturados por actividad, con copia de etiqueta y valor |
 | `srv_cat_tipos_servicio` | Tipos de servicio |
@@ -83,13 +110,19 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | `srv_tra_tramos` | Tiempo real: trabajo, pausa y en proceso |
 | `srv_tra_tramo_correcciones` | Correcciones de tramos, con valor anterior y nuevo |
 
+| `srv_cat_tipos_proveedor` | Tipos configurables de proveedor |
+| `srv_cat_proveedores` | Proveedores externos compartidos entre plantas |
+| `srv_cat_periodos_salario` | Horas por periodo salarial |
+| `srv_cat_tarifas_tecnico` | Salario neto y tarifa actual por técnico |
+| `srv_tra_tarifas_historial` | Versiones salariales inmutables |
+
 Convenciones: PK `id<entidad>` BIGINT, `estado` 0/1/2 sin borrado físico, `created_at/by`, `updated_at/by`, `utf8mb4_general_ci`. `created_by` también es quién inspecciona, sube o solicita.
 
 ## Fuera del MVP (incrementos)
-I2 almacén de insumos · I3 WMS bidireccional · I4 operación del taller y correos · I5 autorización multinivel · I6 reportes · I7 clientes externos y cargos.
+I2 almacén de insumos · I3 WMS bidireccional · I4 operación del taller y correos · I5 autorización multinivel · I6 reportes · I7 clientes externos. Los cargos extra de proveedor se incorporan en MVP4 (D46).
 
 ## Pendientes que afectan el código
-P-01 roles reales (hoy provisionales en `RoleEnum`) · P-04 formato del folio · P-07 nombres oficiales de estatus · P-09 PDI obligatorio · P-13 zona horaria: las tablas del taller guardan hora de México y las demás, `created_at` en UTC · P-15 tarifa por hora: mientras no exista, el costo real de mano de obra se captura a mano.
+P-01 roles reales (hoy provisionales en `RoleEnum`) · P-04 formato del folio · P-07 nombres oficiales de estatus · P-09 PDI obligatorio · P-13 zona horaria: las tablas del taller guardan hora de México y las demás, `created_at` en UTC · P-15 tarifa por hora: captura manual para actividades previamente asignadas sin tarifa congelada; nuevas asignaciones según D48 y D56 · P-18 horas por periodo salarial inicialmente 48 semanal, 96 quincenal, 208 mensual · P-20 inicio y fin externos con SRV_ORDENES w.
 
 Preguntas para Carlos (detalle en `habilitacion.md`): si staging se despliega automáticamente, quién corre las migraciones en cada ambiente y la zona horaria de MySQL y PHP en staging y producción.
 

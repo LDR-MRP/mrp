@@ -6,7 +6,7 @@ abstract class Srv_tallerService
     use Loggable;
 
     /** Estatus en los que se puede programar una actividad. */
-    protected const PROGRAMABLES = [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO];
+    protected const PROGRAMABLES = [Srv_estatusEnum::POR_AUTORIZAR, Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO];
     protected const DUPLICADO = 'Otro usuario guardó un cambio al mismo tiempo. Recarga la página e intenta de nuevo.';
     private const ESPERA_CANDADO = 5;
     public const SIN_AGENDA = 'Falta habilitar la agenda del taller: srv_005';
@@ -106,7 +106,7 @@ abstract class Srv_tallerService
                 $this->logMessage($e, LogLevel::CRITICAL, ['accion' => static::class]);
                 return ServiceResponse::error(self::SIN_AGENDA, 503);
             }
-            $business = !($e instanceof PDOException) && $e->getCode() >= 400 && $e->getCode() <= 409;
+            $business = !($e instanceof PDOException) && ($e->getCode() >= 400 && $e->getCode() <= 409 || $e->getCode() === 422);
             $this->logMessage($e, $business ? LogLevel::WARNING : LogLevel::CRITICAL, ['accion' => static::class]);
             return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la operación.',
                 $business ? (int)$e->getCode() : 500);

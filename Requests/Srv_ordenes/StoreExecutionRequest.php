@@ -10,7 +10,10 @@ class StoreExecutionRequest extends BaseOrdenRequest
         foreach ($this->rows($this->input('actividades'), 'actividades') as $i => $row) {
             $path = 'actividades.' . $i;
             $this->integer($row['idactividad'] ?? null, $path . '.idactividad');
-            $this->dateValue($row['fecha_inicio'] ?? null, $path . '.fecha_inicio', 'Y-m-d H:i:s');
+            // La actividad y su inicio guardado se comprueban en el servicio, con la OT bloqueada.
+            if (array_key_exists('fecha_inicio', $row)) {
+                $this->dateValue($row['fecha_inicio'], $path . '.fecha_inicio', 'Y-m-d H:i:s');
+            }
             if (isset($row['fecha_fin'])) {
                 $this->dateValue($row['fecha_fin'], $path . '.fecha_fin', 'Y-m-d H:i:s');
                 if (is_string($row['fecha_inicio'] ?? null) && is_string($row['fecha_fin'])

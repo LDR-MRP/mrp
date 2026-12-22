@@ -62,7 +62,7 @@ class Srv_agendaModel extends Mysql
     {
         [$where, $params] = $this->filters($filters, ['p' => ['tecnicoid', 'idlugar'], 'o' => ['idorden', 'plantaid', 'usuarioid']]);
         return $this->select_all(
-            self::EVENTO . " WHERE p.estado = 2 AND p.inicio < ? AND p.fin > ? AND a.estado != 0
+            self::EVENTO . " WHERE p.estado = 2 AND p.inicio < ? AND p.fin > ? AND a.estado != 0 AND a.tipo_ejecutor = 'tecnico'
                 AND o.estado != 0 AND o.estatus != ?{$where}
              ORDER BY p.inicio, p.idprogramacion LIMIT " . (self::MAX_EVENTOS + 1),
             [$to, $from, Srv_estatusEnum::CANCELADA->value, ...$params]
@@ -134,7 +134,7 @@ class Srv_agendaModel extends Mysql
                     WHERE o.estado != 0 AND o.estatus IN ({$marks}){$where}) o
              INNER JOIN srv_tra_actividades a ON a.idorden = o.idorden
              LEFT JOIN usuarios u ON u.idusuario = a.tecnicoid
-             WHERE a.estado != 0 AND (a.origen = 'original' OR a.estatus_autorizacion = 'autorizada')
+             WHERE a.estado != 0 AND a.tipo_ejecutor = 'tecnico' AND (a.origen = 'original' OR a.estatus_autorizacion = 'autorizada')
                AND (a.fecha_fin IS NULL OR o.rechazos > 0)
                AND NOT EXISTS (SELECT 1 FROM srv_tra_programacion p
                                 WHERE p.actividad_vigente = a.idactividad AND p.ciclo = 1 + o.rechazos)
@@ -148,10 +148,10 @@ class Srv_agendaModel extends Mysql
     {
         return $this->select_all(
             self::EVENTO . ' WHERE p.estado = 2 AND p.tecnicoid = ? AND p.idactividad != ? AND p.inicio < ? AND p.fin > ?
-                AND a.estado != 0 AND o.estado != 0 AND o.estatus IN (?, ?, ?) AND ' . self::SIN_TERMINAR . '
+                AND a.estado != 0 AND a.tipo_ejecutor = \'tecnico\' AND o.estado != 0 AND o.estatus IN (?, ?, ?, ?) AND ' . self::SIN_TERMINAR . '
              ORDER BY p.inicio, p.idprogramacion',
             [$technicianId, $exceptActivityId, $end, $start, Srv_estatusEnum::AUTORIZADA->value,
-                Srv_estatusEnum::EN_PROCESO->value, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value]
+                Srv_estatusEnum::EN_PROCESO->value, Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value, Srv_estatusEnum::POR_AUTORIZAR->value]
         );
     }
 

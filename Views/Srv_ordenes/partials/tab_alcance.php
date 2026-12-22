@@ -1,5 +1,6 @@
 <h5>Alcance y presupuesto</h5>
 <p class="srv-tenue">El alcance original se puede editar durante la preparación del presupuesto.</p>
+<p id="alcance-aviso-cotizacion" class="alert alert-warning d-none" role="status"></p>
 <div id="alcance-lectura" class="d-none"></div>
 <form id="form-alcance"><fieldset disabled>
     <legend>Actividades originales y materiales</legend>

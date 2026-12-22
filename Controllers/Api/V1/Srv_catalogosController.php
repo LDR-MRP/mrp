@@ -10,6 +10,7 @@ class Srv_catalogosController
 
     public array $request = [];
     private ?\Srv_catalogosService $catalogosService = null;
+    private ?\Srv_proveedoresService $proveedoresService = null;
 
     public function index()
     {
@@ -91,6 +92,67 @@ class Srv_catalogosController
             fn(array $payload) => $this->catalogs()->checklistStatus($id, $payload['activo'], $this->request['auth_user']),
             fn() => new CatalogoRequests\EstadoRequest()
         );
+    }
+
+    public function providerTypes()
+    {
+        return $this->respond(fn() => $this->suppliers()->index(\Srv_proveedorModel::TIPO, $this->request['auth_user']));
+    }
+
+    public function showProviderType(int $id)
+    {
+        return $this->respond(fn() => $this->suppliers()->show(\Srv_proveedorModel::TIPO, $id, $this->request['auth_user']));
+    }
+
+    public function storeProviderType()
+    {
+        return $this->respond(fn(array $payload) => $this->suppliers()->save(\Srv_proveedorModel::TIPO, 0, $payload, $this->request['auth_user']),
+            fn() => new CatalogoRequests\TipoRequest());
+    }
+
+    public function updateProviderType(int $id)
+    {
+        return $this->respond(fn(array $payload) => $this->suppliers()->save(\Srv_proveedorModel::TIPO, $id, $payload, $this->request['auth_user']),
+            fn() => new CatalogoRequests\TipoRequest());
+    }
+
+    public function providerTypeStatus(int $id)
+    {
+        return $this->respond(fn(array $payload) => $this->suppliers()->status(\Srv_proveedorModel::TIPO, $id, $payload['activo'], $this->request['auth_user']),
+            fn() => new CatalogoRequests\EstadoRequest());
+    }
+
+    public function providers()
+    {
+        return $this->respond(fn() => $this->suppliers()->index(\Srv_proveedorModel::PROVEEDOR, $this->request['auth_user']));
+    }
+
+    public function showProvider(int $id)
+    {
+        return $this->respond(fn() => $this->suppliers()->show(\Srv_proveedorModel::PROVEEDOR, $id, $this->request['auth_user']));
+    }
+
+    public function storeProvider()
+    {
+        return $this->respond(fn(array $payload) => $this->suppliers()->save(\Srv_proveedorModel::PROVEEDOR, 0, $payload, $this->request['auth_user']),
+            fn() => new CatalogoRequests\ProveedorRequest());
+    }
+
+    public function updateProvider(int $id)
+    {
+        return $this->respond(fn(array $payload) => $this->suppliers()->save(\Srv_proveedorModel::PROVEEDOR, $id, $payload, $this->request['auth_user']),
+            fn() => new CatalogoRequests\ProveedorRequest());
+    }
+
+    public function providerStatus(int $id)
+    {
+        return $this->respond(fn(array $payload) => $this->suppliers()->status(\Srv_proveedorModel::PROVEEDOR, $id, $payload['activo'], $this->request['auth_user']),
+            fn() => new CatalogoRequests\EstadoRequest());
+    }
+
+    private function suppliers(): \Srv_proveedoresService
+    {
+        return $this->proveedoresService ??= new \Srv_proveedoresService();
     }
 
     private function respond(callable $callback, ?callable $makeRequest = null)

@@ -12,8 +12,8 @@ $cases = [
             'costo_estimado' => '800.00', 'costo_real' => '900.00']],
         [['idactividad' => 1, 'cantidad_estimada' => 2, 'costo_unitario_estimado' => 450,
             'cantidad_consumida' => 1.5, 'costo_unitario_real' => 500]],
-        ['estimado' => ['mano_obra' => 800.0, 'materiales' => 900.0, 'total' => 1700.0],
-            'real' => ['mano_obra' => 900.0, 'materiales' => 750.0, 'total' => 1650.0]],
+        ['estimado' => ['mano_obra' => 800.0, 'servicios_externos' => 0.0, 'materiales' => 900.0, 'total' => 1700.0],
+            'real' => ['mano_obra' => 900.0, 'servicios_externos' => 0.0, 'materiales' => 750.0, 'total' => 1650.0]],
     ],
     'adicionales autorizada, pendiente y no_autorizada' => [
         [
@@ -28,8 +28,8 @@ $cases = [
             ['idactividad' => 4, 'cantidad_estimada' => 10, 'costo_unitario_estimado' => 200],
             ['idactividad' => null, 'cantidad_estimada' => 1, 'costo_unitario_estimado' => 20],
         ],
-        ['estimado' => ['mano_obra' => 150.0, 'materiales' => 70.0, 'total' => 220.0],
-            'real' => ['mano_obra' => 0.0, 'materiales' => 0.0, 'total' => 0.0]],
+        ['estimado' => ['mano_obra' => 150.0, 'servicios_externos' => 0.0, 'materiales' => 70.0, 'total' => 220.0],
+            'real' => ['mano_obra' => 0.0, 'servicios_externos' => 0.0, 'materiales' => 0.0, 'total' => 0.0]],
     ],
     'detalle anidado, decimales, cero capturado y filas eliminadas' => [
         [
@@ -39,8 +39,50 @@ $cases = [
             ['origen' => 'original', 'estado' => 0, 'costo_estimado' => 999, 'costo_real' => 999],
         ],
         [['cantidad_estimada' => 1, 'costo_unitario_estimado' => 999, 'estado' => 0]],
-        ['estimado' => ['mano_obra' => 10.1, 'materiales' => 1.27, 'total' => 11.37],
-            'real' => ['mano_obra' => 0.0, 'materiales' => 3.03, 'total' => 3.03]],
+        ['estimado' => ['mano_obra' => 10.1, 'servicios_externos' => 0.0, 'materiales' => 1.27, 'total' => 11.37],
+            'real' => ['mano_obra' => 0.0, 'servicios_externos' => 0.0, 'materiales' => 3.03, 'total' => 3.03]],
+    ],
+    'OT mixta con adicionales externos y materiales planos' => [
+        [
+            ['idactividad' => 1, 'costo_estimado' => '100.10', 'costo_real' => '110.20'],
+            ['idactividad' => 2, 'tipo_ejecutor' => 'proveedor', 'costo_estimado' => '300.25', 'costo_real' => '350.35'],
+            ['idactividad' => 3, 'tipo_ejecutor' => 'proveedor', 'origen' => 'adicional',
+                'estatus_autorizacion' => 'autorizada', 'costo_estimado' => '20.15', 'costo_real' => '30.05'],
+            ['idactividad' => 4, 'tipo_ejecutor' => 'proveedor', 'origen' => 'adicional',
+                'estatus_autorizacion' => 'pendiente', 'costo_estimado' => '90.00'],
+            ['idactividad' => 5, 'tipo_ejecutor' => 'proveedor', 'origen' => 'adicional',
+                'estatus_autorizacion' => 'no_autorizada', 'costo_estimado' => '99.00', 'costo_real' => '1.00'],
+            ['idactividad' => 6, 'tipo_ejecutor' => 'proveedor', 'estado' => 0, 'costo_estimado' => '999.00', 'costo_real' => '999.00'],
+        ],
+        [
+            ['idactividad' => null, 'cantidad_estimada' => 2, 'costo_unitario_estimado' => 5, 'cantidad_consumida' => 1, 'costo_unitario_real' => 6],
+            ['idactividad' => 3, 'cantidad_estimada' => 3, 'costo_unitario_estimado' => 4, 'cantidad_consumida' => 2, 'costo_unitario_real' => 5],
+            ['idactividad' => 4, 'cantidad_estimada' => 10, 'costo_unitario_estimado' => 8, 'cantidad_consumida' => 1, 'costo_unitario_real' => 7],
+        ],
+        ['estimado' => ['mano_obra' => 100.10, 'servicios_externos' => 320.40, 'materiales' => 22.0, 'total' => 442.50],
+            'real' => ['mano_obra' => 110.20, 'servicios_externos' => 381.40, 'materiales' => 23.0, 'total' => 514.60]],
+    ],
+    'proveedor exclusivo y materiales anidados' => [
+        [['tipo_ejecutor' => 'proveedor', 'costo_estimado' => '50.15', 'costo_real' => '60.25',
+            'materiales' => [['cantidad_estimada' => 1, 'costo_unitario_estimado' => '1.20', 'cantidad_consumida' => 1, 'costo_unitario_real' => '1.30']]]],
+        [],
+        ['estimado' => ['mano_obra' => 0.0, 'servicios_externos' => 50.15, 'materiales' => 1.20, 'total' => 51.35],
+            'real' => ['mano_obra' => 0.0, 'servicios_externos' => 60.25, 'materiales' => 1.30, 'total' => 61.55]],
+    ],
+    'sumas decimales y materiales redondeados al final' => [
+        [
+            ['costo_estimado' => '999999999999.95', 'costo_real' => '999999999999.95'],
+            ['costo_estimado' => '0.01', 'costo_real' => '0.01'],
+            ['tipo_ejecutor' => 'proveedor', 'costo_estimado' => '0.02', 'costo_real' => '0.02'],
+        ],
+        [
+            ['cantidad_estimada' => '0.001', 'costo_unitario_estimado' => '3.0000',
+                'cantidad_consumida' => '0.001', 'costo_unitario_real' => '3.0000'],
+            ['cantidad_estimada' => '0.001', 'costo_unitario_estimado' => '3.0000',
+                'cantidad_consumida' => '0.001', 'costo_unitario_real' => '3.0000'],
+        ],
+        ['estimado' => ['mano_obra' => 999999999999.96, 'servicios_externos' => 0.02, 'materiales' => 0.01, 'total' => 999999999999.99],
+            'real' => ['mano_obra' => 999999999999.96, 'servicios_externos' => 0.02, 'materiales' => 0.01, 'total' => 999999999999.99]],
     ],
 ];
 
@@ -51,7 +93,7 @@ try {
         }
         echo 'OK: ' . $name . PHP_EOL;
     }
-    echo 'OK: 3 casos de costos, sin base de datos.' . PHP_EOL;
+    echo 'OK: ' . count($cases) . ' casos de costos, sin base de datos.' . PHP_EOL;
 } catch (Throwable $e) {
     fwrite(STDERR, $e->getMessage() . PHP_EOL);
     exit(1);

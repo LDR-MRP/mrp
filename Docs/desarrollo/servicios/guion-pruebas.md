@@ -110,3 +110,57 @@ Los demás pasos siguen el mismo formato con los cuerpos de `contrato-api.md`. G
 ```bash
 docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anterior, estatus_nuevo, created_at FROM srv_tra_historial WHERE idorden=$ID ORDER BY idhistorial; SELECT action, COUNT(*) FROM log_audit WHERE table_name='srv_tra_ordenes' AND resource_id=$ID GROUP BY action;" 2>&1 | tee /tmp/srv-pruebas/bd-$ID.txt
 ```
+
+
+## MVP4 — pruebas 3a (tarifa y asignación)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 3a-01 | Crear alcance, enviar a autorización y programar técnico con salario activo. | Estimado de actividad = horas estimadas × tarifa; total de OT actualizado. El horario genera empalme. |
+| 3a-02 | Cambiar de técnico en por_autorizar; luego autorizar y volver a cambiar antes de trabajar. | Antes de autorizar cambia estimado y total; después se conserva el estimado aprobado. |
+| 3a-03 | Cambiar salario del técnico asignado y mover horario con el mismo técnico. | Se conserva la tarifa e historial de la asignación. |
+| 3a-04 | Programar o iniciar una nueva asignación a técnico sin salario activo. | 422, sin cambios en la OT, reserva ni costos. |
+| 3a-05 | Iniciar, registrar y cerrar un tramo; intentar reasignar. | 409, incluso después de cerrar el tramo. |
+| 3a-06 | Cancelar o rechazar autorización de OT programada. | Reserva histórica, horario disponible. |
+| 3a-07 | Guardar otra versión de alcance con una reserva vigente previa. | Actividad anterior con estado 0 y reserva histórica; sin reserva vigente huérfana. |
+| 3a-08 | Registrar horas reales con tarifa congelada y corregir un tramo. | Costo automático half-up; para tarifa 10.1250 y una hora, 10.13. Asignación anterior sin tarifa sigue manual. |
+
+
+## MVP4 — pruebas 3b (ejecución externa)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 3b-01 | Crear alcance mixto, proveedor activo sin horas, adjuntar cotización y volver a guardar con idactividad vigente. | Versión nueva con vínculos vigentes, versión anterior y archivo histórico conservados. Documento en actividad técnica o de otra OT da 422. |
+| 3b-02 | Autorizar una OT mixta sin cotización de una actividad externa, agregarla y autorizar; cambiar el catálogo. | 422 antes de adjuntar. Después, razón social y RFC congelados. El inicio exige asignar solo las actividades técnicas. |
+| 3b-03 | Intentar programar proveedor o registrar horas/tramo; ejecutar inicio y fin con w y enviar a Calidad sin factura. | Agenda y tramo 409, horas 422. Calidad acepta proveedores terminados sin factura. |
+| 3b-04 | Rechazar Calidad, solicitar un adicional de proveedor por cobro de reproceso, cargar su cotización y autorizar. | El adicional tiene identidad propia y autorización obligatoria; conserva la actividad original. |
+| 3b-05 | Capturar factura en Calidad o Liberada e intentar editar fechas, horas, costos internos o materiales. | Solo importe real y evidencia de factura externa permitidos; exige w y no cambia estatus. |
+| 3b-06 | Intentar cerrar OT con costo real externo pero sin factura; cargar factura y foto de cierre. | 422 antes de adjuntar; cierre después de cumplir condiciones. |
+
+## MVP4 — pruebas 4a (proveedores y tarifas)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 4a-01 | Crear y editar tipo de proveedor; inactivar y reactivar sin proveedores activos. | Tabla actualizada, clave conservada y chips correctos. |
+| 4a-02 | Crear proveedor con tipo activo y RFC en minúsculas; editar contacto, teléfono y correo. | RFC en mayúsculas; datos visibles al recargar. |
+| 4a-03 | Duplicar RFC normal, usar RFC inválido e inactivar un tipo con proveedor activo. | Se muestran los mensajes del backend 409/422. |
+| 4a-04 | Inactivar y reactivar proveedor; consultar con cuenta de solo lectura. | Estados correctos; acciones w/u/d ausentes según permisos. |
+| 4a-05 | Consultar Tarifas con r; configurar técnico sin salario con w, cambiar con u, inactivar y reactivar con d. | Salario, periodo, tarifa y chips actualizados; cada acción exige su permiso. |
+| 4a-06 | Abrir historial de un técnico después de configurar y modificar su tarifa. | Versiones completas y ordenadas de más reciente a más antigua. |
+| 4a-07 | Cambiar horas de un periodo, cancelar la vista previa y repetir confirmando. | Vista previa muestra técnicos afectados en todas las plantas; cancelar conserva horas y tarifas; confirmar recalcula y registra historial. |
+| 4a-08 | Cambiar salario u horas después de asignar una actividad. | Aviso visible; la actividad conserva su tarifa congelada. |
+| 4a-09 | Entrar con cuenta sin SRV_TARIFAS r por menú y URL directa /srv_tarifas. | Opción ausente y acceso directo bloqueado en el servidor; sin salarios ni pantalla. |
+| 4a-10 | Entrar con SRV_TARIFAS r sin w/u/d y consultar otras pantallas de Servicios. | Tarifas e historial en lectura; sin botones de escritura ni salarios en otras pantallas. |
+
+## MVP4 — pruebas manuales 4b (pantallas de OT)
+
+| Caso | Acción | Resultado |
+| --- | --- | --- |
+| 4b-01 | En Alcance, crear actividad técnica y externa, guardar y adjuntar cotización al proveedor. Editar y guardar nuevamente conservando el proveedor. | Selector y campos correctos; payload conserva idactividad vigente, tipo_ejecutor e idproveedor. Cotización vinculada a la versión nueva. Cambiar proveedor exige nueva cotización. |
+| 4b-02 | Enviar a autorización sin cotización vigente, intentar autorizar, adjuntar cotización y autorizar. | Aviso y 422 tal como llega; después, razón social y RFC congelados. |
+| 4b-03 | Iniciar trabajos, registrar inicio, fin y observaciones del proveedor; registrar actividad técnica por separado. | Solo se asignan técnicos a actividades internas; proveedor sin horas ni tramos; ejecución técnica conserva su flujo. |
+| 4b-04 | Solicitar adicional de proveedor como reproceso con cobro, cargar su cotización y autorizar; repetir con rechazo y comentario. | Pendiente con chip de cotización; acciones de autorización/rechazo según permisos. Rechazado queda fuera de ejecución y presupuesto autorizado. |
+| 4b-05 | Enviar a Calidad con proveedor terminado sin factura; adjuntar factura y guardar importe durante Calidad; repetir en Liberada. | Se conservan estatus y fechas; el payload solo envía idactividad y costo_real para externos, materiales vacío. |
+| 4b-06 | En Liberada, intentar cerrar sin factura o importe de un proveedor, completar faltantes y foto de cierre, cerrar. | Aviso, lista de facturas e importes y rechazo 422 hasta completar requisitos. |
+| 4b-07 | Consultar costos con y sin SRV_TARIFAS r y comparar una OT previa al MVP4. | Mano de obra, servicios externos, materiales y total estimado/real; importes protegidos como raya con tooltip Restringido; tarifa solo cuando llega en respuesta. Importes manuales históricos visibles. |
+| 4b-08 | Consultar evidencias y alcance histórico; comprobar permisos de solo lectura. | Documentos identificados por tipo y actividad; sin controles de escritura, campos de materiales generales de nueva captura ni salarios. |

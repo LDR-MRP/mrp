@@ -110,7 +110,21 @@ abstract class BaseOrdenRequest extends \Requests
         if ($material) {
             $this->text($row, 'unidad', $path . '.unidad', true);
         }
-        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ['horas_estimadas', 'costo_estimado'] as $key) {
+        $provider = !$material && ($row['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
+        if (!$material) {
+            if (!in_array($row['tipo_ejecutor'] ?? 'tecnico', ['tecnico', 'proveedor'], true)) {
+                $this->addError($path . '.tipo_ejecutor', 'Selecciona técnico o proveedor.');
+            }
+            if ($provider) {
+                $this->integer($row['idproveedor'] ?? null, $path . '.idproveedor');
+                if (isset($row['horas_estimadas']) && (!is_numeric($row['horas_estimadas']) || (float)$row['horas_estimadas'] !== 0.0)) {
+                    $this->addError($path . '.horas_estimadas', 'El proveedor no registra horas.');
+                }
+            } elseif (isset($row['idproveedor'])) {
+                $this->addError($path . '.idproveedor', 'Una actividad interna no tiene proveedor.');
+            }
+        }
+        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado']) as $key) {
             $this->number($row[$key] ?? null, $path . '.' . $key);
         }
         $id = $material ? 'idmaterial' : 'idactividad';

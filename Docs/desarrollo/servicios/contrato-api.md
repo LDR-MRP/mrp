@@ -47,7 +47,7 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
   {"idevidencia":5,"etapa":"inspeccion","tipo_archivo":"foto","idinspeccion":2,"reactivo_clave":"golpes","nombre_original":"puerta.jpg",
    "mime":"image/jpeg","tamano":180224,"created_at":"2026-12-14 15:10:00","url":"api/v1/service-orders/evidences/5/file"}],
  "historial":[{"accion":"abrir","estatus_anterior":null,"estatus_nuevo":"registrada","comentario":null,"usuario":"Ana López","created_at":"2026-12-14 15:02:10"}],
- "costos":{"estimado":{"mano_obra":800.00,"materiales":900.00,"total":1700.00},"real":{"mano_obra":0,"materiales":0,"total":0}}}
+ "costos":{"estimado":{"mano_obra":800.00,"servicios_externos":0.00,"materiales":900.00,"total":1700.00},"real":{"mano_obra":0,"servicios_externos":0,"materiales":0,"total":0}}}
 ```
 `vehiculo` se consulta en vivo al WMS (solo lectura); si no responde, `null`. `acciones_permitidas` la calcula el backend (ver `estados.md`): el frontend solo muestra los botones que vienen ahí.
 
@@ -69,7 +69,7 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 | --- | --- | --- | --- | --- | --- |
 | 1 | GET | `/` | Query: `estatus`, `tipo_servicio`, `vin`, `folio`, `fecha_desde`, `fecha_hasta` (fecha de creación) | `[Resumen]` respetando el alcance | — |
 | 2 | GET | `/kpis` | — | `{"por_estatus":{"registrada":3,...},"abiertas":12,"finalizadas_mes":4}` | — |
-| 3 | GET | `/catalogs` | — | `{"tipos_servicio":[{"valor":"pintura","etiqueta":"Pintura","disponible":true}],"estatus":[{"valor":"...","etiqueta":"..."}],"usuarios":[{"idusuario":9,"nombre":"Juan Pérez"}]}` (usuarios activos de la planta). Incluye tipos no disponibles, que sirven como filtro; el alta ofrece solo los disponibles | — |
+| 3 | GET | `/catalogs` | — | `{"tipos_servicio":[{"valor":"pintura","etiqueta":"Pintura","disponible":true}],"estatus":[{"valor":"...","etiqueta":"..."}],"usuarios":[{"idusuario":9,"nombre":"Juan Pérez"}],"proveedores":[{"idproveedor":1,"razon_social":"Proveedor","rfc":"XAXX010101000"}]}` (usuarios activos de la planta). Incluye tipos no disponibles, que sirven como filtro; el alta ofrece solo los disponibles | — |
 | 4 | GET | `/vin-lookup/{vin}` | — | `{"vin":"...","marca":"...","modelo":"...","anio":2026,"color":"...","ot_abiertas":[Resumen]}`; 404 si no existe en el WMS | — |
 | 5 | GET | `/by-vin/{vin}` | — | `{"vin":"...","vehiculo":{...},"ordenes":[Resumen]}` | — |
 | 6 | GET | `/checklists/{tipo}` | `tipo`: solo `inspeccion_inicial`; devuelve los 9 puntos de las OT de versión 1. Los de la versión 2 y el de calidad vienen en `config_servicio` | `[{"clave":"carroceria","descripcion":"...","obligatorio":true,"opciones":["ok","con_observacion","no_aplica"]}]` | — |
@@ -77,20 +77,20 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 | 8 | GET | `/{id}` | — | Detalle | — |
 | 9 | PUT | `/{id}` | Mismos campos editables de #7 excepto `vin` y `tipo_servicio` | Detalle | sin cambio |
 | 10 | POST | `/{id}/inspection` | **multipart**: `respuestas` (JSON en texto), `observaciones`, `fotos[]`, `foto_reactivo[clave][]` (de 1 a 3 por reactivo `con_observacion`; solo versión 2). Al menos 1 foto en total | `{"idinspeccion","estatus"}` | `inspeccionada` |
-| 11 | PUT | `/{id}/scope` | `{"fecha_compromiso","actividades":[{"idactividad"?,"descripcion","horas_estimadas","costo_estimado","campos"?:[{"clave","valor"}],"materiales":[{"idmaterial"?,"descripcion","unidad","cantidad_estimada","costo_unitario_estimado"}]}],"materiales_generales":[...]}` (reemplaza el alcance original) | `{"total_estimado"}` | sin cambio |
+| 11 | PUT | `/{id}/scope` | `{"fecha_compromiso","actividades":[{"idactividad"?,"descripcion","tipo_ejecutor"?,"idproveedor"?,"horas_estimadas"?,"costo_estimado","campos"?:[{"clave","valor"}],"materiales":[{"idmaterial"?,"descripcion","unidad","cantidad_estimada","costo_unitario_estimado"}]}],"materiales_generales":[...]}` (reemplaza el alcance original) | `{"total_estimado"}` | sin cambio |
 | 12 | POST | `/{id}/submit` | `{"comentario"?}` | `{"estatus"}` | `por_autorizar` |
 | 13 | POST | `/{id}/approve` | `{"comentario"?}` | `{"estatus"}` | `autorizada` |
 | 14 | POST | `/{id}/reject` | `{"comentario"}` (mín. 10) | `{"estatus"}` | `cancelada` |
-| 15 | POST | `/{id}/start` | `{"asignaciones":[{"idactividad","tecnicoid"}]}`. Una actividad programada conserva el técnico de la agenda: otro distinto da 422 | `{"estatus"}` | `en_proceso` |
-| 16 | PUT | `/{id}/execution` | `{"actividades":[{"idactividad","fecha_inicio","fecha_fin"?,"horas_reales"?,"costo_real"?,"observaciones"?}],"materiales":[{"idmaterial","cantidad_consumida","costo_unitario_real"}]}`. Con tramos, cambiar inicio, fin u horas da 422; costo y observaciones sí se guardan | `{"costos":{...}}` | sin cambio |
-| 17 | POST | `/{id}/extras` | `{"descripcion","horas_estimadas","costo_estimado","campos"?:[{"clave","valor"}],"materiales":[...],"comentario"?}` | `{"idactividad","estatus"}` | `adicional_por_autorizar` |
+| 15 | POST | `/{id}/start` | `{"asignaciones":[{"idactividad","tecnicoid"}]}`. Una actividad técnica programada conserva su técnico: otro distinto da 422. Proveedores sin asignación técnica. | `{"estatus"}` | `en_proceso` |
+| 16 | PUT | `/{id}/execution` | `{"actividades":[{"idactividad","fecha_inicio"?,"fecha_fin"?,"horas_reales"?,"costo_real"?,"observaciones"?}],"materiales":[{"idmaterial","cantidad_consumida","costo_unitario_real"}]}`. Con tramos, cambiar inicio, fin u horas da 422. Los costos internos con tarifa se calculan automáticamente; proveedor no registra horas. En Calidad y Liberada solo importe de factura externa | `{"costos":{...}}` | sin cambio |
+| 17 | POST | `/{id}/extras` | `{"descripcion","tipo_ejecutor"?,"idproveedor"?,"horas_estimadas"?,"costo_estimado","campos"?:[{"clave","valor"}],"materiales":[...],"comentario"?}` | `{"idactividad","estatus"}` | `adicional_por_autorizar` |
 | 18 | POST | `/{id}/extras/{extraId}/approve` | `{"comentario"?}` (`extraId` = `idactividad` del adicional) | `{"estatus","total_estimado"}` | `en_proceso` |
 | 19 | POST | `/{id}/extras/{extraId}/reject` | `{"comentario"}` (mín. 10) | `{"estatus"}` | `en_proceso` |
 | 20 | POST | `/{id}/send-to-quality` | `{"comentario"?}`. Con un tramo abierto da 409 | `{"estatus"}` | `en_calidad` |
 | 21 | POST | `/{id}/quality` | **multipart**: `resultado` (`aprobada` o `rechazada`; debe coincidir con `respuestas`: `aprobada` con un reactivo `rechazado` da 422 en ese reactivo y `rechazada` sin ninguno da 422 en `resultado`, D42), `respuestas` (JSON), `observaciones`? (opcionales en ambos resultados, sin mínimo), `pdi` (archivo; **obligatorio si aprueba**), `fotos[]`?, `foto_reactivo[clave][]` (de 1 a 3 por reactivo `rechazado`, en cualquier versión; solo en esos reactivos) | `{"idinspeccion","intento","estatus"}` | `liberada` o `en_proceso` |
 | 22 | POST | `/{id}/close` | `{"comentario"?}` | `{"estatus","total_real"}` | `finalizada` |
 | 23 | POST | `/{id}/cancel` | `{"comentario"}` (motivo, mín. 10) | `{"estatus"}` | `cancelada` |
-| 24 | POST | `/{id}/evidences` | **multipart**: `etapa` (`inspeccion`, `avance`, `calidad`, `cierre`), `archivos[]` | `[{"idevidencia","nombre_original"}]` | sin cambio |
+| 24 | POST | `/{id}/evidences` | **multipart**: `etapa` (`inspeccion`, `avance`, `calidad`, `cierre`), `archivos[]`; para proveedor `idactividad`, `tipo_documento` (`cotizacion`, `factura`) | `[{"idevidencia","nombre_original"}]` | sin cambio |
 | 25 | GET | `/{id}/evidences` | — | `[Evidencia]` | — |
 | 26 | GET | `/evidences/{evId}/file` | — | Archivo binario con `Content-Type` y `Content-Disposition`; valida alcance de su OT (404 si no) | — |
 
@@ -104,7 +104,7 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 - Se guardan en `storage/srv_evidencias/{idorden}/` (carpeta 0750, archivos 0640) con nombre aleatorio de 32 caracteres hexadecimales y extensión derivada del MIME (`jpg`, `png`, `webp`, `pdf`). El nombre original solo se conserva saneado en BD, máximo 255 caracteres. `ruta` es relativa a la raíz del proyecto.
 - Nunca se sirven por URL directa; solo por el endpoint 26, con alcance de OT, ruta canónica dentro de `storage/srv_evidencias`, MIME de BD, `nosniff` y disposición `inline` con `filename` saneado y `filename*` UTF-8. (Ubicación definitiva: P-05.) `storage/` ya está en `.git/info/exclude`.
 - Integración backend: `Srv_evidenciasService::inspect($id, $user, $payload, $files)` y `qualityVerdict(...)` reciben respuestas ya decodificadas/validadas y `$files` con la estructura de `$_FILES` (`fotos`, `pdi`, `foto_reactivo`). Construyen `workflowFiles(...)`, un Closure `(int $idinspeccion, array &$rutas): array` para el Workflow actual, sin abrir una segunda transacción. Devuelve `ids_evidencia` y `rutas`; anexa cada ruta al argumento por referencia apenas se escribe.
-- Para #24, `store($id, $etapa, $files, $user, $idinspeccion = null, $tipoArchivo = 'foto')` acepta un bloque de `$_FILES` o una lista de archivos; devuelve `evidencias` (la salida pública de #24), `ids_evidencia` y `rutas` (solo uso interno). Para PDF se debe invocar con tipo `documento`; `pdi` requiere dictamen de calidad. `list($id, $user)` entrega #25 sin rutas internas. Validaciones del servicio de archivos lanzan `InvalidArgumentException` con errores JSON (422).
+- Para #24, `store($id, $etapa, $files, $user, $idinspeccion = null, $tipoArchivo = 'foto', $idactividad = null, $tipoDocumento = null)` acepta un bloque de `$_FILES` o una lista de archivos; devuelve `evidencias` (la salida pública de #24), `ids_evidencia` y `rutas` (solo uso interno). Para PDF se debe invocar con tipo `documento`; `pdi` requiere dictamen de calidad. `list($id, $user)` entrega #25 sin rutas internas. Validaciones del servicio de archivos lanzan `InvalidArgumentException` con errores JSON (422).
 
 ## Checklists
 - Inspección inicial, versión 2: el `checklist_inicial` de `config_servicio`, con opciones `ok` y `con_observacion` ("Checklist de inspección inicial").
@@ -113,3 +113,53 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 - **Fotos por reactivo:** cada respuesta negativa (`con_observacion` o `rechazado`) exige de 1 a 3 en `foto_reactivo[clave][]`. Más de 3, foto en otra respuesta, clave ajena al checklist o fotos por reactivo en una inspección de versión 1: 422 en `foto_reactivo.<clave>`. `requiere_foto` se ignora.
 - **Aprobar con cualquier reactivo en `rechazado` es 422**, sea obligatorio u opcional. Un opcional sin contestar no se envía.
 - `respuestas` se guarda como `[{"clave","valor","comentario"}]`; en calidad y en la inicial de versión 2 agrega `etiqueta`, tomada de la configuración y no del cliente. En los dictámenes anteriores se resuelve al leer. Una clave que no pertenece al checklist es 422.
+
+## Tarifas de técnicos (MVP4, bloque 2)
+
+Base `/api/v1/service-rates`. Todas las rutas usan AuthMiddleware y permiso independiente SRV_TARIFAS. En `/technicians/{id}`, el ID es siempre **tecnicoid** (usuarios.idusuario); en `/periods/{id}` es idperiodo.
+
+| Método | Ruta | Permiso | Entrada |
+| --- | --- | --- | --- |
+| GET | `/technicians` | r | — |
+| GET | `/technicians/{id}/history` | r | — |
+| POST | `/technicians` | w | tecnicoid, idperiodo, salario_neto |
+| PUT | `/technicians/{id}` | u | idperiodo, salario_neto |
+| POST | `/technicians/{id}/status` | d | activo (booleano) |
+| GET | `/periods` | r | — |
+| POST | `/periods/{id}/preview` | r | horas |
+| PUT | `/periods/{id}` | u | horas |
+
+- Técnicos elegibles según D23: usuarios activos de la planta con SRV_BANDEJA r. El listado incluye los técnicos elegibles sin salario configurado (campos de tarifa nulos). Devuelve tecnicoid, nombre, idtarifa, idperiodo, salario_neto, horas_periodo, tarifa_hora y estado.
+- Periodos: idperiodo, clave, nombre, horas, estado. Semanal 48, quincenal 96 y mensual 208 son valores iniciales configurables globalmente.
+- Enviar salario_neto y horas como cadenas decimales con hasta dos decimales. Salario no negativo (hasta 12 dígitos enteros), horas positivas (hasta 6 dígitos enteros). Los importes salariales salen como cadenas decimales. El servicio calcula tarifa = salario / horas mediante BCMath con una cifra adicional y redondeo half-up a 4 decimales. El costo de actividad se calcula mediante multiplicación exacta y redondeo half-up a 2 decimales al final.
+- Alta 201; cambios 200. Devuelven idtarifa, tecnicoid e idhistorial_tarifa de la versión creada. Un cambio de estado sin cambio efectivo devuelve los IDs de tarifa y técnico. Alta duplicada 409; técnico no elegible, periodo no activo o valor fuera de rango 422.
+- Historial: versiones completas e inmutables ordenadas por idhistorial_tarifa descendente, con idtarifa, tecnicoid, idperiodo, salario_neto, horas_periodo, tarifa_hora, estado_tarifa, accion, motivo, created_at y created_by. Acciones: alta, cambio_salario, baja, reactivacion y recalculo_periodo. Reactivar recalcula con las horas vigentes.
+- Vista previa y aplicación de horas devuelven `{"tecnicos_afectados":2}`. La vista previa cuenta tarifas activas del periodo en todas las plantas; aplicar vuelve a calcular bajo bloqueo, actualiza cada tarifa y escribe su versión en la misma transacción. Si las horas no cambian, devuelve cero. Las actividades congeladas se conservan.
+- Las escrituras bloquean periodos y tarifas, con historial y auditoría atómicos. log_audit registra tabla, IDs y acción, sin importes. 403 y 422 carecen de valores salariales. Salarios, tarifa e historial salarial se consultan exclusivamente mediante SRV_TARIFAS r. Las escrituras devuelven IDs o conteo.
+- Integración interna para bloque 3: `Srv_tarifasService::lockActiveRate($tecnicoid)` exige transacción abierta, bloquea tarifa y versión y devuelve `tarifa_hora` e `idhistorial_tarifa`. Si no hay tarifa activa con versión lanza 422 con mensaje claro; el llamador controla la transacción y la elegibilidad. `calculateActivityCost($horas, $tarifa)` recibe cadenas y devuelve el costo redondeado.
+
+
+### MVP4 — 3a: asignación técnica
+
+- Una asignación nueva en agenda o al iniciar congela tarifa_hora, idhistorial_tarifa y tarifa_asignada_at en la misma transacción. Sin salario activo el endpoint responde 422 con el mensaje correspondiente. Reasignar una actividad con trabajo registrado, incluso con tramos cerrados, responde 409. Mantener el mismo técnico conserva su tarifa, incluidas asignaciones anteriores sin tarifa.
+- La agenda admite por_autorizar. Reasignar antes de autorizar recalcula costo_estimado y total_estimado de la OT. Tras autorizar, el estimado permanece autorizado. Cancelar, no autorizar o reemplazar el alcance libera la programación mediante baja lógica.
+- En ejecución, para actividades con tarifa congelada se calcula costo_real a partir de horas_reales (medidas o capturadas, según corresponda) y tarifa_hora con BCMath y half-up a dos decimales. Las asignaciones anteriores sin tarifa conservan su costo manual. La API conserva las claves previas en 3a; la visibilidad de costos por actividad se modifica en 3c.
+
+
+### MVP4 — 3b: ejecución externa y documentos
+
+- `GET /catalogs` de OT agrega `proveedores` activos, con idproveedor, razon_social y rfc. El alcance y los adicionales aceptan `tipo_ejecutor` (por omisión `tecnico`) e `idproveedor` obligatorio si es proveedor. En actividad externa, `horas_estimadas` se omite o es cero; sin técnico, tarifa ni horas reales. El importe de cotización se envía en `costo_estimado`. El detalle agrega tipo_ejecutor, idproveedor, proveedor_razon_social y proveedor_rfc.
+- Para editar el alcance de una actividad existente, reenviar su idactividad vigente de la misma OT, una sola vez. Si se conserva el proveedor, se crean nuevos registros de cotización y factura vinculados a la nueva actividad, con el mismo archivo privado y los vínculos anteriores históricos. Si se cambia de proveedor o se crea otra actividad, los documentos anteriores quedan en su versión y se requiere la cotización correspondiente al proveedor nuevo.
+- #24, `POST /{id}/evidences`: multipart `etapa`, `archivos[]`, más `tipo_documento=cotizacion|factura` e `idactividad` para documentos externos. El servidor fija tipo_archivo=documento y verifica actividad vigente de proveedor de la misma OT. Cotización mientras la actividad está pendiente de autorización; factura durante ejecución, Calidad o Liberada, también durante la autorización de otro adicional cuando la actividad ya está autorizada. Permiso SRV_ORDENES w; operaciones auditadas. #25 y detalle incluyen idactividad y tipo_documento, sin ruta física.
+- #13 y #18 exigen cotización vigente y proveedor activo (422); congela razón social y RFC cuando se autoriza. #15 asigna únicamente actividades técnicas. #16 registra inicio/fin del proveedor (usuario con w), observaciones e importe de factura (costo_real); horas reales de proveedor dan 422. En en_proceso se exige la fecha de inicio guardada o incluida en el payload; intentar registrar fin sin inicio devuelve 422. Para en_calidad y liberada, el cuerpo se limita a actividades con idactividad y costo_real de proveedor autorizado, y materiales vacío. Se conserva el estatus y se registra auditoría.
+- #20 exige inicio y fin de proveedores y conserva la validación de fin y horas reales de técnicos. #22 exige factura vigente e importe real por actividad de proveedor autorizada, además de las condiciones actuales de cierre. Reproceso externo con cobro extra se solicita por #17 y se autoriza por #18 con su propia cotización y factura.
+- La agenda, sus empalmes, la bandeja y los tramos excluyen proveedores. Los tres renglones de costos y los permisos se describen en 3c.
+
+
+### MVP4 — 3c: costos y visibilidad
+
+- En detalle y ejecución, `costos.estimado` y `costos.real` contienen `mano_obra`, `servicios_externos`, `materiales` y `total`. El total suma los tres conceptos con BCMath a dos decimales. Los productos de materiales se acumulan con siete decimales y se redondean half-up a dos al final. Los adicionales solo se incluyen en el estimado una vez autorizados; el real conserva los importes capturados en actividades vigentes. Las actividades anteriores al MVP4 se contabilizan como mano de obra interna.
+- SRV_ORDENES r permite consultar los agregados de costos de la OT, costos externos por actividad y materiales. En actividades técnicas con tarifa_hora no nula, las claves existentes `costo_estimado` y `costo_real` se devuelven en null si falta SRV_TARIFAS r. Los importes manuales (tarifa_hora nula, incluidas actividades anteriores al MVP4) son visibles con SRV_ORDENES r. Los agregados se calculan antes de proteger el detalle, por lo que no dependen del permiso de tarifas.
+- Con ambos permisos, la actividad técnica incluye también `tarifa_hora` (decimal de cuatro cifras como cadena), `idhistorial_tarifa` y `tarifa_asignada_at`. Una asignación anterior sin tarifa conserva los importes manuales y tiene estos campos nulos. Sin SRV_TARIFAS r esas claves se omiten. La OT no incluye salario_neto; agenda y bandeja conservan sus proyecciones sin salarios, tarifas ni costos internos.
+- Las escrituras autorizadas por w/u conservan sus permisos. Si el usuario no tiene SRV_ORDENES r, los importes financieros de sus respuestas se devuelven en null conservando las claves. El cálculo y la persistencia no dependen de sus permisos de consulta.
+- `config_servicio` versiones 1 y 2 se conserva intacto.

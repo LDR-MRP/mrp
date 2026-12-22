@@ -598,6 +598,13 @@
                                 </a>
                             </li>
 
+                            <!-- Tarifas -->
+                            <li class="nav-item" data-permiso="SRV_TARIFAS|r">
+                                <a href="<?= base_url(); ?>/srv_tarifas" class="nav-link" data-key="t-srv-tarifas">
+                                    <i class="ri-money-dollar-circle-line align-bottom me-1"></i> Tarifas
+                                </a>
+                            </li>
+
                             <!-- Agenda del taller -->
                             <li class="nav-item" data-permiso="SRV_AGENDA|r">
                                 <a href="<?= base_url(); ?>/srv_agenda" class="nav-link" data-key="t-srv-agenda">

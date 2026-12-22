@@ -28,6 +28,7 @@
         <div class="modal-header"><h5 class="modal-title" id="titulo-adicional">Solicitar adicional</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
             <label for="adicional-descripcion" class="form-label">Descripción</label><textarea id="adicional-descripcion" name="descripcion" class="form-control mb-3" required></textarea>
+            <div id="adicional-ejecutor"></div>
             <label for="adicional-horas" class="form-label">Horas estimadas</label><input id="adicional-horas" name="horas_estimadas" type="number" min="0" step="0.01" required class="form-control mb-3">
             <label for="adicional-costo" class="form-label">Costo estimado de mano de obra</label><input id="adicional-costo" name="costo_estimado" type="number" min="0" step="0.01" required class="form-control mb-3">
             <div id="adicional-campos"></div>
@@ -48,5 +49,17 @@
             <label for="calidad-fotos" class="form-label">Fotos generales</label><input id="calidad-fotos" type="file" name="fotos[]" accept="image/*" multiple class="form-control">
         </div>
         <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" id="calidad-guardar" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|u" disabled>Completa el checklist</button></div>
+    </form>
+</div></div></div>
+
+<div class="modal fade" id="modal-documento-proveedor" tabindex="-1" aria-labelledby="titulo-documento-proveedor" aria-hidden="true"><div class="modal-dialog"><div class="modal-content">
+    <form id="form-documento-proveedor" enctype="multipart/form-data">
+        <div class="modal-header"><h5 class="modal-title" id="titulo-documento-proveedor">Cargar documento</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+        <div class="modal-body">
+            <p id="documento-actividad" class="fw-semibold"></p>
+            <label for="documento-archivos" class="form-label">Archivos</label>
+            <input id="documento-archivos" name="archivos[]" type="file" multiple required class="form-control">
+        </div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|w">Cargar</button></div>
     </form>
 </div></div></div>

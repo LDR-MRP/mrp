@@ -196,7 +196,9 @@ class Srv_ordenesController
     {
         return $this->respond(function (array $payload) use ($id) {
             $result = $this->evidences()->store(
-                $id, $payload['etapa'], $_FILES['archivos'], $this->request['auth_user']
+                $id, $payload['etapa'], $_FILES['archivos'], $this->request['auth_user'], null,
+                isset($payload['tipo_documento']) ? 'documento' : 'foto',
+                isset($payload['idactividad']) ? (int)$payload['idactividad'] : null, $payload['tipo_documento'] ?? null
             );
             return \ServiceResponse::success($result['evidencias']);
         }, new OrdenRequests\UploadEvidenceRequest());

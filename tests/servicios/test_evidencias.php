@@ -168,7 +168,7 @@ $assert = function (bool $condition, string $message) use (&$checks): void {
     if (!$condition) { throw new RuntimeException('Falló: ' . $message); }
     $checks++;
 };
-$upload = function (string $content, string $name = 'foto.jpg') use ($root, $service): array {
+$upload = function (string $content, string $name = 'foto.png') use ($root, $service): array {
     $path = $root . '/uploads/' . bin2hex(random_bytes(8)) . '.jpg';
     file_put_contents($path, $content);
     $service->uploads[] = $path;
@@ -203,6 +203,9 @@ $exitCode = 0;
 try {
     $php = $upload('<?php echo "no ejecutar";', 'renombrado.jpg');
     $invalid(fn() => $service->store(1, 'avance', [$php], $user), 'archivos.0', 'tipo real');
+    $invalid(fn() => $service->store(1, 'avance', [$upload($png, 'foto.txt')], $user), 'archivos.0', 'extensión del archivo no está permitida');
+    $invalid(fn() => $service->store(1, 'avance', [$upload($png, 'foto')], $user), 'archivos.0', 'extensión del archivo no está permitida');
+    $invalid(fn() => $service->store(1, 'avance', [$upload($png, 'foto.jpg')], $user), 'archivos.0', 'no coincide con su extensión');
     $large = $upload($png);
     $handle = fopen($large['tmp_name'], 'ab');
     ftruncate($handle, 10 * 1024 * 1024 + 1);
@@ -219,21 +222,24 @@ try {
     $invalid(fn() => $service->store(1, 'avance', [$temp, $php], $user), 'archivos.1', 'tipo real');
     $assert(!$diskFiles() && !$db->evidences && !$db->inTransaction(), 'validar todo antes de escribir');
 
-    $image = $upload($png, '../carpeta\\' . str_repeat('é', 270) . "\r\n\".php");
+    $image = $upload($png, '../carpeta\\' . str_repeat('é', 270) . "\r\n\".png");
     $saved = $service->store(1, 'avance', $image, $user);
     $path = $saved['rutas'][0];
     $row = $db->evidences[$saved['ids_evidencia'][0]];
     $assert(preg_match('/^[a-f0-9]{32}\.png$/D', basename($path)) === 1, 'PNG con 32 hex y extensión real');
-    $assert(file_get_contents($path) === $png && $row['mime'] === 'image/png', 'acepta PNG ignorando MIME y extensión del cliente');
+    $assert(file_get_contents($path) === $png && $row['mime'] === 'image/png', 'acepta PNG con extensión válida ignorando el MIME declarado por el cliente');
     $assert((fileperms($path) & 0777) === 0640, 'archivo 0640');
     $assert((fileperms(dirname($path)) & 0777) === 0750, 'carpeta 0750');
     $assert(mb_strlen($row['nombre_original'], 'UTF-8') === 255 && !preg_match('/[\r\n"\/\\\\]/', $row['nombre_original']), 'nombre original saneado y máximo 255');
     $assert(!str_contains($row['ruta'], $row['nombre_original']), 'nombre original ausente de ruta física');
 
-    $pdf = $upload("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n", 'dictamen.png');
+    $pdfContent = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
+    $invalid(fn() => $service->store(1, 'avance', [$upload($pdfContent, 'factura.pdf.php')], $user, null, 'documento'), 'archivos.0', 'extensión del archivo no está permitida');
+    $invalid(fn() => $service->store(1, 'avance', [$upload($pdfContent, 'factura.png')], $user, null, 'documento'), 'archivos.0', 'no coincide con su extensión');
+    $pdf = $upload($pdfContent, 'FACTURA.PDF');
     $invalid(fn() => $service->store(1, 'avance', [$pdf], $user), 'archivos.0', 'tipo real');
     $document = $service->store(1, 'avance', [$pdf], $user, null, 'documento');
-    $assert(str_ends_with($document['rutas'][0], '.pdf'), 'documento acepta PDF');
+    $assert(str_ends_with($document['rutas'][0], '.pdf'), 'documento acepta extensión PDF en mayúsculas y conserva sufijo derivado del MIME');
     $invalid(fn() => $service->store(1, 'calidad', [$temp], $user, null, 'pdi'), 'idinspeccion', 'PDI');
 
     $list = $service->list(1, $user);
