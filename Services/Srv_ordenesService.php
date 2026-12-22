@@ -79,6 +79,17 @@ class Srv_ordenesService
         });
     }
 
+    public function supplies(string $query, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($query, $user): array {
+            $this->permission($user, 'r');
+            return array_map(static fn(array $row): array => [
+                'idinsumo' => (int)$row['idinsumo'], 'clave' => $row['clave'],
+                'descripcion' => $row['descripcion'], 'unidad' => $row['unidad'],
+            ], $this->ordenModel->supplies($query));
+        });
+    }
+
     public function checklists(string $tipo, array $user): ServiceResponse
     {
         return $this->run(function () use ($tipo, $user): array {
@@ -122,6 +133,27 @@ class Srv_ordenesService
             $order = $this->order($idorden, $user);
             $this->permission($user, 'r');
             return $this->detail($order, $user);
+        });
+    }
+
+    public function consumption(int $idorden, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($idorden, $user): array {
+            $order = $this->order($idorden, $user);
+            $this->permission($user, 'r');
+            $historical = $this->costService->isHistorical($order);
+            $items = $historical ? [] : $this->costService->consumption(
+                $this->activities($idorden), $this->materials($idorden), $this->inventoryConsumption($order)
+            );
+            $decimals = array_column($this->ordenModel->supplyDecimals(array_column($items, 'idinsumo')), 'decimales_unidad', 'idinsumo');
+            foreach ($items as &$item) {
+                $item['decimales_unidad'] = (int)($decimals[$item['idinsumo']] ?? 4);
+            }
+            unset($item);
+            return [
+                'materiales_historicos' => $historical,
+                'items' => $items,
+            ];
         });
     }
 
@@ -226,14 +258,14 @@ class Srv_ordenesService
                     $this->invalid(['materiales' => 'Debe ser un arreglo.']);
                 }
                 foreach ($activity['materiales'] as $material) {
-                    $this->insertMaterial($idorden, $id, $material, $uid);
+                    $this->insertMaterial($order, $id, $material, $uid);
                 }
             }
             foreach ($payload['materiales_generales'] as $material) {
-                $this->insertMaterial($idorden, null, $material, $uid);
+                $this->insertMaterial($order, null, $material, $uid);
             }
             $this->persisted($this->ordenModel->updateHeader($idorden, $this->fields($payload, 'fecha_compromiso'), $uid));
-            $costs = $this->costs($idorden);
+            $costs = $this->costs($order);
             $this->persisted($this->ordenModel->updateTotals($idorden, $costs['estimado']['total'],
                 $order['total_real'] === null ? null : (float)$order['total_real'], $uid));
             $this->audit($idorden, $uid, AuditAction::UPDATED, 'Reemplazo de alcance original.');
@@ -251,6 +283,9 @@ class Srv_ordenesService
             }
             if ($invoiceOnly && $payload['materiales']) {
                 throw new Exception('En Calidad o Liberada solo se permite capturar la factura de proveedor.', 409);
+            }
+            if (!$this->costService->isHistorical($order) && $payload['materiales']) {
+                $this->invalid(['materiales' => 'El consumo real se registra mediante vales de almacén.']);
             }
             $activities = array_column($this->activities($idorden), null, 'idactividad');
             $materials = array_column($this->materials($idorden), null, 'idmaterial');
@@ -323,7 +358,7 @@ class Srv_ordenesService
                     $this->fields($material, 'cantidad_consumida costo_unitario_real'), $uid));
             }
             $this->audit($idorden, $uid, AuditAction::UPDATED, $invoiceOnly ? 'Registro de importe de factura de proveedor.' : 'Registro de ejecución.');
-            return ['costos' => $this->visibleCosts($this->costs($idorden), $this->policy->can($user, 'r'))];
+            return ['costos' => $this->visibleCosts($this->costs($order), $this->policy->can($user, 'r'))];
         }, true);
     }
 
@@ -378,8 +413,14 @@ class Srv_ordenesService
         $canReadRates = $canReadCosts && defined('SRV_TARIFAS') && $this->policy->can($user, 'r', SRV_TARIFAS);
         $activities = $this->activities($id);
         $materials = $this->materials($id);
+        $historical = $this->costService->isHistorical($order);
+        $data['materiales_historicos'] = (int)$historical;
+        if (!$historical) {
+            $data['consumo_cero_por'] = isset($order['consumo_cero_por']) ? (int)$order['consumo_cero_por'] : null;
+            $data['consumo_cero_fecha'] = $order['consumo_cero_fecha'] ?? null;
+        }
         // Los totales se calculan con los registros originales antes de proteger importes individuales.
-        $costs = $this->costService->calculate($activities, $materials);
+        $costs = $this->costService->calculate($activities, $materials, $this->inventoryConsumption($order));
         if (!$canReadCosts) {
             $data['total_estimado'] = $data['total_real'] = null;
         }
@@ -389,6 +430,10 @@ class Srv_ordenesService
         foreach ($materials as $material) {
             $item = $this->fields($material, 'idmaterial descripcion unidad cantidad_estimada cantidad_consumida costo_unitario_estimado costo_unitario_real');
             $item = $this->numbers($item, ['idmaterial'], ['cantidad_estimada', 'cantidad_consumida', 'costo_unitario_estimado', 'costo_unitario_real']);
+            if (!$historical) {
+                $item['idinsumo'] = isset($material['idinsumo']) ? (int)$material['idinsumo'] : null;
+                $item['cantidad_consumida'] = $item['costo_unitario_real'] = null;
+            }
             if (!$canReadCosts) {
                 $item['costo_unitario_estimado'] = $item['costo_unitario_real'] = null;
             }
@@ -572,11 +617,19 @@ class Srv_ordenesService
         }
     }
 
-    private function insertMaterial(int $id, ?int $activityId, mixed $material, int $uid): void
+    private function insertMaterial(array $order, ?int $activityId, mixed $material, int $uid): void
     {
+        $historical = $this->costService->isHistorical($order);
+        if (!$historical) {
+            $material = $this->costService->inventoryMaterial($order, $material, $this->alcanceModel);
+        }
         $this->validateEstimate($material, true);
-        $this->persisted($this->alcanceModel->insertMaterial($id,
-            $this->fields($material, 'descripcion unidad cantidad_estimada costo_unitario_estimado') + ['idactividad' => $activityId], $uid));
+        $fields = $this->fields($material, 'descripcion unidad cantidad_estimada costo_unitario_estimado');
+        if (!$historical) {
+            $fields['idinsumo'] = $material['idinsumo'];
+        }
+        $this->persisted($this->alcanceModel->insertMaterial((int)$order['idorden'],
+            $fields + ['idactividad' => $activityId], $uid));
     }
 
     private function nonnegative(mixed $value, string $field): void
@@ -609,9 +662,18 @@ class Srv_ordenesService
         return $this->pages(fn(int $offset): array => $this->alcanceModel->getMaterials($id, 500, $offset));
     }
 
-    private function costs(int $id): array
+    private function inventoryConsumption(array $order): ?array
     {
-        return $this->costService->calculate($this->activities($id), $this->materials($id));
+        if ($this->costService->isHistorical($order)) {
+            return null;
+        }
+        return $this->pages(fn(int $offset): array => $this->alcanceModel->getConsumption((int)$order['idorden'], 500, $offset));
+    }
+
+    private function costs(array $order): array
+    {
+        $id = (int)$order['idorden'];
+        return $this->costService->calculate($this->activities($id), $this->materials($id), $this->inventoryConsumption($order));
     }
 
     private function pages(Closure $fetch): array

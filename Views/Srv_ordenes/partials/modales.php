@@ -7,6 +7,25 @@
     </form>
 </div></div></div>
 <?php endforeach; ?>
+<div class="modal fade" id="modal-ot-almacen" tabindex="-1" aria-labelledby="titulo-ot-almacen" aria-hidden="true"><div class="modal-dialog modal-lg"><div class="modal-content">
+    <form id="form-ot-almacen">
+        <div class="modal-header"><h5 class="modal-title" id="titulo-ot-almacen"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+        <div class="modal-body">
+            <label for="ot-almacen-id" class="form-label">Almacén</label><select id="ot-almacen-id" class="form-select mb-3" required></select>
+            <div id="ot-almacen-receptor">
+                <label for="ot-almacen-buscar-tecnico" class="form-label">Buscar técnico receptor</label><input id="ot-almacen-buscar-tecnico" class="form-control mb-2" type="search" autocomplete="off">
+                <label for="ot-almacen-tecnico" class="form-label">Técnico receptor</label><select id="ot-almacen-tecnico" class="form-select" required></select><p id="ot-almacen-busqueda" class="srv-tenue small" role="status"></p>
+            </div>
+            <div class="table-responsive srv-tabla-marco mb-2"><table class="table srv-tabla">
+                <thead><tr><th id="ot-almacen-linea-titulo">Insumo</th><th>Unidad</th><th>Cantidad</th><th></th></tr></thead>
+                <tbody id="ot-almacen-lineas"></tbody>
+            </table></div>
+            <button type="button" id="ot-almacen-agregar" class="btn srv-btn">Agregar línea</button>
+            <p id="ot-almacen-estado" class="srv-tenue mt-2" role="status"></p>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" id="ot-almacen-guardar" class="btn srv-btn srv-btn-primario">Registrar</button></div>
+    </form>
+</div></div></div>
 <div class="modal fade" id="modal-datos" tabindex="-1" aria-labelledby="titulo-datos" aria-hidden="true"><div class="modal-dialog modal-lg"><div class="modal-content">
     <form id="form-datos">
         <div class="modal-header"><h5 class="modal-title" id="titulo-datos">Editar datos generales</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>

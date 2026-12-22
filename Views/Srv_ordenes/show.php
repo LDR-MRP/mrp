@@ -96,4 +96,5 @@
     <?php require __DIR__ . '/partials/modales.php'; ?>
 </section>
 </div></div></div>
+<script defer src="<?= media(); ?>/js/modulos/servicios/inventario/utils.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>

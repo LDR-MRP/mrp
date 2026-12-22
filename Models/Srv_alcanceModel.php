@@ -13,7 +13,7 @@ class Srv_alcanceModel extends Mysql
         'tipo_ejecutor', 'idproveedor', 'proveedor_razon_social', 'proveedor_rfc',
     ];
     private const MATERIAL_FIELDS = [
-        'idactividad', 'descripcion', 'unidad', 'cantidad_estimada', 'cantidad_consumida',
+        'idactividad', 'idinsumo', 'descripcion', 'unidad', 'cantidad_estimada', 'cantidad_consumida',
         'costo_unitario_estimado', 'costo_unitario_real', 'estado',
     ];
 
@@ -53,6 +53,52 @@ class Srv_alcanceModel extends Mysql
              ORDER BY idmaterial LIMIT {$limit} OFFSET {$offset}"
         );
         $statement->execute([(int)$orderId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function inventoryEstimate(int $supply, int $plant): array|false
+    {
+        $statement = $this->getConexion()->prepare(
+            "SELECT i.idinsumo, i.descripcion, u.clave AS unidad
+             FROM srv_cat_insumos i JOIN srv_cat_unidades u ON u.idunidad = i.idunidad
+             WHERE i.idinsumo = ? AND i.estado = 2 LIMIT 1 FOR SHARE"
+        );
+        $statement->execute([$supply]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return false;
+        }
+        $statement = $this->getConexion()->prepare(
+            "SELECT COALESCE(SUM(e.cantidad), 0) AS cantidad_planta,
+                    COALESCE(SUM(e.valor_total), 0) AS valor_planta
+             FROM srv_tra_existencias e
+             JOIN srv_cat_almacenes a ON a.idalmacen = e.idalmacen
+             WHERE e.idinsumo = ? AND a.plantaid = ? LIMIT 1"
+        );
+        $statement->execute([$supply, $plant]);
+        return $row + $statement->fetch(PDO::FETCH_ASSOC);
+    }
+
+    public function getConsumption(int $orderId, int $limit = 100, int $offset = 0, bool $lock = false): array
+    {
+        $limit = max(1, min(500, $limit));
+        $offset = max(0, $offset);
+        $query = "SELECT l.idinsumo, i.descripcion, u.clave AS unidad,
+                    SUM(-l.cantidad_base) AS cantidad_real, SUM(-l.importe) AS importe_real
+             FROM srv_tra_alm_documentos d
+             JOIN srv_tra_alm_lineas l ON l.iddocumento = d.iddocumento AND l.tipo = d.tipo
+             JOIN srv_cat_insumos i ON i.idinsumo = l.idinsumo
+             JOIN srv_cat_unidades u ON u.idunidad = i.idunidad
+             WHERE d.idorden = ? AND d.tipo IN ('salida_ot', 'devolucion_ot')
+             GROUP BY l.idinsumo, i.descripcion, u.clave";
+        // Bloqueo en el bloque que lee el kárdex; la paginación se aplica al resultado agrupado.
+        if ($lock) {
+            $query = "SELECT * FROM ({$query} FOR SHARE) AS consumo";
+        }
+        $statement = $this->getConexion()->prepare(
+            "{$query} ORDER BY idinsumo LIMIT {$limit} OFFSET {$offset}"
+        );
+        $statement->execute([$orderId]);
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -123,7 +169,7 @@ class Srv_alcanceModel extends Mysql
     private function rowData(array $fields, array $data): array
     {
         $values = array_intersect_key($data, array_flip($fields));
-        foreach (['tecnicoid', 'resuelto_por', 'idactividad', 'estado'] as $key) {
+        foreach (['tecnicoid', 'resuelto_por', 'idactividad', 'idinsumo', 'estado'] as $key) {
             if (isset($values[$key])) {
                 $values[$key] = (int)$values[$key];
             }

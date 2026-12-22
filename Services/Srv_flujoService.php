@@ -378,7 +378,6 @@ class Srv_flujoService
                 }
                 return [];
             case Srv_accionEnum::CERRAR:
-                $materiales = $this->allRows('getMaterials', $idorden);
                 $autorizadas = [];
                 foreach ($actividades as $actividad) {
                     if ($this->authorized($actividad)) {
@@ -394,17 +393,31 @@ class Srv_flujoService
                 if (!$autorizadas) {
                     $this->invalid(['actividades' => 'Se requieren actividades con costos reales capturados.']);
                 }
-                foreach ($materiales as $material) {
-                    if (($material['idactividad'] === null || isset($autorizadas[(int)$material['idactividad']]))
-                        && (!$this->captured($material['cantidad_consumida'] ?? null)
-                            || !$this->captured($material['costo_unitario_real'] ?? null))) {
-                        $this->invalid(['materiales.' . $material['idmaterial'] => 'Captura consumo y costo unitario real.']);
+                $consumo = null;
+                if ($this->costService->isHistorical($orden)) {
+                    foreach ($this->allRows('getMaterials', $idorden) as $material) {
+                        if (($material['idactividad'] === null || isset($autorizadas[(int)$material['idactividad']]))
+                            && (!$this->captured($material['cantidad_consumida'] ?? null)
+                                || !$this->captured($material['costo_unitario_real'] ?? null))) {
+                            $this->invalid(['materiales.' . $material['idmaterial'] => 'Captura consumo y costo unitario real.']);
+                        }
+                    }
+                } else {
+                    // La OT ya está bloqueada; almacén no puede registrar movimientos hasta terminar el cierre.
+                    $consumo = $this->allRows('getConsumption', $idorden, true);
+                    $hasConsumption = (bool)array_filter($consumo, static fn(array $row): bool =>
+                        bccomp((string)$row['cantidad_real'], '0', 4) > 0);
+                    if (!$hasConsumption) {
+                        if (($payload['confirmar_consumo_cero'] ?? false) !== true) {
+                            $this->invalid(['confirmar_consumo_cero' => 'Confirma que la OT no tiene consumo real de almacén.']);
+                        }
+                        $this->persisted($this->ordenModel->confirmZeroConsumption($idorden, $userId));
                     }
                 }
                 if (!$this->evidenciaModel->list($idorden, ['etapa' => 'cierre', 'tipo_archivo' => 'foto', 'limit' => 1])) {
                     $this->invalid(['evidencias' => 'Se requiere al menos una foto de cierre.']);
                 }
-                return $this->updateTotals($orden, $userId, true);
+                return $this->updateTotals($orden, $userId, true, $consumo);
             default:
                 throw new Exception('Acción no disponible para una OT existente.', 409);
         }
@@ -511,17 +524,25 @@ class Srv_flujoService
             $this->persisted($this->alcanceModel->insertFieldValue($id, $campo, $userId));
         }
         foreach ($payload['materiales'] ?? [] as $index => $material) {
+            $historical = $this->costService->isHistorical($orden);
+            if (!$historical) {
+                $material = $this->costService->inventoryMaterial($orden, $material, $this->alcanceModel);
+            }
             if (!is_array($material) || !is_string($material['descripcion'] ?? null)
                 || trim($material['descripcion']) === '' || mb_strlen($material['descripcion'], 'UTF-8') > 255
                 || !$this->captured($material['cantidad_estimada'] ?? null)
                 || !$this->captured($material['costo_unitario_estimado'] ?? null)) {
                 $this->invalid(['materiales.' . $index => 'Descripción, cantidad y costo estimados válidos requeridos.']);
             }
-            $this->persisted($this->alcanceModel->insertMaterial($idorden, [
+            $fields = [
                 'idactividad' => $id, 'descripcion' => trim($material['descripcion']),
                 'unidad' => $material['unidad'] ?? null, 'cantidad_estimada' => $material['cantidad_estimada'],
                 'costo_unitario_estimado' => $material['costo_unitario_estimado'],
-            ], $userId));
+            ];
+            if (!$historical) {
+                $fields['idinsumo'] = $material['idinsumo'];
+            }
+            $this->persisted($this->alcanceModel->insertMaterial($idorden, $fields, $userId));
         }
         return ['idactividad' => $id];
     }
@@ -624,22 +645,25 @@ class Srv_flujoService
     }
 
     /** Recorre todas las páginas: una OT con más de 500 filas no se calcula parcialmente. */
-    private function allRows(string $method, int $idorden): array
+    private function allRows(string $method, int $idorden, bool ...$options): array
     {
         $rows = [];
         $offset = 0;
         do {
-            $page = $this->alcanceModel->$method($idorden, 500, $offset);
+            $page = $this->alcanceModel->$method($idorden, 500, $offset, ...$options);
             $rows = array_merge($rows, $page);
             $offset += 500;
         } while (count($page) === 500);
         return $rows;
     }
 
-    private function updateTotals(array $orden, int $userId, bool $cerrar): array
+    private function updateTotals(array $orden, int $userId, bool $cerrar, ?array $consumo = null): array
     {
         $id = (int)$orden['idorden'];
-        $costos = $this->costService->calculate($this->allRows('getActivities', $id), $this->allRows('getMaterials', $id));
+        if (!$this->costService->isHistorical($orden)) {
+            $consumo ??= $this->allRows('getConsumption', $id);
+        }
+        $costos = $this->costService->calculate($this->allRows('getActivities', $id), $this->allRows('getMaterials', $id), $consumo);
         $real = $cerrar ? $costos['real']['total'] : (isset($orden['total_real']) ? (float)$orden['total_real'] : null);
         $this->persisted($this->ordenModel->updateTotals($id, $costos['estimado']['total'], $real, $userId));
         return $cerrar ? ['total_real' => $real, 'total_estimado' => $costos['estimado']['total']]

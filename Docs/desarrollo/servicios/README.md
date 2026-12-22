@@ -72,12 +72,72 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D66 | Agenda desde por_autorizar. Al cancelar, rechazar la autorización o versionar el alcance se liberan las reservas afectadas con baja lógica y auditoría. Reasignar antes de autorizar recalcula estimado y total de OT; luego se conserva el presupuesto autorizado. |
 | D67 | Se admite registrar importe y evidencia de factura de proveedor en en_calidad y liberada, con auditoría y sin transición de estatus (implementación en 3b). |
 | D68 | Se restablece en pantalla la solicitud y autorización de adicionales; D41 sigue vigente para materiales generales. |
+| D69 | MVP6: planta inmutable en almacenes y centros de consumo; responsable de almacén con usuario existente y activo (`usuarios.status = 1`). La baja de almacén o insumo requiere saldo cero; la unidad base de un insumo solo cambia sin movimientos, conversiones ni niveles registrados. Los motivos permiten alta, baja y reactivación sin edición. |
+| D70 | Todo material sale del almacén con documento. Reemplaza D41 para materiales generales: todo insumo existe en el catálogo y se descuenta del almacén. Las OT anteriores al almacén quedan marcadas como históricas y conservan su captura manual. |
+| D71 | Vale con encabezado y líneas, folio e inmutabilidad. Folio consecutivo sin huecos por planta y serie. Los movimientos no se editan ni se borran: un error se corrige con reverso exacto (si no hay movimientos posteriores) o con ajuste de corrección de captura. Motivo obligatorio en ajustes y devoluciones a proveedor. |
+| D72 | 10 tipos de movimiento. Entradas: inventario inicial, compra, devolución de OT, ajuste positivo y traspaso. Salidas: a OT, a centro de consumo (sin OT), devolución a proveedor, ajuste negativo y traspaso. Motivos por catálogo según la dirección del movimiento. |
+| D73 | Conversiones de unidades por insumo. Se captura en unidad alterna y todo se guarda en la unidad base; el factor se congela en la línea; si la base no admite decimales, la cantidad convertida debe ser entera. |
+| D74 | Almacén y estados de la OT. Salidas en autorizada, en_proceso y adicional_por_autorizar; devoluciones también en en_calidad, liberada y cancelada, al costo de su salida; sin reversa automática al cancelar; cierre con consumo registrado o confirmación de consumo cero; consumo real por OT + insumo. |
+| D75 | Costeo y alerta de variación. Existencia por almacén con cantidad y valor total (promedio = valor ÷ cantidad); la salida que deja cero se lleva el valor restante; devolución a proveedor al promedio actual. % general de variación en srv_cat_parametros (10 %, P-19); la alerta no bloquea, pide confirmación y queda marcada. |
+| D76 | API de almacén: las seis rutas de status usan POST con permiso d, como Catálogos y Tarifas. Las altas POST requieren w. |
+| D77 | Las OT históricas (materiales_historicos = 1) no admiten salidas ni devoluciones del almacén y conservan su captura manual. |
+| D78 | Los vales de OT no se revierten. Una salida equivocada se corrige con una devolución de OT. Las devoluciones parciales usan half-up al costo de la salida, limitadas al importe pendiente; la devolución total pendiente toma el importe restante exacto. |
+| D79 | Los selectores de responsable y receptor de almacén consultan usuarios activos por nombre con SRV_ALMACEN r, mínimo dos caracteres y máximo 20 resultados de ID y nombre. Planta reutiliza el catálogo del MRP. |
+| D80 | El estimado de OT consulta insumos activos por clave o descripción con SRV_ORDENES r, mínimo dos caracteres y máximo 20 resultados de ID, clave, descripción y unidad base. Editar el estimado no exige permiso de almacén. Registrar salidas y devoluciones exige SRV_ALMACEN w. |
+| D81 | El acceso a almacén reutiliza `Srv_permisosService::scopeFilters()` y los alcances de `RoleEnum`. `total` = todas las plantas (filtros `[]`), `planta` y `propio` = planta del usuario autenticado. Los vales con OT exigen además `canView` de la OT. Almacenes, centros, vales, existencias, kárdex y salidas de OT se filtran por planta. Detalle, existencias o kárdex de almacén ajeno devuelven 404. Los listados filtran filas y totales. Escrituras y reintentos UUID ajenos devuelven 403 sin datos. La planta inmutable de almacenes y centros se valida antes de la transacción. En una escritura, el alcance de la OT se valida después de su `FOR UPDATE` y un rechazo revierte la transacción. El reintento UUID comprueba el alcance del vale existente mediante lectura. Se conserva OT → folio → catálogos `FOR SHARE` → existencias `FOR UPDATE`. Insumos, unidades, conversiones, motivos y parámetro son globales. |
 
 ### MVP4 — planificación de los bloques siguientes
 
 - Bloque 2 (catálogos y tarifas): API, Requests, Services y Models de proveedores y tarifas; habilitación separada de SRV_TARIFAS en srv_009. Validar unicidad concurrente de RFC salvo genéricos y recalcular tarifas con historial.
 - Bloque 3 (alcance, ejecución y costos): aplicar D54 en la transacción que versiona el alcance. Crear registros de evidencia asociados a la actividad nueva con los documentos vigentes, manteniendo los registros de la versión anterior. Si comparten el archivo privado, protegerlo mientras existan referencias históricas o vigentes. Validar pertenencia a la OT y permiso de descarga. Congelar identidad del proveedor al autorizar y tarifa al asignar en agenda e inicio; separar ejecución externa de los tramos y presentar los tres conceptos de costo.
 - Bloque 4 (pantallas y pruebas): probar versionado con cotización y factura, conservación de vínculos anteriores, múltiples versiones, vigencia, descarga y rollback transaccional fallido. Probar RFC genéricos y duplicados, permisos salariales, congelamiento, recálculo, asignación antes/después de autorización, cotización/factura, reprocesos y regresión de OT anteriores.
+
+## MVP6 — almacén de insumos de servicio
+
+### Alcance funcional
+
+- Menú Almacén (`/srv_inventario`), con Existencias, Vales, Kárdex y Configuración. Catálogos de almacenes por planta, insumos, unidades base y alternas con conversiones, niveles, centros de consumo, motivos y porcentaje de variación.
+- Siete tipos de vale desde Almacén: inventario inicial, compra, ajuste positivo, ajuste negativo, traspaso, salida a centro de consumo y devolución a proveedor. Desde la OT se registran salida a OT y devolución de OT. Un traspaso genera dos afectaciones de existencias (salida y entrada), por lo que el kárdex distingue los diez tipos de movimiento de D72.
+- Cada vale conserva folio (`E`, `S`, `A`, `T` o `R` seguido del consecutivo de seis dígitos), UUID de operación, encabezado y líneas inmutables. Consecutivo sin huecos por planta y serie. Existencias, folio, afectaciones y auditoría se registran en una transacción. Reintentar el mismo UUID devuelve el vale registrado.
+- Existencias por almacén e insumo en unidad base, cantidad y valor total. Promedio ponderado = valor / cantidad, con cantidad a cuatro decimales, costo unitario a cuatro e importe a dos. La captura alterna congela el factor usado; si una salida agota la existencia, se lleva el valor exacto restante. El aviso de variación compara el promedio resultante con el anterior, usando el umbral del insumo o el general (10 % inicial, P-19), y conserva la confirmación.
+- Reversos exactos de vales sin OT con motivo obligatorio y sin movimientos posteriores de los pares almacén/insumo afectados. Si hay movimientos posteriores, la corrección procede mediante el ajuste pertinente. Los vales de OT se corrigen por devolución vinculada a su línea de origen, con tope de cantidad e importe y costo original (D78).
+- OT nuevas (`materiales_historicos=0`): alcance y adicionales seleccionan insumos activos y unidad base. El costo unitario vacío se propone con el promedio ponderado de la planta y puede sustituirse por un costo estimado explícito. Ejecución muestra consumo neto de almacén por insumo, estimado vigente (incluidos adicionales autorizados), real y desviación; el costo real de materiales se deriva de los vales. Al cierre sin cantidad neta consumida se requiere `confirmar_consumo_cero=true` y se guarda usuario y fecha.
+- OT existentes al habilitar almacén (`materiales_historicos=1`): conservan captura, costos y cierre manuales. Cancelar una OT nueva conserva sus movimientos y permite devolución; no genera reversos automáticos. Las reglas de ejecución técnica y externa de MVP4 siguen vigentes.
+
+### Permisos y estatus
+
+| Permiso | Operación |
+| --- | --- |
+| `SRV_SERVICIOS r` | Menú Servicios |
+| `SRV_ALMACEN r` | Pantalla y consultas de almacén, catálogos, receptores, vales, existencias, kárdex y salidas por devolver |
+| `SRV_ALMACEN w` | Altas de catálogos y conversiones, registro de vales, salidas y devoluciones de OT |
+| `SRV_ALMACEN u` | Edición de catálogos que la admiten, niveles, conversiones, parámetro de variación y reversos permitidos |
+| `SRV_ALMACEN d` | Baja lógica y reactivación de catálogos y conversiones |
+| `SRV_ORDENES r` | Detalle, selector de insumos activos y consulta de consumo de la OT dentro de su alcance |
+| `SRV_ORDENES w/u/d` | Operación, autorización/cierre y cancelación según el flujo vigente |
+
+Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_autorizar`. Las devoluciones también en `en_calidad`, `liberada` y `cancelada`. El almacén es de la planta de la OT y el receptor de una salida es un usuario activo. El backend vuelve a validar estatus, permisos y pendiente al registrar el vale. La consulta de insumos del estimado funciona con `SRV_ORDENES r` sin acceso a almacén (D80).
+
+### Tablas y habilitación
+
+| Tabla (`srv_010_almacen_servicio.sql`) | Uso |
+| --- | --- |
+| `srv_cat_almacenes` | Almacenes por planta, clave y responsable activo |
+| `srv_cat_unidades` | Unidades y precisión de captura |
+| `srv_cat_insumos` | Catálogo de insumos, unidad base y umbral de variación opcional |
+| `srv_cat_insumo_conversiones` | Factor de unidad alterna a base por insumo |
+| `srv_cat_niveles_inventario` | Mínimo, punto de reorden y máximo por almacén e insumo |
+| `srv_cat_centros_consumo` | Destinos de consumo sin OT por planta |
+| `srv_cat_motivos_movimiento` | Motivos por tipo y requisito de texto |
+| `srv_cat_parametros` | `SRV_ALMACEN_VARIACION_PCT` (10 % inicial) |
+| `srv_tra_existencias` | Cantidad y valor total vigente por almacén e insumo |
+| `srv_tra_alm_folios` | Consecutivos por planta y serie |
+| `srv_tra_alm_documentos` | Encabezados de vales, UUID, destino, OT y referencia de reverso |
+| `srv_tra_alm_lineas` | Afectaciones inmutables, unidad de captura, factor, costo, importe, saldo resultante y línea de origen |
+| `srv_tra_materiales` (ampliada) | `idinsumo` para el estimado de OT con almacén |
+| `srv_tra_ordenes` (ampliada) | `materiales_historicos`, `consumo_cero_por` y `consumo_cero_fecha` |
+
+`srv_011_modulo_almacen.sql` habilita el módulo 214 `SRV_ALMACEN` y los permisos iniciales del rol local. Las decisiones aplicables son D69–D81 de la tabla anterior. Ver [habilitación](habilitacion.md) para las migraciones y carga inicial, [contrato API](contrato-api.md) para rutas y respuestas, [guion de pruebas](guion-pruebas.md) para aceptación y [guía visual](guia-visual.md) para las pantallas.
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): `start` solo desde `autorizada`.
@@ -96,7 +156,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | --- | --- |
 | `srv_tra_ordenes` | Cabecera: folio, VIN, tipo, estatus, planta, solicitante (`usuarioid`), responsable, totales |
 | `srv_tra_actividades` | Alcance y ejecución; un adicional es una actividad con `origen='adicional'` y `estatus_autorizacion`; ejecutor, proveedor, identidad fiscal congelada y tarifa congelada (MVP4) |
-| `srv_tra_materiales` | Cantidades y costos estimados y consumidos |
+| `srv_tra_materiales` | Cantidades y costos estimados; captura de consumo manual en OT históricas, vínculo a insumo en OT con almacén |
 | `srv_tra_inspecciones` | Inicial y de calidad; `respuestas` en JSON; `intento` en calidad |
 | `srv_tra_evidencias` | Fotos y archivos; `tipo_archivo` foto, pdi o documento; `idinspeccion` liga el PDI y las fotos a su inspección, y `reactivo_clave` a su reactivo; `idactividad` y `tipo_documento` identifican cotizaciones y facturas |
 | `srv_tra_historial` | Línea de tiempo: acción, estatus anterior y nuevo, comentario |
@@ -119,7 +179,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 Convenciones: PK `id<entidad>` BIGINT, `estado` 0/1/2 sin borrado físico, `created_at/by`, `updated_at/by`, `utf8mb4_general_ci`. `created_by` también es quién inspecciona, sube o solicita.
 
 ## Fuera del MVP (incrementos)
-I2 almacén de insumos · I3 WMS bidireccional · I4 operación del taller y correos · I5 autorización multinivel · I6 reportes · I7 clientes externos. Los cargos extra de proveedor se incorporan en MVP4 (D46).
+I3 WMS bidireccional · I4 operación del taller y correos · I5 autorización multinivel · I6 reportes · I7 clientes externos. Los cargos extra de proveedor se incorporan en MVP4 (D46) y el almacén de insumos I2 en MVP6.
 
 ## Pendientes que afectan el código
 P-01 roles reales (hoy provisionales en `RoleEnum`) · P-04 formato del folio · P-07 nombres oficiales de estatus · P-09 PDI obligatorio · P-13 zona horaria: las tablas del taller guardan hora de México y las demás, `created_at` en UTC · P-15 tarifa por hora: captura manual para actividades previamente asignadas sin tarifa congelada; nuevas asignaciones según D48 y D56 · P-18 horas por periodo salarial inicialmente 48 semanal, 96 quincenal, 208 mensual · P-20 inicio y fin externos con SRV_ORDENES w.

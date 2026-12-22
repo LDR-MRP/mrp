@@ -31,6 +31,26 @@ class Srv_ordenModel extends Mysql
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    public function supplies(string $query): array
+    {
+        $pattern = '%' . strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        return $this->select_all("SELECT s.idinsumo, s.clave, s.descripcion, u.clave AS unidad
+            FROM srv_cat_insumos s JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
+            WHERE s.estado = 2 AND (s.clave LIKE ? ESCAPE '!' OR s.descripcion LIKE ? ESCAPE '!')
+            ORDER BY s.descripcion, s.idinsumo LIMIT 20", [$pattern, $pattern]);
+    }
+
+    public function supplyDecimals(array $ids): array
+    {
+        if (!$ids) {
+            return [];
+        }
+        $marks = implode(', ', array_fill(0, count($ids), '?'));
+        return $this->select_all("SELECT s.idinsumo, u.decimales AS decimales_unidad
+            FROM srv_cat_insumos s JOIN srv_cat_unidades u ON u.idunidad = s.idunidad
+            WHERE s.idinsumo IN ($marks)", $ids);
+    }
+
     public function updateHeader(int $id, array $data, int $userId): bool
     {
         $values = array_intersect_key($data, array_flip([
@@ -111,6 +131,14 @@ class Srv_ordenModel extends Mysql
             "UPDATE {$this->table} SET total_estimado = ?, total_real = ?, updated_by = ?, updated_at = NOW()
              WHERE idorden = ?",
             [$estimated, $actual, (int)$userId, (int)$id]
+        );
+    }
+
+    public function confirmZeroConsumption(int $id, int $userId): bool
+    {
+        return (bool)$this->update(
+            "UPDATE {$this->table} SET consumo_cero_por = ?, consumo_cero_fecha = NOW() WHERE idorden = ?",
+            [$userId, $id]
         );
     }
 

@@ -36,6 +36,14 @@ class Srv_ordenesController
         });
     }
 
+    public function supplies()
+    {
+        return $this->respond(
+            fn(array $payload) => $this->orders()->supplies($payload['q'], $this->request['auth_user']),
+            new OrdenRequests\SupplySearchRequest(['q' => $_GET['q'] ?? null])
+        );
+    }
+
     public function vinLookup(string $vin)
     {
         return $this->respond(function () use ($vin) {
@@ -61,6 +69,13 @@ class Srv_ordenesController
     {
         return $this->respond(function () use ($id) {
             return $this->orders()->show($id, $this->request['auth_user']);
+        });
+    }
+
+    public function consumption(int $id)
+    {
+        return $this->respond(function () use ($id) {
+            return $this->orders()->consumption($id, $this->request['auth_user']);
         });
     }
 

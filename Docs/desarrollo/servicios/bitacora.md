@@ -8,6 +8,128 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-21 22:50 (America/Mexico_City) · A/B · Revisión D81
+- `Srv_inventario` usa el contexto de sesión de `Inv_llaves::getPlantaFiltro()` y `idUser` del mismo controlador. `canView` requiere `usuarioid` o `plantaid`, ambos presentes en `Srv_movimientoModel::order()`.
+- Reintento UUID de OT valida alcance por lectura sin transacción. ERROR incluye clase, archivo y línea de la excepción sin su mensaje. Pruebas de OT propia, reintentos y logs actualizadas.
+- El umbral de variación y las unidades del reverso se leen antes del bloqueo de existencias, respetando OT → folio → catálogos `FOR SHARE` → existencias `FOR UPDATE`.
+- Regresión de 12 suites PHP (2550 comprobaciones/casos, movimientos 277 y catálogos de almacén 270), E2E MVP4 11 casos con rollback y conteos idénticos en 37 tablas, JS 45 comprobaciones. Cero fallos. Lint de 5 PHP y `git diff --check` correctos.
+- Pendiente ejecutar 6-PER-05 autenticado en navegador con MySQL real. Sin migraciones ni commit.
+
+## 2026-12-21 16:49 (America/Mexico_City) · A/B · MVP6 precommit D81
+- Permisos, movimientos, modelos y servicios de catálogos de almacén: alcance por planta con la política existente, `canView` de OT bajo bloqueo, rechazo previo de catálogos ajenos, UUID protegido en ambos caminos y logs WARNING/ERROR sin payload. MovimientoRequest inicializa líneas.
+- Pantalla y configuración de almacén: selector de plantas según alcance. README D81, contrato API y guion 6-PER-05 actualizados.
+- Regresión sin fallos en las 12 suites PHP (2543 comprobaciones/casos, movimientos 270 y catálogos de almacén 270), E2E MVP4 11 casos con rollback y conteos idénticos en 37 tablas, suite JS 45 comprobaciones.
+- Lint de 14 PHP y un JS correcto. `git diff --check` correcto. Pendiente ejecutar 6-PER-05 autenticado en navegador con MySQL real. Sin migraciones ni commit.
+
+## 2026-12-21 15:57 (America/Mexico_City) · A/B · MVP6 6c: documentación final
+- README: alcance de almacén y OT, nueve tipos de vale, diez tipos de movimiento, permisos, estatus, tablas de srv_010 y decisiones D69–D80. I2 incorporado al MVP6.
+- Guion de pruebas: 39 casos manuales MVP6 (catálogos, siete vales, conversiones, variación, reversos, existencias, kárdex, OT, cierre y permisos). Conservados los 32 casos MVP4 con requisitos de materiales y cierre actualizados.
+- Habilitación: srv_010 y srv_011, SRV_ALMACEN = 214, utf8mb4, carga inicial de unidades/almacenes/centros y permisos. Guía visual de las pantallas y formato compartido del almacén.
+- Verificación: 12 suites PHP autónomas (2460 comprobaciones/casos) y suite JS (45), cero fallos; IDs del guion, tablas y enlaces locales comprobados; git diff --check correcto.
+- MVP6 completado en código y documentación. Pendiente ejecutar el guion manual autenticado con MySQL real y habilitar por ambiente. Sin migraciones ejecutadas ni commit.
+
+## 2026-12-21 15:43 (America/Mexico_City) · B frontend / A backend · MVP6 6b: OT con almacén
+- Vista de OT y ordenes/show.js: selector activo en alcance y adicionales, costo opcional con promedio al guardar, unidad base de lectura, consumo por insumo con precisión de unidad, vales según D74 y confirmación de consumo cero. OT históricas conservan captura y payload anteriores.
+- Modal de salida con almacén de la planta, receptor y unidades base/alternas; devolución por salida pendiente, con tope y costo original. UUID por formulario y utilidades extraídas a inventario/utils.js para ambas vistas.
+- Srv_ordenesController, Srv_ordenesService, Srv_ordenModel y SupplySearchRequest: catálogo ligero con SRV_ORDENES r (D80) y precisión de unidad en consumo. Inserción única de ruta aprobada; contrato actualizado.
+- Lint de 11 PHP, node --check de 4 JS, 12 suites PHP autónomas (2460 comprobaciones/casos), 45 comprobaciones JS con dobles y cero fallos. Git diff --check correcto.
+- Pendiente validación autenticada en navegador/MySQL real y bloque 6c. Sin migraciones, operaciones reales de almacén ni commit.
+
+## 2026-12-21 15:20 (America/Mexico_City) · A backend · MVP6 6a: salidas de OT para devolución
+- Srv_movimientoModel, Srv_movimientosService y Srv_movimientosController incorporan consulta por OT con cantidades en unidad base, pendiente por línea y costo original; históricas sin salidas. Permiso SRV_ALMACEN r e inserción aprobada en Routes/api.php.
+- Detalle de OT ya expone plantaid entero; comprobación agregada a test_integracion. Test_almacen_movimientos cubre pendiente inicial, devolución parcial y total, aislamiento, permiso y ruta. Contrato API actualizado.
+- Lint de 6 PHP, 12 suites autónomas con 2450 comprobaciones/casos y cero fallos (almacén movimientos 227, integración 170); git diff --check correcto.
+- Pendiente 6b, 6c y validación autenticada con MySQL real. Sin migraciones ni commit.
+
+## 2026-12-21 14:47 (America/Mexico_City) · B frontend / A backend · MVP6 5c: ajustes de revisión
+- Detalle y reintento de vale devuelven nombre completo del técnico receptor mediante LEFT JOIN, sin otros datos de usuario. Existencias, detalle y kárdex incluyen decimales de unidad base y, cuando aplica, de captura.
+- Formato compartido es-MX en inventario/index.js: importes y valores con $ y 2 decimales, costos y promedios con $ y 4, cantidades con precisión y clave de su unidad. Aplicado también a vista previa y alerta de variación; payload conserva cadenas originales.
+- Lint de 2 PHP, node --check de 4 JS, 35 comprobaciones JS con dobles y 12 suites autónomas sin fallos; almacén movimientos 218, catálogos 250. Contrato actualizado; git diff --check correcto.
+- Pendiente validación autenticada en navegador y bloque 6. Sin movimientos reales, migraciones ni commit.
+
+## 2026-12-21 14:30 (America/Mexico_City) · B frontend · MVP6 5c: operación de almacén
+- Existencias inicial con selector, indicadores filtrables, semáforo, costo promedio ponderado y enlace al kárdex. Vales con filtros, cursor, detalle y alta de siete tipos sin OT; reverso con motivo. Kárdex con selectores y saldos históricos paginados.
+- JS separados existencias.js, vales.js y kardex.js; utilidades de API y búsqueda de usuarios compartidas. Conversión decimal a cuatro posiciones, UUID conservado y confirmación de variación con promedios. Inserción única de menú SRV_ALMACEN r aprobada por Cristian.
+- Lint de 5 PHP, node --check de 5 JS, HTML generado con dobles (pestañas, IDs y orden de scripts) y 24 comprobaciones JS de tipos, conversiones, UUID, confirmación, reverso y cursores. Las 12 suites autónomas pasan; almacén catálogos 250, movimientos 213.
+- Pendiente validación autenticada en navegador y bloque 6 de consumos OT. Sin operaciones de almacén reales, migraciones ni commit; git diff --check correcto.
+
+## 2026-12-21 12:57 (America/Mexico_City) · B frontend / A backend · MVP6 5b: ajustes de revisión
+- Srv_almacenModel incorpora nombre del responsable en listado y detalle, sin otros datos de usuario. Configuración muestra nombre en lista, detalle y selector; motivos muestran Aplica a. Contrato actualizado.
+- srv_010 declara SET NAMES utf8mb4 COLLATE utf8mb4_general_ci; habilitación exige mysql --default-character-set=utf8mb4. Verificadas srv_001 a srv_009: todas declaran SET NAMES utf8mb4 antes de cualquier texto SQL acentuado; sin cambios en ellas.
+- Lint de 2 PHP, node --check y 7 comprobaciones JS con dobles. 12 suites autónomas sin fallos: almacén catálogos 250, movimientos 213; git diff --check correcto.
+- Pendiente validar en navegador y continuar 5c. No se ejecutaron migraciones ni se corrigieron semillas de una BD existente. Sin commit.
+
+## 2026-12-21 12:44 (America/Mexico_City) · B frontend · MVP6 5b: configuración de almacén
+- Pantalla Srv_inventario con guardia SRV_ALMACEN r, vista y partial de configuración; seis subpestañas con lista, búsqueda, detalle, niveles y conversiones. Permisos w/u/d y mensajes de API seguros.
+- JavaScript separado en inventario/index.js (pestañas, API, permisos y errores) y configuracion.js, cargados en ese orden desde la vista. Reutiliza CSS del módulo, catálogo de plantas y búsqueda de usuarios activa; responsable previo se conserva por ID cuando no se conoce su nombre.
+- Lint de 3 PHP y node --check de 2 JS correctos; guardia 403/r y HTML con dobles PHP, 18 comprobaciones JS de formularios, rutas y permisos. 12 suites autónomas sin fallos, almacén catálogos 240 y movimientos 213.
+- Pendiente regenerar autoload por Cristian, validar pantalla autenticada en navegador y continuar 5c. Sin cambios compartidos, consultas de almacén ni commit.
+
+## 2026-12-21 12:32 (America/Mexico_City) · A backend · MVP6 5a: ajustes para pantallas
+- Detalle de vale, reintentos y kárdex con datos descriptivos de insumos, unidades y almacenes en Srv_movimientoModel.
+- Selector GET service-inventory/users con SRV_ALMACEN r, validación de q, 20 usuarios activos máximo y proyección de ID y nombre; controlador, servicio, modelo y UsuarioRequest. Inserción de ruta aprobada por Cristian; contrato y D79 actualizados.
+- Lint de 8 PHP y 12 suites autónomas correctas: almacén catálogos 240, movimientos 213, enums 241, costos 8 casos, catálogos 336, evidencias 145, integración 169, agenda 470, bandeja 300, ejecución externa 204, proveedores 18, tarifas 81. Cero fallos; git diff --check correcto.
+- Pendiente 5b; sin prueba HTTP del nuevo endpoint ni consultas a la BD del almacén. Sin migraciones ni commit.
+
+## 2026-12-21 11:55 (America/Mexico_City) · A backend · MVP6 4b: ajustes finales
+- Cierre lee consumo con FOR SHARE en el bloque SQL de agregación y pagina el resultado; consultas ordinarias conservan lectura sin bloqueo. Prueba SQL actualizada.
+- Aplicada la inserción GET consumption aprobada en Routes/api.php. E2E MVP4 modificada en una sola línea, para confirmar consumo cero al cerrar con facturas.
+- Lint de los cinco PHP ajustados y git diff --check correctos. Las 13 suites pasan: movimientos 208, almacén catálogos 227, enums 241, costos 8 casos, catálogos 336, evidencias 145, integración 169, agenda 470, bandeja 300, ejecución externa 204, proveedores 18, tarifas 81 y E2E MVP4 11 casos.
+- E2E con MySQL real: rollback confirmado, conteos idénticos en las 37 tablas. Pendiente validación de concurrencia real entre devoluciones. Sin migraciones ni commit.
+
+## 2026-12-21 11:34 (America/Mexico_City) · A backend · MVP6 4b: estimado, consumo y cierre de OT
+- `returnOrigin` usa FOR SHARE para leer saldo vigente; prueba SQL actualizada. Cambios de estimado, costos y cierre en modelos, servicios y Requests de OT, controlador y contrato API.
+- OT de almacén: idinsumo activo, unidad base y propuesta de costo ponderado por planta editable; cero si no hay existencias. Costos reales y consumo por insumo desde kárdex, con desviación frente al estimado vigente. Captura y cierre históricos conservados.
+- Cierre con consumo cero exige confirmación, usuario y fecha en la misma transacción; si hay cantidad real ignora la marca. Cancelación conserva movimientos; respuestas de escritura sin r protegen importes.
+- Lint de 14 PHP y git diff --check correctos. Suites autónomas OK: movimientos 208, almacén catálogos 227, enums 241, costos 8 casos, catálogos 336, evidencias 145, integración 168, agenda 470, bandeja 300, ejecución externa 204, proveedores 18.
+- Tarifas: arranque local OK y 81 comprobaciones sin fallos. E2E MVP4: falla «Cierre con facturas: esperado 200, recibido 422» (llamada sin confirmación); rollback con conteos idénticos en 37 tablas. Suite E2E intacta.
+- Diff de una inserción de ruta GET consumption en `/tmp/mvp6-bloque-4b-rutas.diff`, git apply --check correcto; pendiente autorización/aplicación de ruta, decisión sobre E2E y concurrencia real de devoluciones. Sin migraciones ni commit.
+
+## 2026-12-21 11:12 (America/Mexico_City) · A backend · MVP6 4a: movimientos de OT
+- Modificados `Srv_movimientosService`, `Srv_movimientoModel`, `MovimientoRequest`, `test_almacen_movimientos.php`, README (D77/D78) y contrato API. Ruta POST y permiso w existentes.
+- Salidas y devoluciones por OT con bloqueo FOR UPDATE → folio → catálogos → existencias; saldo por devolver consultado en la misma transacción. Se validan planta, estatus, OT histórica, técnico y línea de origen. Reversos de OT rechazados.
+- Reutilizado costeo de salida; devolución sin alerta al costo original, half-up limitado al importe pendiente y saldo exacto final. Pruebas de 3 piezas por 0.02 y 5 por 0.03, incluso con parciales que agotan el importe.
+- Lint de cuatro PHP y git diff --check correctos. Suites sin fallos ni BD: movimientos 208, almacén catálogos 227, enums 241, costos 6 casos, catálogos 336, evidencias 145, integración 165, agenda 470, bandeja 300, ejecución externa 104, proveedores 18.
+- Pendiente 4b y validación de concurrencia real en MySQL/HTTP; pruebas de orden y saldo con dobles. Sin migraciones, cambios en archivos compartidos ni commit.
+
+## 2026-12-21 10:51 (America/Mexico_City) · A backend · MVP6 3b: cursor y rutas
+- Movimientos por cursor de fecha/iddocumento y kárdex por idlinea; limit=50 (máx. 500), next_cursor nulo al final, total solo con con_total=1. Actualizados modelo, servicio, Request, contrato y ambas suites.
+- DDL srv_010 revisado: índice de kárdex cubierto y documentos con índices por almacén/fecha y destino/fecha; falta índice global de documentos por created_at/iddocumento. Migración intacta.
+- Aplicado diff previamente aprobado de seis rutas con AuthMiddleware y un import. Lint de seis PHP correcto; movimientos 132 comprobaciones, catálogos 227, sin fallos ni BD. `git diff --check` correcto.
+- Pendiente autoload por Cristian e integración HTTP/MySQL, incluido EXPLAIN del listado global.
+
+## 2026-12-21 10:18 (America/Mexico_City) · A backend · MVP6 correcciones 3a y bloque 3b
+- `Mysql::update()` devuelve booleano; upserts de contador y existencias aceptan cero filas afectadas, con prueba de ambos casos. Técnico obligatorio en salida a centro, motivo obligatorio en reverso y validación de decimales de la unidad capturada. D76 conserva la regla API antes incluida en D70.
+- Creado `Srv_movimientosController` y `ConsultaMovimientoRequest`; modelo y servicio incluyen listados paginados de vales y kárdex, stock con niveles y semáforo, y permisos r/w/u. Contrato API actualizado.
+- Lint de siete PHP correcto; suites movimientos 110 comprobaciones y catálogos 227, sin fallos ni BD; `git diff --check` correcto.
+- Diff de seis rutas con AuthMiddleware y un import en `/tmp/mvp6-bloque-3b-rutas.diff`, verificado con `git apply --check`. Pendiente aprobación de rutas, autoload por Cristian e integración HTTP/MySQL.
+
+## 2026-12-21 10:04 (America/Mexico_City) · A backend · MVP6 bloque 3a
+- Incorporadas D70–D75 de Drive al README; conservada la regla API de D70 del bloque 2c.
+- Creados `Srv_movimientoModel`, `Srv_movimientosService`, `MovimientoRequest`, `ReversoRequest` y `test_almacen_movimientos.php`: vales sin OT, folios, existencias, costeo BCMath, alerta, idempotencia y reverso exacto en transacción.
+- Lint de los cinco PHP correcto en mrp-app; suites movimientos 60 comprobaciones, catálogos 227 y costos 6 casos, sin fallos ni BD; `git diff --check` correcto.
+- Pendiente bloque 3b (API, consultas y aprobación de inserciones en rutas), autoload por Cristian e integración real con MySQL.
+
+## 2026-12-21 09:44 (America/Mexico_City) · A backend · MVP6 cierre 2c
+- Inserciones de rutas aprobadas por Cristian: 29 endpoints de inventario con `AuthMiddleware`; las seis rutas de status usan POST y permiso d, según D70 y el patrón existente. Núcleo intacto.
+- Suite `test_almacen_catalogos.php`: 227 comprobaciones sin fallos, incluye métodos HTTP, controladores, middleware y permisos. Lint de Routes/api.php y suite correcto; sin BD.
+- Pendiente regenerar autoload por Cristian y validar HTTP en entorno local.
+
+## 2026-12-21 09:31 (America/Mexico_City) · A backend · MVP6 revisión 2b y preparación 2c
+- Motivos reactivables; unidad base bloqueada con conversiones, niveles o movimientos; bajas con saldo positivo devuelven 409; planta inmutable y responsable activo en almacenes; errores 500 registrados con metadatos de excepción sin payload. D69 agregado.
+- Creado `Srv_inventarioController.php` con 29 operaciones, permisos por método y validación de IDs. Propuesta de inserciones para `Routes/api.php` y soporte `Route::patch()` pendiente de aprobación; archivos compartidos sin editar.
+- Verificación: lint de 8 PHP, suite de almacén con 133 comprobaciones sin fallos y `git apply --check` de ambos diffs; sin BD. Pendiente aplicar rutas y regenerar autoload por Cristian.
+
+## 2026-12-20 23:46 (America/Mexico_City) · A backend · MVP6 bloque 2b
+- Creados ocho Requests y tres modelos/servicios para almacenes, niveles, unidades, insumos, conversiones, centros de consumo, motivos y parámetro de variación.
+- Bases de inventario comparten validación decimal, SQL parametrizado, permisos SRV_ALMACEN y transacción con bloqueo de catálogo y auditoría; claves únicas respetan el DDL de srv_010.
+- Verificación: `php -l` en los 18 PHP nuevos y `test_almacen_catalogos.php` con 78 comprobaciones sin fallos, dobles en memoria y sin BD. Pendiente bloque 2c y regeneración de autoload por Cristian.
+
+## 2026-12-20 23:35 (America/Mexico_City) · A backend · MVP6 bloque 2a
+- Creados `migrations/srv_011_modulo_almacen.sql` y `migrations/srv_011_rollback_local.sql`: módulo 214, permisos r/w/u/d para el rol 81 y protección ante colisiones de ID o título.
+- Migración idempotente según srv_009; conserva permisos existentes. Reversa local limitada al módulo identificado por ID y título.
+- Verificación estática con `git diff --check`; migraciones sin ejecutar. Pendiente aplicación por Cristian y bloque 2b.
+
 ## 2026-12-20 18:19 (America/Mexico_City) · B frontend · MVP4 bloque 4b
 - OT: selector de ejecutor, cotización y factura por ID vigente, alertas y ejecución externa sin horas; lectura con identidad del ejecutor y evidencias vinculadas.
 - Alcance: revisión del payload confirma idactividad existente, tipo_ejecutor explícito e idproveedor (null para técnico); proveedor con horas cero. Inicio asigna solo técnicos.

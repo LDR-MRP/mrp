@@ -93,7 +93,44 @@ try {
         }
         echo 'OK: ' . $name . PHP_EOL;
     }
-    echo 'OK: ' . count($cases) . ' casos de costos, sin base de datos.' . PHP_EOL;
+    $activities = [
+        ['idactividad' => 1, 'origen' => 'original', 'costo_estimado' => '100.00', 'costo_real' => '110.00'],
+        ['idactividad' => 2, 'origen' => 'adicional', 'estatus_autorizacion' => 'autorizada', 'costo_estimado' => '10.00', 'costo_real' => '12.00'],
+        ['idactividad' => 3, 'origen' => 'adicional', 'estatus_autorizacion' => 'pendiente', 'costo_estimado' => '99.00'],
+        ['idactividad' => 4, 'origen' => 'adicional', 'estatus_autorizacion' => 'no_autorizada', 'costo_estimado' => '99.00'],
+        ['idactividad' => 5, 'origen' => 'original', 'estado' => 0, 'costo_estimado' => '99.00'],
+    ];
+    $material = static fn(int $id, ?int $activity, string $quantity, string $cost): array => [
+        'idinsumo' => $id, 'idactividad' => $activity, 'descripcion' => 'Prueba', 'unidad' => 'PZ',
+        'cantidad_estimada' => $quantity, 'costo_unitario_estimado' => $cost,
+        'cantidad_consumida' => '99.000', 'costo_unitario_real' => '99.0000',
+    ];
+    $materials = [
+        $material(1, 1, '2', '4'), $material(1, 2, '1', '3'), $material(2, null, '1', '2'),
+        $material(4, 3, '99', '99'), $material(4, 4, '99', '99'), $material(4, 5, '99', '99'),
+        ['estado' => 0] + $material(1, null, '99', '99'),
+    ];
+    $actual = [
+        ['idinsumo' => 1, 'descripcion' => 'Prueba', 'unidad' => 'PZ', 'cantidad_real' => '2.5000', 'importe_real' => '7.01'],
+        ['idinsumo' => 3, 'descripcion' => 'No presupuestado', 'unidad' => 'PZ', 'cantidad_real' => '0.5000', 'importe_real' => '0.03'],
+    ];
+    $expected = ['estimado' => ['mano_obra' => 110.0, 'servicios_externos' => 0.0, 'materiales' => 13.0, 'total' => 123.0],
+        'real' => ['mano_obra' => 122.0, 'servicios_externos' => 0.0, 'materiales' => 7.04, 'total' => 129.04]];
+    if ($service->calculate($activities, $materials, $actual) !== $expected
+        || $service->calculate($activities, $materials, [])['real']['materiales'] !== 0.0) {
+        throw new RuntimeException('Falló: costo de materiales de almacén, incluido consumo cero.');
+    }
+    echo "OK: costo real neto de almacén e importes manuales ignorados\n";
+    $rows = array_column($service->consumption($activities, $materials, $actual), null, 'idinsumo');
+    if (array_keys($rows) !== [1, 2, 3]
+        || $rows[1]['cantidad_estimada'] !== 3.0 || $rows[1]['cantidad_real'] !== 2.5
+        || $rows[1]['importe_estimado'] !== 11.0 || $rows[1]['importe_real'] !== 7.01
+        || $rows[1]['desviacion_cantidad'] !== -0.5 || $rows[1]['desviacion_importe'] !== -3.99
+        || $rows[2]['desviacion_importe'] !== -2.0 || $rows[3]['desviacion_importe'] !== 0.03) {
+        throw new RuntimeException('Falló: estimado vigente, consumo por insumo y desviación.');
+    }
+    echo "OK: estimado vigente y consumo por insumo, incluidos fuera de presupuesto\n";
+    echo 'OK: ' . (count($cases) + 2) . ' casos de costos, sin base de datos.' . PHP_EOL;
 } catch (Throwable $e) {
     fwrite(STDERR, $e->getMessage() . PHP_EOL);
     exit(1);

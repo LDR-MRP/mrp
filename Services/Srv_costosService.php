@@ -9,7 +9,7 @@ class Srv_costosService
      * anidados y materiales generales como segundo argumento (Detalle de OT).
      * costo_estimado/costo_real son importes de mano de obra interna o servicios externos según el ejecutor.
      */
-    public function calculate(array $actividades, array $materiales = []): array
+    public function calculate(array $actividades, array $materiales = [], ?array $consumo = null): array
     {
         $costos = [
             'estimado' => ['mano_obra' => '0.00', 'servicios_externos' => '0.00', 'materiales' => '0', 'total' => '0.00'],
@@ -18,8 +18,7 @@ class Srv_costosService
         $incluidas = [];
         foreach ($actividades as $actividad) {
             $activa = !isset($actividad['estado']) || (int)$actividad['estado'] !== 0;
-            $presupuestada = $activa && (($actividad['origen'] ?? 'original') === 'original'
-                || ($actividad['estatus_autorizacion'] ?? null) === 'autorizada');
+            $presupuestada = $this->budgeted($actividad);
             if (isset($actividad['idactividad'])) {
                 $incluidas[(int)$actividad['idactividad']] = $presupuestada;
             }
@@ -37,18 +36,19 @@ class Srv_costosService
                 $costos['real'][$concepto], (string)($actividad['costo_real'] ?? 0), 2
             );
             foreach ($actividad['materiales'] ?? [] as $material) {
-                $this->addMaterial($costos, $material, $presupuestada);
+                $this->addMaterial($costos, $material, $presupuestada, $consumo === null);
             }
         }
         foreach ($materiales as $material) {
             $id = $material['idactividad'] ?? null;
-            $this->addMaterial($costos, $material, $id === null || ($incluidas[(int)$id] ?? false));
+            $this->addMaterial($costos, $material, $id === null || ($incluidas[(int)$id] ?? false), $consumo === null);
+        }
+        foreach ($consumo ?? [] as $row) {
+            $costos['real']['materiales'] = bcadd($costos['real']['materiales'], (string)$row['importe_real'], 2);
         }
         foreach (['estimado', 'real'] as $tipo) {
             // Redondear los materiales solo después de sumar todos los productos.
-            $materials = $costos[$tipo]['materiales'];
-            $half = bccomp($materials, '0', self::MATERIAL_SCALE) < 0 ? '-0.005' : '0.005';
-            $costos[$tipo]['materiales'] = bcadd($materials, $half, 2);
+            $costos[$tipo]['materiales'] = $this->roundMoney($costos[$tipo]['materiales']);
             $costos[$tipo]['total'] = bcadd(
                 bcadd($costos[$tipo]['mano_obra'], $costos[$tipo]['servicios_externos'], 2),
                 $costos[$tipo]['materiales'],
@@ -60,18 +60,100 @@ class Srv_costosService
         return $costos;
     }
 
-    private function addMaterial(array &$costos, array $material, bool $presupuestado): void
+    public function isHistorical(array $order): bool
+    {
+        return (int)($order['materiales_historicos'] ?? 1) === 1;
+    }
+
+    /** Completa el estimado de una OT vinculada a almacén con su unidad base y promedio de planta. */
+    public function inventoryMaterial(array $order, mixed $material, Srv_alcanceModel $model): array
+    {
+        $id = is_array($material) ? ($material['idinsumo'] ?? null) : null;
+        if (is_bool($id) || filter_var($id, FILTER_VALIDATE_INT) === false || (int)$id < 1) {
+            throw new InvalidArgumentException(json_encode(['idinsumo' => 'Selecciona un insumo activo.']));
+        }
+        $row = $model->inventoryEstimate((int)$id, (int)$order['plantaid']);
+        if (!$row) {
+            throw new InvalidArgumentException(json_encode(['idinsumo' => 'Selecciona un insumo activo.']));
+        }
+        $material['idinsumo'] = (int)$id;
+        $material['unidad'] = $row['unidad'];
+        $material['descripcion'] ??= $row['descripcion'];
+        if (!isset($material['costo_unitario_estimado'])) {
+            $quantity = (string)$row['cantidad_planta'];
+            $material['costo_unitario_estimado'] = bccomp($quantity, '0', 4) === 0 ? '0.0000'
+                : bcadd(bcdiv((string)$row['valor_planta'], $quantity, 5), '0.00005', 4);
+        }
+        return $material;
+    }
+
+    /** Estimado vigente y consumo neto de kárdex, agrupados por insumo. */
+    public function consumption(array $activities, array $materials, array $actual): array
+    {
+        $budgeted = [];
+        foreach ($activities as $activity) {
+            $budgeted[(int)$activity['idactividad']] = $this->budgeted($activity);
+        }
+        $rows = [];
+        foreach ($actual as $row) {
+            $rows[(int)$row['idinsumo']] = $row + ['cantidad_estimada' => '0', 'importe_estimado' => '0'];
+        }
+        foreach ($materials as $material) {
+            $activityId = $material['idactividad'] ?? null;
+            if ((int)($material['estado'] ?? 2) === 0 || !isset($material['idinsumo'])
+                || ($activityId !== null && !($budgeted[(int)$activityId] ?? false))) {
+                continue;
+            }
+            $id = (int)$material['idinsumo'];
+            $rows[$id] ??= [
+                'idinsumo' => $id, 'descripcion' => $material['descripcion'], 'unidad' => $material['unidad'],
+                'cantidad_estimada' => '0', 'importe_estimado' => '0', 'cantidad_real' => '0', 'importe_real' => '0',
+            ];
+            $rows[$id]['cantidad_estimada'] = bcadd($rows[$id]['cantidad_estimada'], (string)$material['cantidad_estimada'], 4);
+            $rows[$id]['importe_estimado'] = bcadd($rows[$id]['importe_estimado'], $this->materialEstimate($material), self::MATERIAL_SCALE);
+        }
+        ksort($rows, SORT_NUMERIC);
+        foreach ($rows as &$row) {
+            $row['idinsumo'] = (int)$row['idinsumo'];
+            $estimate = $this->roundMoney($row['importe_estimado']);
+            $row['desviacion_cantidad'] = (float)bcsub((string)$row['cantidad_real'], $row['cantidad_estimada'], 4);
+            $row['desviacion_importe'] = (float)bcsub((string)$row['importe_real'], $estimate, 2);
+            $row['cantidad_estimada'] = (float)$row['cantidad_estimada'];
+            $row['cantidad_real'] = (float)$row['cantidad_real'];
+            $row['importe_estimado'] = (float)$estimate;
+            $row['importe_real'] = (float)$row['importe_real'];
+        }
+        unset($row);
+        return array_values($rows);
+    }
+
+    private function budgeted(array $activity): bool
+    {
+        return (int)($activity['estado'] ?? 2) !== 0 && (($activity['origen'] ?? 'original') === 'original'
+            || ($activity['estatus_autorizacion'] ?? null) === 'autorizada');
+    }
+
+    private function materialEstimate(array $material): string
+    {
+        return bcmul((string)($material['cantidad_estimada'] ?? 0), (string)($material['costo_unitario_estimado'] ?? 0), self::MATERIAL_SCALE);
+    }
+
+    private function roundMoney(string $value): string
+    {
+        return bcadd($value, bccomp($value, '0', self::MATERIAL_SCALE) < 0 ? '-0.005' : '0.005', 2);
+    }
+
+    private function addMaterial(array &$costos, array $material, bool $presupuestado, bool $manual): void
     {
         if (isset($material['estado']) && (int)$material['estado'] === 0) {
             return;
         }
         if ($presupuestado) {
-            $estimated = bcmul(
-                (string)($material['cantidad_estimada'] ?? 0),
-                (string)($material['costo_unitario_estimado'] ?? 0),
-                self::MATERIAL_SCALE
-            );
+            $estimated = $this->materialEstimate($material);
             $costos['estimado']['materiales'] = bcadd($costos['estimado']['materiales'], $estimated, self::MATERIAL_SCALE);
+        }
+        if (!$manual) {
+            return;
         }
         $actual = bcmul(
             (string)($material['cantidad_consumida'] ?? 0),

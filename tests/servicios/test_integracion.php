@@ -37,6 +37,16 @@ class IntegracionPDO extends PDO
             public function __construct(private string $sql) {}
             public function execute(?array $params = null): bool { Mysql::record($this->sql, $params ?? []); return true; }
             public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array { return []; }
+            public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+            {
+                if (str_contains($this->sql, 'FROM srv_cat_insumos i')) {
+                    return ['idinsumo' => 7, 'descripcion' => 'Insumo', 'unidad' => 'PZ'];
+                }
+                if (str_contains($this->sql, 'SUM(e.cantidad)')) {
+                    return ['cantidad_planta' => '10.0000', 'valor_planta' => '26.00'];
+                }
+                return false;
+            }
         };
     }
 }
@@ -44,23 +54,26 @@ class IntegracionPDO extends PDO
 class Mysql
 {
     public static array $queries = [];
+    public static array $lastParams = [];
     public function __construct() {}
     public static function record(string $sql, array $params): void
     {
         self::$queries[] = $sql;
+        self::$lastParams = $params;
         if (substr_count($sql, '?') !== count($params)) {
             throw new LogicException('Marcadores y parámetros no coinciden: ' . $sql);
         }
     }
     public function insert(string $query, array $arrValues) { self::record($query, $arrValues); return '1'; }
     public function update(string $query, array $arrValues) { self::record($query, $arrValues); return true; }
+    public function select_all(string $query, array $arrValues = []) { self::record($query, $arrValues); return []; }
     public function getConexion() { return new IntegracionPDO(); }
 }
 
 class Srv_permisosService
 {
     /** Solo concede operar OT: cualquier consulta de permisos de catálogos fallaría. */
-    public function can(array $user, string $permiso, ?int $modulo = null): bool { return $modulo === null; }
+    public function can(array $user, string $permiso, ?int $modulo = null): bool { return $modulo === null && !($permiso === 'r' && ($user['deny_read'] ?? false)); }
     public function canView(array $user, array $orden): bool { return $user['plantaid'] === $orden['plantaid']; }
     public function scopeFilters(array $user): array { return ['plantaid' => $user['plantaid']]; }
     public function allowedActions(array $user, array $orden): array { return []; }
@@ -76,7 +89,7 @@ foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evid
 foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedoresService'] as $file) {
     require_once $project . '/Services/' . $file . '.php';
 }
-foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest', 'StoreExecutionRequest', 'UploadEvidenceRequest'] as $file) {
+foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest', 'StoreExecutionRequest', 'UploadEvidenceRequest', 'ChangeStatusRequest', 'SupplySearchRequest'] as $file) {
     require_once $project . '/Requests/Srv_ordenes/' . $file . '.php';
 }
 
@@ -100,6 +113,14 @@ class OrdenFake extends Srv_ordenModel
 {
     use EnMemoria;
     public function users(int $plantId, int $limit = 500, int $offset = 0): array { return []; }
+    public function supplies(string $query): array
+    {
+        return $query === 'pintura' ? [['idinsumo' => '5', 'clave' => 'P01', 'descripcion' => 'Pintura', 'unidad' => 'L', 'promedio' => '12.00']] : [];
+    }
+    public function supplyDecimals(array $ids): array
+    {
+        return array_map(static fn(int $id): array => ['idinsumo' => $id, 'decimales_unidad' => $id === 1 ? 3 : 0], $ids);
+    }
     public function insert(string|array $query, array $arrValues = [])
     {
         $query['estatus'] = $query['estatus'] instanceof Srv_estatusEnum ? $query['estatus']->value : $query['estatus'];
@@ -111,7 +132,12 @@ class OrdenFake extends Srv_ordenModel
     public function updateHeader(int $id, array $data, int $userId): bool
     { $this->pdo->t['ordenes'][$id] = array_replace($this->pdo->t['ordenes'][$id], $data); return true; }
     public function updateTotals(int $id, float $estimated, ?float $actual, int $userId): bool
-    { return $this->updateHeader($id, ['total_estimado' => $estimated], $userId); }
+    { return $this->updateHeader($id, ['total_estimado' => $estimated, 'total_real' => $actual], $userId); }
+    public function confirmZeroConsumption(int $id, int $userId): bool
+    {
+        if (!$this->pdo->inTransaction()) { throw new LogicException('Confirmación fuera de transacción.'); }
+        return $this->updateHeader($id, ['consumo_cero_por' => $userId, 'consumo_cero_fecha' => '2026-12-21 12:00:00'], $userId);
+    }
     public function updateStatus(int $id, Srv_estatusEnum $status, int $userId): bool
     { return $this->updateHeader($id, ['estatus' => $status->value], $userId); }
     public function list(array $filters = []): array
@@ -154,6 +180,23 @@ class AlcanceFake extends Srv_alcanceModel
             ['estatus_autorizacion' => $approved ? 'autorizada' : 'no_autorizada'], $userId);
     }
     public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array { return $this->of('materiales', $orderId, $offset); }
+    public function inventoryEstimate(int $supply, int $plant): array|false
+    {
+        if (!$this->pdo->inTransaction()) { throw new LogicException('Estimado fuera de transacción.'); }
+        return $this->pdo->t['inventory_estimates'][$plant][$supply] ?? false;
+    }
+    public function getConsumption(int $orderId, int $limit = 100, int $offset = 0, bool $lock = false): array
+    {
+        if ($lock && !$this->pdo->inTransaction()) { throw new LogicException('Lectura bloqueante fuera de transacción.'); }
+        if ((int)($this->pdo->t['ordenes'][$orderId]['materiales_historicos'] ?? 1) === 1) {
+            throw new LogicException('Consulta de almacén de OT histórica.');
+        }
+        return array_slice($this->pdo->t['consumption'][$orderId] ?? [], $offset, $limit);
+    }
+    public function insertMaterial(int $orderId, array $data, int $userId): int
+    { return $this->add('materiales', 'idmaterial', ['idorden' => $orderId] + $data); }
+    public function updateMaterial(int $orderId, int $materialId, array $data, int $userId): bool
+    { $this->pdo->t['materiales'][$materialId] = array_replace($this->pdo->t['materiales'][$materialId], $data); return true; }
     public function insertActivity(int $orderId, array $data, int $userId): int
     { return $this->add('actividades', 'idactividad', ['idorden' => $orderId] + $data + ['estatus_autorizacion' => null]); }
     public function updateActivity(int $orderId, int $activityId, array $data, int $userId): bool
@@ -244,6 +287,33 @@ try {
         new Srv_catalogosService($catalogo, $policy), null, new AgendaFake($pdo), null, new ProveedorScopeFake($pdo));
     $flow = new Srv_flujoService($orden, $alcance, $inspeccion, $evidencia, $policy);
     $user = ['id' => 7, 'plantaid' => 1];
+    $supplies = $service->supplies('pintura', $user);
+    verify($supplies->code === 200 && $supplies->data === [['idinsumo' => 5, 'clave' => 'P01', 'descripcion' => 'Pintura', 'unidad' => 'L']], 'Selector de insumos con permiso OT y solo cuatro campos');
+    verify($service->supplies('pintura', ['deny_read' => true] + $user)->code === 403, 'Selector exige lectura de OT');
+    verify($service->supplies('otro', $user)->data === [], 'Selector sin coincidencias');
+    require_once $project . '/Libraries/Core/ApiResponser.php';
+    require_once $project . '/Controllers/Api/V1/Srv_ordenesController.php';
+    $supplyController = new class extends Controllers\Api\V1\Srv_ordenesController {
+        public function apiResponse(ServiceResponse $response) { return $response; }
+    };
+    (new ReflectionProperty(Controllers\Api\V1\Srv_ordenesController::class, 'ordenesService'))->setValue($supplyController, $service);
+    $supplyController->request['auth_user'] = $user;
+    $_GET = ['q' => ' pintura '];
+    verify($supplyController->supplies()->data === $supplies->data, 'API de insumos entrega catálogo autorizado');
+    $_GET = [];
+    verify($supplyController->supplies()->code === 422, 'API valida búsqueda ausente');
+    $_GET = ['q' => ' p '];
+    verify($supplyController->supplies()->code === 422, 'Busca insumos con mínimo dos caracteres');
+    $_GET = ['q' => ['pintura']];
+    verify($supplyController->supplies()->code === 422, 'Rechaza búsqueda con valor que no es texto');
+    $_GET = [];
+    require_once $project . '/Libraries/Core/Route.php';
+    require $project . '/Routes/api.php';
+    $supplyRoutes = array_values(array_filter(Libraries\Core\Route::$routes, static fn(array $route): bool => $route['uri'] === 'api/v1/service-orders/supplies'));
+    verify(count($supplyRoutes) === 1 && $supplyRoutes[0]['method'] === 'GET'
+        && $supplyRoutes[0]['action'] === [Controllers\Api\V1\Srv_ordenesController::class, 'supplies']
+        && $supplyRoutes[0]['middlewares'] === [Middlewares\AuthMiddleware::class], 'Ruta del selector protegida por AuthMiddleware');
+    Libraries\Core\Route::$routes = [];
 
     // Exige el código y, si es error, que no haya cambiado nada.
     $expect = function (int $code, Closure $call, string $case, string $field = '') use ($pdo): ServiceResponse {
@@ -309,6 +379,7 @@ try {
     $expect(200, fn() => $service->saveScope($id, $scope([$c('sistema', 8), $c('presion', 32.5), $c('diagnostico', '')]), $user), 'Alcance 2');
     verify($pdo->t['programacion'][1]['estado'] === 1 && $pdo->t['actividades'][$previousId]['estado'] === 0, 'Versionado libera programación anterior');
     $detail = $expect(200, fn() => $service->show($id, $user), 'Detalle')->data;
+    verify($detail['plantaid'] === $user['plantaid'], 'Detalle expone plantaid para filtrar almacenes de la OT');
     verify(count($detail['actividades']) === 1 && $detail['actividades'][0]['campos'] == [
         ['clave' => 'sistema', 'etiqueta' => 'Sistema', 'tipo_dato' => 'lista', 'valor' => 'Frenos', 'idopcion' => 8],
         ['clave' => 'presion', 'etiqueta' => 'Presión', 'tipo_dato' => 'numero', 'valor' => '32.5', 'idopcion' => null],
@@ -413,6 +484,30 @@ try {
         'nombre_original' => 'n', 'mime' => 'm', 'tamano' => 1], 7);
     verify(count(Mysql::$queries) === 5 && !preg_match('/config_servicio|o\.\*/', Mysql::$queries[1])
         && str_contains(Mysql::$queries[3], 'a.estado != 0'), 'SQL de los modelos incorrecto.');
+    Mysql::$queries = [];
+    (new Srv_alcanceModel())->getConsumption(1);
+    (new Srv_alcanceModel())->insertMaterial(1, ['idinsumo' => 7, 'descripcion' => 'Insumo', 'unidad' => 'PZ'], 7);
+    (new Srv_ordenModel())->confirmZeroConsumption(1, 7);
+    verify(str_contains(Mysql::$queries[0], 'SUM(-l.cantidad_base)') && str_contains(Mysql::$queries[0], 'SUM(-l.importe)')
+        && str_contains(Mysql::$queries[0], "d.tipo IN ('salida_ot', 'devolucion_ot')") && str_contains(Mysql::$queries[0], 'd.idorden = ?'),
+        'SQL de consumo neto por OT.');
+    verify(str_contains(Mysql::$queries[1], 'idinsumo') && str_contains(Mysql::$queries[2], 'consumo_cero_por = ?, consumo_cero_fecha = NOW()'),
+        'SQL persiste insumo y confirmación de consumo cero.');
+    $inventoryEstimate = (new Srv_alcanceModel())->inventoryEstimate(7, 1);
+    verify($inventoryEstimate['unidad'] === 'PZ' && $inventoryEstimate['valor_planta'] === '26.00'
+        && str_contains(Mysql::$queries[3], 'i.estado = 2') && str_contains(Mysql::$queries[3], 'FOR SHARE')
+        && str_contains(Mysql::$queries[4], 'SUM(e.cantidad)') && str_contains(Mysql::$queries[4], 'SUM(e.valor_total)')
+        && str_contains(Mysql::$queries[4], 'a.plantaid = ?'), 'SQL de estimado usa sumas de existencias de la planta y unidad base activa.');
+    (new Srv_alcanceModel())->getConsumption(1, 500, 0, true);
+    verify(!str_contains(Mysql::$queries[0], 'FOR SHARE')
+        && str_contains(Mysql::$queries[5], 'FOR SHARE) AS consumo')
+        && str_contains(Mysql::$queries[5], 'LIMIT 500 OFFSET 0'), 'Solo el consumo del cierre usa lectura bloqueante y mantiene paginación.');
+
+    (new Srv_ordenModel())->supplies('a%_!');
+    $supplySql = end(Mysql::$queries);
+    verify(Mysql::$lastParams === ['%a!%!_!!%', '%a!%!_!!%'] && str_contains($supplySql, "ESCAPE '!'")
+        && str_contains($supplySql, 's.estado = 2') && str_contains($supplySql, 'LIMIT 20')
+        && str_contains($supplySql, 'u.clave AS unidad') && !str_contains($supplySql, 'existencias'), 'SQL de insumos activos, escape literal, unidad base y límite');
 
     echo "OK: integración de catálogos con la OT, {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {
