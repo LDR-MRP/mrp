@@ -8,6 +8,10 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-23 08:45 (America/Mexico_City) · A · D85 Insumo duplicado
+- MovimientoRequest devuelve 422 en `lineas` con mensaje específico para salida OT. La regla preexistente se ejecuta antes de la transacción; devolución conserva su validación por línea de origen.
+- Prueba de dos líneas de 10 con pendiente 10 confirma rechazo sin folio, movimiento, auditoría ni transacción. 12 suites PHP (2955 comprobaciones/casos), E2E 12 casos con rollback de 39 tablas, lint 2 PHP y git diff --check correctos. Sin commit.
+
 ## 2026-12-22 23:36 (America/Mexico_City) · A/B · D85 Surtido por Almacén
 - Nuevo GET protegido de pendientes y detalle, agregación por OT/insumo y tope acumulado con porcentaje de insumo o global, cero si falta. Comentario obligatorio al superar pendiente; validación después de bloquear OT, conserva D74/D78/D81 y UUID.
 - Pestaña Por surtir, filtros y modal de salida/devolución con existencia y conversiones. OT de solo lectura con enlace al folio y signo positivo. Contrato, estados, decisiones, guía y guion actualizados.

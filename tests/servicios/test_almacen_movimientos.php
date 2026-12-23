@@ -1130,6 +1130,13 @@ try {
         check($issue('10.0001', ['idorden' => 3, 'motivo_texto' => 'Sin porcentaje'])->code === 422, 'D85 sin configuración rechaza incluso el mínimo excedente');
         check($issue('1', ['idorden' => 3])->code === 201, 'D85 otra OT con pendiente conserva surtido');
     });
+    $d85Case('D85 salida con insumo duplicado', static function () use ($fixtureD85, $plantX): void {
+        [$memory, $fixture, $svc] = $fixtureD85();
+        $before = [$memory->stock, $memory->documents, $memory->lines, $memory->counters, $memory->audit, $memory->starts];
+        $response = $svc->store($plantX, new MovimientoRequest(payload('salida_ot', [line(1, '10'), line(1, '10')], ['idorden' => 1, 'idtecnico' => 2])));
+        check($response->code === 422 && ($response->data['lineas'] ?? null) === 'Cada insumo puede aparecer una sola vez en la salida', 'D85 dos líneas de 10 con pendiente 10 rechazan duplicado en lineas');
+        check($before === [$memory->stock, $memory->documents, $memory->lines, $memory->counters, $memory->audit, $memory->starts], 'D85 duplicado rechazado antes de transacción, folio y movimiento');
+    });
     $d85Case('D85-4 y 7', static function () use ($fixtureD85, $plantX): void {
         [$memory, $fixture, $svc, $issue, $query] = $fixtureD85();
         $out = $issue('3'); $origin = $out->data['lineas'][0]['idlinea'];

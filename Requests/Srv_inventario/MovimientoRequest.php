@@ -70,8 +70,12 @@ class MovimientoRequest extends ReversoRequest
             }
             $id = $line[$uniqueField] ?? null;
             if (is_scalar($id) && isset($seen[(int)$id])) {
-                $this->addError("lineas.$i.$uniqueField", $type === 'devolucion_ot'
-                    ? 'La línea de origen está repetida en el vale.' : 'El insumo está repetido en el vale.');
+                if ($type === 'salida_ot') {
+                    $this->addError('lineas', 'Cada insumo puede aparecer una sola vez en la salida');
+                } else {
+                    $this->addError("lineas.$i.$uniqueField", $type === 'devolucion_ot'
+                        ? 'La línea de origen está repetida en el vale.' : 'El insumo está repetido en el vale.');
+                }
             }
             if (is_scalar($id)) {
                 $seen[(int)$id] = true;
