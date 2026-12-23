@@ -71,7 +71,7 @@ const env = vm.createContext({$, crypto: webcrypto, URLSearchParams, setTimeout,
 // La pantalla registra document.ready; la suite invoca directamente sus métodos.
 env.$ = (selector, attrs) => typeof selector === 'function' || selector === env.document ? {ready() {}} : $(selector, attrs);
 const root = path.resolve(__dirname, '../../Assets/js/modulos/servicios');
-for (const source of ['fechas.js', 'inventario/utils.js', 'proveedores.js', 'visor.js', 'ordenes/show.js', 'inventario/index.js', 'inventario/configuracion.js', 'inventario/vales.js', 'catalogos/index.js']) {
+for (const source of ['fechas.js', 'inventario/utils.js', 'proveedores.js', 'visor.js', 'bandeja/index.js', 'ordenes/show.js', 'inventario/index.js', 'inventario/configuracion.js', 'inventario/vales.js', 'catalogos/index.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, source), 'utf8'), env);
 }
 const screen = vm.runInContext('SrvOrdenShow', env);
@@ -396,6 +396,21 @@ const order = {idorden: 42, folio: 'OT-2026-000042', materiales_historicos: 0, p
     documents.childrenList[1].events.click({preventDefault() {}});
     check(opened[2].file === quote && opened[2].group.length === 1, 'Cotización abre las imágenes de su actividad y tipo');
     screen.data = previousData;
+    const bandeja = vm.runInContext('SrvBandeja', env);
+    const rework = {actividad: 'Pintar', folio: 'OT-1', estado: 'sin_iniciar', reproceso: true, horas_estimadas: 2, horas_hombre: 0, horas_actividad: 0, acciones: [],
+        rechazo_calidad: {intento: 2, puntos: [{etiqueta: '<Color>', comentario: 'Mancha'}], observaciones: 'Corregir', usuario: 'Calidad', created_at: '2026-12-23 03:29:25', evidencias: [image]}};
+    const flatten = node => [node, ...(node.childrenList || []).filter(child => child instanceof Element).flatMap(flatten)];
+    const cardNodes = flatten(bandeja.card(rework));
+    const cardText = cardNodes.map(node => node.text()).filter(Boolean).join(' ');
+    check(cardText.includes('Reproceso · intento 2') && cardText.includes('Qué corregir') && cardText.includes('<Color>') && cardText.includes('Mancha') && cardText.includes('Corregir') && cardText.includes('22/12/2026 21:29') && !cardText.includes('Con pausas y esperas'), 'Reproceso muestra instrucciones, fecha local y omite tiempo cero');
+    const photo = cardNodes.find(node => node.attrs.href?.endsWith('/11/file'));
+    photo.events.click({preventDefault() {}});
+    check(opened.at(-1).url === '/mrp/api/v1/service-orders/evidences/11/file', 'Reproceso abre visor autorizado');
+    const noPhotos = flatten(bandeja.card({...rework, rechazo_calidad: {...rework.rechazo_calidad, puntos: [], evidencias: []}}));
+    check(noPhotos.some(node => node.text() === 'Corregir') && !noPhotos.some(node => node.attrs.href), 'Rechazo sin puntos ni fotos conserva comentario');
+    check(!flatten(bandeja.card({...rework, reproceso: false, rechazo_calidad: null})).some(node => node.text() === 'Qué corregir'), 'Actividad normal sin rechazo');
+    bandeja.render({sin_fecha: [rework]});
+    check($('#bt-titulo-sin_fecha').text() === 'Reproceso sin programar', 'Grupo de reproceso sin programación');
     viewer.open = openViewer;
 
     const additionalForm = $('#form-adicional');

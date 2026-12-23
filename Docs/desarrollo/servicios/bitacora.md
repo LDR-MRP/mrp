@@ -8,6 +8,14 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-23 09:54 (America/Mexico_City) · A · D86 Reproceso pausado
+- Bandeja y descarga conservan el rechazo durante el ciclo pendiente aunque no haya tramo abierto. La fecha de fin del ciclo actual determina su cierre; historial anterior se conserva.
+- Pruebas de pausa, ausencia de tramo abierto y terminación. 12 suites PHP (2989 comprobaciones/casos), 4 JS (190), E2E 12 casos, lint 4 PHP y git diff --check correctos. Sin commit.
+
+## 2026-12-23 09:44 (America/Mexico_City) · A/B · D86 Rechazo en Bandeja
+- Bandeja incluye último rechazo vigente solo en actividades propias en reproceso; tarjeta con puntos rechazados, comentario, intento, autor, fecha y miniaturas SrvVisor. JSON inválido tolerado y se oculta duración cero. Descarga existente autoriza SRV_BANDEJA r únicamente para ese rechazo y mantiene acceso con SRV_ORDENES r y alcance de OT.
+- Pruebas de acceso y denegación 404 de evidencias ajenas, antiguas, de otras etapas y OT liberadas/finalizadas. 12 suites PHP (2978 comprobaciones/casos), 4 JS (190), E2E 12 casos con rollback de 39 tablas, lint 6 PHP/2 JS y git diff --check correctos. Pendiente prueba visual; sin rutas nuevas, migraciones ni commit.
+
 ## 2026-12-23 08:45 (America/Mexico_City) · A · D85 Insumo duplicado
 - MovimientoRequest devuelve 422 en `lineas` con mensaje específico para salida OT. La regla preexistente se ejecuta antes de la transacción; devolución conserva su validación por línea de origen.
 - Prueba de dos líneas de 10 con pendiente 10 confirma rechazo sin folio, movimiento, auditoría ni transacción. 12 suites PHP (2955 comprobaciones/casos), E2E 12 casos con rollback de 39 tablas, lint 2 PHP y git diff --check correctos. Sin commit.

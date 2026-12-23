@@ -140,7 +140,7 @@ class Srv_bandejaService extends Srv_tallerService
     {
         return match (true) {
             $row['idtramo'] !== null => $row['tipo'],
-            (int)$row['tramos_ciclo'] > 0 => self::TERMINADA,
+            (int)$row['tramos_ciclo'] > 0 && !Srv_bandejaModel::currentReprocess($row) => self::TERMINADA,
             (int)$row['tramos_total'] > 0 => self::SIN_INICIAR,
             $row['fecha_fin'] !== null => self::TERMINADA,
             $row['fecha_inicio'] !== null || $row['horas_reales'] !== null => self::MANUAL,
@@ -204,7 +204,7 @@ class Srv_bandejaService extends Srv_tallerService
             $work += Srv_tiemposService::seconds($row['inicio'], $now);
         }
         $end = $measured && (int)$totals['abiertos'] === 0 ? $totals['fin'] : $now;
-        return [
+        $item = [
             'idactividad' => (int)$row['idactividad'], 'actividad' => $row['actividad'], 'origen' => $row['origen'],
             'folio' => $row['folio'], 'vin' => $row['vin'], 'vin_modelo' => $row['vin_modelo'], 'estatus' => $row['estatus'],
             'ciclo' => (int)$row['ciclo'], 'reproceso' => (int)$row['ciclo'] > 1 && (int)$row['tramos_total'] > (int)$row['tramos_ciclo'],
@@ -217,5 +217,21 @@ class Srv_bandejaService extends Srv_tallerService
             'horas_actividad' => $measured ? round(Srv_tiemposService::seconds($totals['inicio'], $end) / 3600, 2) : 0.0,
             'acciones' => $this->actions($row),
         ];
+        if (Srv_bandejaModel::currentReprocess($row)) {
+            $rejection = $this->bandejaModel->latestQualityRejection((int)$row['idorden']);
+            if ($rejection) {
+                $points = json_decode((string)$rejection['respuestas'], true);
+                $failed = [];
+                foreach (is_array($points) ? $points : [] as $point) {
+                    if (!is_array($point) || ($point['valor'] ?? null) !== 'rechazado' || !is_string($point['etiqueta'] ?? null)) continue;
+                    $failed[] = ['etiqueta' => $point['etiqueta'], 'valor' => 'rechazado',
+                        'comentario' => is_string($point['comentario'] ?? null) ? $point['comentario'] : null];
+                }
+                $item['rechazo_calidad'] = ['intento' => (int)$rejection['intento'], 'puntos' => $failed,
+                    'observaciones' => $rejection['observaciones'], 'usuario' => $rejection['usuario'], 'created_at' => $rejection['created_at'],
+                    'evidencias' => $this->bandejaModel->rejectionEvidence((int)$row['idorden'], (int)$rejection['idinspeccion'])];
+            }
+        }
+        return $item;
     }
 }

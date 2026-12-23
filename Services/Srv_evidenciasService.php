@@ -26,7 +26,8 @@ class Srv_evidenciasService
         ?Srv_inspeccionModel $inspeccionModel = null,
         ?Srv_permisosService $policy = null,
         ?Srv_flujoService $workflow = null,
-        private ?Srv_alcanceModel $alcanceModel = null
+        private ?Srv_alcanceModel $alcanceModel = null,
+        private ?Srv_bandejaModel $bandejaModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -167,8 +168,11 @@ class Srv_evidenciasService
         if (!$row) {
             throw new Exception('Evidencia no encontrada.', 404);
         }
-        $this->visibleOrder((int)$row['idorden'], $user);
-        $this->permission($user, 'r');
+        $order = $this->ordenModel->get((int)$row['idorden']);
+        if (!$order || (!($this->policy->can($user, 'r') && $this->policy->canView($user, $order))
+            && !$this->canDownloadRejection($row, $user))) {
+            throw new Exception('Evidencia no encontrada.', 404);
+        }
         $root = realpath($this->projectRoot() . '/storage/srv_evidencias');
         $path = realpath($this->projectRoot() . '/' . $row['ruta']);
         if ($root === false || $path === false || !str_starts_with($path, $root . DIRECTORY_SEPARATOR)
@@ -202,6 +206,21 @@ class Srv_evidenciasService
         } finally {
             fclose($stream);
         }
+    }
+
+    private function canDownloadRejection(array $row, array $user): bool
+    {
+        if (!defined('SRV_BANDEJA') || !$this->policy->can($user, 'r', SRV_BANDEJA)
+            || ($row['etapa'] ?? null) !== 'calidad' || empty($row['idinspeccion'])
+            || isset($row['idactividad']) || isset($row['tipo_documento'])) return false;
+        $model = $this->bandejaModel ??= new Srv_bandejaModel();
+        $orderId = (int)$row['idorden'];
+        foreach ($model->activities((int)$user['id'], null, $orderId) as $activity) {
+            if (!Srv_bandejaModel::currentReprocess($activity)) continue;
+            $latest = $model->latestQualityRejection($orderId);
+            return $latest && (int)$latest['idinspeccion'] === (int)$row['idinspeccion'];
+        }
+        return false;
     }
 
     private function entries(mixed $files, string $tipo, string $field): array

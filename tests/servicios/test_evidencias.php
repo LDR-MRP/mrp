@@ -121,9 +121,24 @@ class Srv_evidenciaModel
 }
 
 class Srv_alcanceModel {}
+const SRV_BANDEJA = 212;
+class Mysql {}
+require_once $project . '/Models/Srv_bandejaModel.php';
+class RejectionBandejaFixture extends Srv_bandejaModel
+{
+    use EvidenciasModelFixture;
+    public function activities(int $technicianId, ?int $activityId = null, ?int $orderId = null): array
+    {
+        if ($orderId !== 1 || $this->db->orders[1]['estatus'] !== 'en_proceso') return [];
+        if ($technicianId === 22) return [['estatus' => 'en_proceso', 'ciclo' => 2, 'tramos_total' => 0, 'tramos_ciclo' => 0, 'idtramo' => null]];
+        if ($technicianId !== 21) return [];
+        return [['estatus' => 'en_proceso', 'ciclo' => 2, 'tramos_total' => 1 + ($this->db->orders[1]['tramos_ciclo'] ?? 0), 'tramos_ciclo' => $this->db->orders[1]['tramos_ciclo'] ?? 0, 'idtramo' => null, 'fecha_fin' => $this->db->orders[1]['fecha_fin'] ?? null]];
+    }
+    public function latestQualityRejection(int $orderId): array|false { return ['idinspeccion' => 50]; }
+}
 class Srv_permisosService
 {
-    public function can(array $user, string $permission): bool { return in_array($permission, $user['permissions'], true); }
+    public function can(array $user, string $permission, ?int $module = null): bool { return in_array($permission, $module === SRV_BANDEJA ? ($user['bandeja'] ?? []) : $user['permissions'], true); }
     public function canView(array $user, array $order): bool { return $user['plantaid'] === $order['plantaid']; }
 }
 
@@ -139,7 +154,7 @@ class EvidenciasServiceFixture extends Srv_evidenciasService
     private array $downloadHeaders = [];
     private ?int $bufferLevelAtHeaders = null;
     public function __construct(private string $root, EvidenciasPDO $db)
-    { parent::__construct(new Srv_ordenModel($db), new Srv_evidenciaModel($db), new Srv_inspeccionModel($db), new Srv_permisosService()); }
+    { parent::__construct(new Srv_ordenModel($db), new Srv_evidenciaModel($db), new Srv_inspeccionModel($db), new Srv_permisosService(), bandejaModel: new RejectionBandejaFixture($db)); }
     protected function projectRoot(): string { return $this->root; }
     protected function isUploadedFile(string $path): bool { return in_array($path, $this->uploads, true) && is_file($path); }
     protected function moveUploadedFile(string $source, string $destination): bool
@@ -271,6 +286,39 @@ try {
     $notFound(fn() => $service->download(99, $user));
     unlink(dirname($path) . '/escape.png');
     unset($db->evidences[99]);
+
+    // Permiso limitado a las evidencias del rechazo vigente, no al resto de la OT.
+    $oldStatus = $db->orders[1]['estatus'];
+    $db->orders[1]['estatus'] = 'en_proceso';
+    $db->evidences[90] = ['etapa' => 'calidad', 'idinspeccion' => 50, 'idactividad' => null, 'tipo_documento' => null] + $row;
+    $db->evidences[91] = ['idinspeccion' => 49] + $db->evidences[90];
+    $db->evidences[92] = ['etapa' => 'cierre'] + $db->evidences[90];
+    $db->evidences[93] = ['etapa' => 'inspeccion'] + $db->evidences[90];
+    $db->evidences[94] = ['idorden' => 2] + $db->evidences[90];
+    $db->evidences[95] = ['idactividad' => 7, 'tipo_documento' => 'cotizacion'] + $db->evidences[90];
+    $tech = ['id' => 21, 'permissions' => [], 'bandeja' => ['r'], 'plantaid' => 1];
+    $download = new EvidenciasServiceFixture($root, $db);
+    $download->download(90, $tech);
+    $assert(ob_get_clean() === $png, 'Bandeja r descarga rechazo vigente propio');
+    $db->orders[1]['tramos_ciclo'] = 1;
+    $download = new EvidenciasServiceFixture($root, $db);
+    $download->download(90, $tech);
+    $assert(ob_get_clean() === $png, 'Reproceso iniciado y pausado sin tramo abierto descarga rechazo');
+    $db->orders[1]['fecha_fin'] = '2026-12-21 09:00:00';
+    $notFound(fn() => $service->download(90, $tech));
+    unset($db->orders[1]['tramos_ciclo'], $db->orders[1]['fecha_fin']);
+    foreach ([91, 92, 93, 94, 95] as $id) $notFound(fn() => $service->download($id, $tech));
+    $notFound(fn() => $service->download(90, ['id' => 22] + $tech));
+    $notFound(fn() => $service->download(90, ['id' => 23] + $tech));
+    foreach (['liberada', 'finalizada'] as $status) {
+        $db->orders[1]['estatus'] = $status;
+        $notFound(fn() => $service->download(90, $tech));
+    }
+    $download = new EvidenciasServiceFixture($root, $db);
+    $download->download(91, $user);
+    $assert(ob_get_clean() === $png, 'OT r conserva acceso al rechazo anterior');
+    $db->orders[1]['estatus'] = $oldStatus;
+    foreach (range(90, 95) as $id) unset($db->evidences[$id]);
 
     $payload = ['respuestas' => $answers('inspeccion_inicial'), 'observaciones' => ''];
     $bad = $service->inspect(1, $user, $payload, ['fotos' => [$php]]);

@@ -54,6 +54,11 @@ class Mysql
         if (substr_count($query, '?') !== count($arrValues)) { throw new LogicException('Marcadores y parámetros no coinciden: ' . $query); }
         return [];
     }
+    public function select(string $query, array $arrValues = [])
+    {
+        $this->select_all($query, $arrValues);
+        return false;
+    }
 }
 
 /** Rol 1 coordinador (OT y agenda); 5 igual, sin permiso d; 2 técnico (solo bandeja); 3 bandeja de solo lectura; 4 nada. */
@@ -237,12 +242,16 @@ class TramoFake extends Srv_tramoModel
 class BandejaFake extends Srv_bandejaModel
 {
     use EnMemoria;
-    public function activities(int $technicianId, ?int $activityId = null): array
+    public array $rejections = [];
+    public array $photos = [];
+    public function latestQualityRejection(int $orderId): array|false { return $this->rejections[$orderId] ?? false; }
+    public function rejectionEvidence(int $orderId, int $inspectionId): array { return $this->photos[$inspectionId] ?? []; }
+    public function activities(int $technicianId, ?int $activityId = null, ?int $orderId = null): array
     {
         $rows = [];
         foreach ($this->pdo->t['actividades'] as $id => $a) {
             $o = $this->pdo->t['ordenes'][$a['idorden']];
-            if ($a['tecnicoid'] !== $technicianId || ($activityId !== null && $activityId !== $id)
+            if ($a['tecnicoid'] !== $technicianId || ($activityId !== null && $activityId !== $id) || ($orderId !== null && $a['idorden'] !== $orderId)
                 || !in_array($o['estatus'], $activityId === null ? ['autorizada', 'en_proceso', 'adicional_por_autorizar'] : ['autorizada', 'en_proceso', 'adicional_por_autorizar', 'registrada', 'inspeccionada', 'por_autorizar'], true)
                 || ($a['origen'] === 'adicional' && $a['estatus_autorizacion'] !== 'autorizada')) { continue; }
             $tramos = array_filter($this->pdo->t['tramos'], fn(array $t): bool => $t['idactividad'] === $id);
@@ -284,7 +293,8 @@ try {
     $tramos = new Srv_tramosService($tramoModel, $agendaModel, $ordenModel, $policy, $clock, $tiempos);
     $flujo = new Srv_flujoService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy,
         new Srv_costosService(), new Srv_camposService(), $agendaModel, $tramoModel, $clock, new RateFake($pdo));
-    $bandeja = new Srv_bandejaService(new BandejaFake($pdo), $tramoModel, $ordenModel, $tiempos, $policy, $clock, $flujo);
+    $bandejaModel = new BandejaFake($pdo);
+    $bandeja = new Srv_bandejaService($bandejaModel, $tramoModel, $ordenModel, $tiempos, $policy, $clock, $flujo);
     $ordenes = new Srv_ordenesService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy, new Srv_costosService(),
         new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel, flujo: $flujo);
 
@@ -427,11 +437,38 @@ try {
 
     // Reproceso: mismo alcance, ciclo nuevo; el tiempo del primero se conserva.
     $pdo->t['ordenes'][$o2] = ['estatus' => 'en_proceso', 'ciclo' => 2] + $pdo->t['ordenes'][$o2];
+    $bandejaModel->rejections[$o2] = ['idinspeccion' => 5, 'intento' => 2, 'observaciones' => 'Corregir pintura', 'usuario' => 'Calidad', 'created_at' => '2026-12-20 18:00:00',
+        'respuestas' => json_encode([['etiqueta' => 'Color', 'valor' => 'rechazado', 'comentario' => 'Mancha'], ['etiqueta' => 'Limpieza', 'valor' => 'aprobado']])];
+    $bandejaModel->photos[5] = [['idevidencia' => 8, 'mime' => 'image/png', 'nombre_original' => 'foto.png']];
+    $groups = $expect($bandeja->index($beto), 200, 'Rechazo visible en bandeja propia');
+    $mine = array_column(array_merge(...array_values($groups)), null, 'idactividad');
+    $reject = $mine[$c1]['rechazo_calidad'];
+    verify($reject['intento'] === 2 && $reject['observaciones'] === 'Corregir pintura' && $reject['puntos'] === [['etiqueta' => 'Color', 'valor' => 'rechazado', 'comentario' => 'Mancha']] && $reject['evidencias'][0]['idevidencia'] === 8, 'Solo punto no conforme y datos del rechazo');
+    $bandejaModel->rejections[$o2]['respuestas'] = '{mal';
+    $bandejaModel->photos = [];
+    $groups = $expect($bandeja->index($beto), 200, 'Rechazo sin JSON ni fotos');
+    $mine = array_column(array_merge(...array_values($groups)), null, 'idactividad');
+    verify($mine[$c1]['rechazo_calidad']['puntos'] === [] && $mine[$c1]['rechazo_calidad']['evidencias'] === [], 'JSON inválido y ausencia de evidencias tolerados');
+    $groups = $expect($bandeja->index($ana), 200, 'Otra asignación');
+    verify(!in_array($c1, array_column(array_merge(...array_values($groups)), 'idactividad')), 'Técnico ajeno no recibe esta actividad');
     $at('08:00', '2026-12-21');
     $data = $expect($bandeja->start($c1, $beto), 200, 'Iniciar reproceso');
     verify($data['actividad']['reproceso'] && $data['actividad']['ciclo'] === 2 && $pdo->t['actividades'][$c1]['fecha_fin'] === null, 'Datos del reproceso.');
+    $paused = $expect($bandeja->pause($c1, [], $beto), 200, 'Pausar reproceso');
+    verify(isset($paused['actividad']['rechazo_calidad']), 'Pausado conserva rechazo');
+    $beforePause = $pdo->t;
+    foreach ($pdo->t['tramos'] as &$segment) {
+        if ($segment['idactividad'] === $c1 && $segment['fin'] === null) $segment['fin'] = $clock->hora;
+    }
+    unset($segment);
+    $groups = $expect($bandeja->index($beto), 200, 'Reproceso pendiente sin tramo abierto');
+    $mine = array_column(array_merge(...array_values($groups)), null, 'idactividad');
+    verify(isset($mine[$c1]['rechazo_calidad']), 'Sin tramo abierto conserva rechazo si no hay fecha de fin');
+    $pdo->t = $beforePause;
+    $expect($bandeja->resume($c1, [], $beto), 200, 'Reanudar reproceso');
     $at('09:00', '2026-12-21');
     $data = $expect($bandeja->finish($c1, [], $beto), 200, 'Terminar reproceso');
+    verify(!isset($data['actividad']['rechazo_calidad']), 'Reproceso terminado omite rechazo');
     verify($data['actividad']['horas_actividad'] === 1.0 && $pdo->t['actividades'][$c1]['horas_reales'] === 3.0, 'Horas del reproceso.');
     verify(count($data['avisos']) === 1, 'El aviso de horas debe sumar los dos ciclos.');
 
@@ -671,6 +708,12 @@ try {
     $real = new Srv_bandejaModel();
     $real->activities(21);
     $real->activities(21, 5);
+    $real->activities(21, null, 7);
+    verify(str_contains(end(Mysql::$queries)[0], 'a.idorden = ?') && end(Mysql::$queries)[1] === ['rechazar_calidad', 'autorizada', 'en_proceso', 'adicional_por_autorizar', 21, 21, 7], 'Descarga acota actividades propias a la OT solicitada');
+    $real->latestQualityRejection(7);
+    verify(str_contains(end(Mysql::$queries)[0], 'ORDER BY i.intento DESC, i.idinspeccion DESC LIMIT 1'), 'Consulta último dictamen de calidad, incluido aprobado');
+    $real->rejectionEvidence(7, 5);
+    verify(str_contains(end(Mysql::$queries)[0], 'idinspeccion = ?') && str_contains(end(Mysql::$queries)[0], 'idactividad IS NULL') && end(Mysql::$queries)[1] === [7, 5], 'Evidencias limitadas al dictamen y OT');
     $sql = implode("\n", array_column(Mysql::$queries, 0));
     verify(!preg_match('/NOW\(|CURRENT_|CURDATE|costo|total_/i', $sql), 'La consulta usa el reloj de MySQL o lee costos.');
     if (isset($argv[1])) { file_put_contents($argv[1], json_encode(Mysql::$queries, JSON_UNESCAPED_UNICODE)); }

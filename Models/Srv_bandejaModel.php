@@ -12,9 +12,9 @@ class Srv_bandejaModel extends Mysql
      * Actividades asignadas al técnico en OT que siguen en el taller. La programación y los tramos
      * son los del ciclo actual de la OT; tramos_total cuenta todos los ciclos.
      */
-    public function activities(int $technicianId, ?int $activityId = null): array
+    public function activities(int $technicianId, ?int $activityId = null, ?int $orderId = null): array
     {
-        $filter = $activityId === null ? '' : ' AND a.idactividad = ?';
+        $filter = ($activityId === null ? '' : ' AND a.idactividad = ?') . ($orderId === null ? '' : ' AND a.idorden = ?');
         $statuses = [Srv_estatusEnum::AUTORIZADA->value, Srv_estatusEnum::EN_PROCESO->value,
             Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value];
         if ($activityId !== null) {
@@ -43,7 +43,32 @@ class Srv_bandejaModel extends Mysql
                AND (a.origen = 'original' OR a.estatus_autorizacion = 'autorizada'){$filter}
              ORDER BY p.inicio IS NULL, p.inicio, a.idactividad LIMIT 500",
             [Srv_accionEnum::RECHAZAR_CALIDAD->value, ...$statuses, $technicianId, $technicianId,
-                ...($activityId === null ? [] : [$activityId])]
+                ...($activityId === null ? [] : [$activityId]), ...($orderId === null ? [] : [$orderId])]
         );
+    }
+
+    public static function currentReprocess(array $row): bool
+    {
+        return in_array($row['estatus'], ['en_proceso', 'adicional_por_autorizar'], true)
+            && (int)$row['ciclo'] > 1 && (int)$row['tramos_total'] > (int)$row['tramos_ciclo']
+            && ((int)$row['tramos_ciclo'] === 0 || ($row['fecha_fin'] ?? null) === null);
+    }
+
+    public function latestQualityRejection(int $orderId): array|false
+    {
+        $row = $this->select("SELECT i.idinspeccion, i.intento, i.resultado, i.respuestas, i.observaciones, i.created_at,
+                CONCAT(u.nombres, ' ', u.apellidos) AS usuario
+            FROM srv_tra_inspecciones i LEFT JOIN usuarios u ON u.idusuario = i.created_by
+            WHERE i.idorden = ? AND i.tipo = 'calidad' AND i.estado != 0
+            ORDER BY i.intento DESC, i.idinspeccion DESC LIMIT 1", [$orderId]);
+        return $row && $row['resultado'] === 'rechazada' ? $row : false;
+    }
+
+    public function rejectionEvidence(int $orderId, int $inspectionId): array
+    {
+        return $this->select_all("SELECT idevidencia, nombre_original, mime, created_at
+            FROM srv_tra_evidencias WHERE idorden = ? AND idinspeccion = ? AND etapa = 'calidad'
+                AND idactividad IS NULL AND tipo_documento IS NULL AND estado != 0 ORDER BY idevidencia LIMIT 500",
+            [$orderId, $inspectionId]);
     }
 }
