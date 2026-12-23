@@ -67,3 +67,20 @@
         <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|w">Cargar</button></div>
     </form>
 </div></div></div>
+
+<div class="modal fade" id="modal-captura-tiempos" tabindex="-1" aria-labelledby="titulo-captura-tiempos" aria-hidden="true"><div class="modal-dialog"><div class="modal-content">
+    <form id="form-captura-tiempos">
+        <div class="modal-header"><h5 class="modal-title" id="titulo-captura-tiempos">Capturar tiempos</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+        <div class="modal-body">
+            <p id="captura-actividad" class="fw-semibold"></p>
+            <p class="srv-tenue">Hora de México</p>
+            <label for="captura-inicio" class="form-label">Inicio *</label>
+            <input id="captura-inicio" name="fecha_inicio" type="datetime-local" step="1" class="form-control mb-3" required>
+            <label for="captura-fin" class="form-label">Fin *</label>
+            <input id="captura-fin" name="fecha_fin" type="datetime-local" step="1" class="form-control mb-3" required>
+            <label id="captura-motivo-label" for="captura-motivo" class="form-label">Motivo *</label>
+            <textarea id="captura-motivo" name="motivo_captura" class="form-control" maxlength="400" required></textarea>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|w">Guardar</button></div>
+    </form>
+</div></div></div>

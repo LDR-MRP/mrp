@@ -170,6 +170,36 @@ const order = {idorden: 42, folio: 'OT-2026-000042', materiales_historicos: 0, p
     const externalRead = executionList.childrenList[1].childrenList.find(child => child.attrs.class?.includes('srv-ejecucion-lectura'));
     check(externalRead.childrenList.map(cell => cell.text() ?? cell.childrenList[0]?.text()).join('|') ===
         'Inicio|—|Fin|—|Observaciones|—|Importe real de factura|—', 'Actividad externa usa la misma cuadrícula de lectura');
+    // D87: el coordinador puede capturar desde autorizada y el modal conserva fechas locales.
+    screen.data = {...order, estatus: 'autorizada'};
+    permissions.add('1:w');
+    const manualRow = new Element();
+    screen.manualCaptureButton(manualRow, {...executionActivity, fecha_inicio: '2026-12-23 09:00:00'}, true);
+    check(manualRow.childrenList[0].text() === 'Capturar tiempos', 'D87 botón antes del primer inicio');
+    let manualModalOpened = null;
+    const originalModal = screen.modal;
+    screen.modal = id => { manualModalOpened = id; };
+    manualRow.childrenList[0].events.click();
+    check(manualModalOpened === 'modal-captura-tiempos' && $('#form-captura-tiempos').data('idactividad') === 5
+        && $('#form-captura-tiempos').find('[name=fecha_inicio]').val() === '2026-12-23T09:00:00', 'D87 modal y hora local');
+    check($('#captura-motivo').prop('required') === true && $('#captura-motivo-label').text() === 'Motivo *', 'D87 motivo obligatorio técnico');
+    const externalManualRow = new Element();
+    screen.manualCaptureButton(externalManualRow, {...executionActivity, tipo_ejecutor: 'proveedor'}, true);
+    externalManualRow.childrenList[0].events.click();
+    check($('#captura-motivo').prop('required') === false && $('#captura-motivo-label').text() === 'Motivo (opcional)', 'D87 motivo opcional proveedor');
+    manualRow.childrenList[0].events.click();
+    check($('#captura-motivo').prop('required') === true, 'D87 vuelve a exigir motivo al técnico');
+    const finishedRow = new Element();
+    screen.manualCaptureButton(finishedRow, {...executionActivity, fecha_fin: '2026-12-23 10:00:00'}, true);
+    check(!finishedRow.childrenList.length, 'D87 terminada sin captura');
+    const openRow = new Element();
+    screen.manualCaptureButton(openRow, {...executionActivity, tramos: [{fin: null}]}, true);
+    check(!openRow.childrenList.length, 'D87 tramo abierto sin captura');
+    permissions.delete('1:w');
+    const forbiddenRow = new Element();
+    screen.manualCaptureButton(forbiddenRow, executionActivity, true);
+    check(!forbiddenRow.childrenList.length, 'D87 permiso de escritura');
+    screen.modal = originalModal;
     screen.data = {...order, materiales_historicos: 1};
     const row = new Element().data('idmaterial', 9);
     const container = new Element().append(row);

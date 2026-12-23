@@ -144,7 +144,9 @@ class OrdenFake extends Srv_ordenModel
         return $this->get($id);
     }
     public function list(array $filters = []): array { return [$this->get($filters['idorden'])]; }
-    public function getHistory(int $id, int $limit = 100, int $offset = 0): array { return []; }
+    public function getHistory(int $id, int $limit = 100, int $offset = 0): array
+    { return $this->pdo->t['ordenes'][$id]['test_history'] ?? []; }
+    public function captureAuthor(int $userId): string { return 'Coordinador de prueba'; }
     public function updateStatus(int $id, Srv_estatusEnum $status, int $userId): bool { $this->pdo->t['ordenes'][$id]['estatus'] = $status->value; return true; }
     public function updateTotals(int $id, float $estimated, ?float $actual, int $userId): bool { return true; }
     public function addHistory(int $id, Srv_accionEnum $action, ?Srv_estatusEnum $previous, Srv_estatusEnum $next, ?string $comment, int $userId): int
@@ -206,7 +208,17 @@ class TramoFake extends Srv_tramoModel
     public function measuredActivities(int $orderId): array { return array_values(array_unique(array_column($this->byOrder($orderId), 'idactividad'))); }
     public function openWork(int $technicianId): array|false
     { return $this->hideBusy ? false : ($this->rows(fn(array $t): bool => $t['tecnicoid'] === $technicianId && $t['fin'] === null && $t['tipo'] === 'trabajo')[0] ?? false); }
-    public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool { return false; }
+    public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool
+    {
+        return (bool)$this->rows(fn(array $t): bool => $t['tecnicoid'] === $technicianId && $t['idtramo'] !== $exceptId
+            && $t['tipo'] === 'trabajo' && $t['inicio_vigente'] < $end && ($t['fin_vigente'] === null || $t['fin_vigente'] > $start));
+    }
+    public function createClosed(array $data, string $now, int $userId): int
+    {
+        $this->requireTransaction();
+        return $this->pdo->add('tramos', 'idtramo', $data + ['tipo' => 'trabajo', 'motivo' => null, 'motivo_detalle' => null,
+            'cerrado_por' => $userId, 'revision' => 'no_requiere', 'created_at' => $now, 'created_by' => $userId]);
+    }
     public function totals(int $activityId, ?int $cycle = null): array
     {
         $rows = $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && ($cycle === null || $t['ciclo'] === $cycle));
@@ -296,7 +308,7 @@ try {
     $bandejaModel = new BandejaFake($pdo);
     $bandeja = new Srv_bandejaService($bandejaModel, $tramoModel, $ordenModel, $tiempos, $policy, $clock, $flujo);
     $ordenes = new Srv_ordenesService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy, new Srv_costosService(),
-        new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel, flujo: $flujo);
+        new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel, tarifas: new RateFake($pdo), flujo: $flujo, reloj: $clock);
 
     $coord = ['id' => 7, 'rolid' => 1, 'plantaid' => 10];
     $ana = ['id' => 21, 'rolid' => 2, 'plantaid' => 10];
@@ -511,7 +523,7 @@ try {
         $internal = $activity($mixed, 21, ['tarifa_hora' => '10.1250']);
         $external = $activity($mixed, null, ['tipo_ejecutor' => 'proveedor']);
         $startExternal = fn() => $ordenes->saveExecution($mixed, ['actividades' => [['idactividad' => $external,
-            'fecha_inicio' => $clock->hora]], 'materiales' => []], $coord);
+            'iniciar_proveedor' => true]], 'materiales' => []], $coord);
         if ($externalFirst) {
             $expect($startExternal(), 200, 'Primero inicia proveedor');
             $expect($bandeja->start($internal, $ana), 200, 'Segundo inicia técnico');
@@ -586,25 +598,25 @@ try {
     $expect($execute($same + ['costo_real' => 350]), 200, 'Capturar el costo reenviando los mismos tiempos');
     $expect($execute(['costo_real' => 400]), 200, 'Capturar solo el costo');
     verify($pdo->t['actividades'][$a1]['costo_real'] === 400 && $pdo->t['actividades'][$a1]['horas_reales'] === 2.0, 'Costo manual con horas medidas.');
-    $rated = $activity($o1, 21, ['tarifa_hora' => '10.1250', 'idhistorial_tarifa' => 21]);
+    $pdo->t['ordenes'][$o1]['test_history'] = [['accion' => 'autorizar', 'created_at' => '2026-12-17 12:00:00']];
+    $rated = $activity($o1, 42, ['tarifa_hora' => '10.1250', 'idhistorial_tarifa' => 21]);
     $expect($ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $rated, 'fecha_inicio' => '2026-12-17 08:00:00',
-        'fecha_fin' => '2026-12-17 09:00:00', 'horas_reales' => '1.00', 'costo_real' => 999]], 'materiales' => []], $coord), 200, 'Costo automático');
+        'fecha_fin' => '2026-12-17 09:00:00', 'captura_manual' => true, 'motivo_captura' => 'Prueba de tarifa', 'horas_reales' => '1.00', 'costo_real' => 999]], 'materiales' => []], $coord), 200, 'Costo automático');
     verify($pdo->t['actividades'][$rated]['costo_real'] === '10.13', 'Half-up y costo calculado');
     $manual = $activity($o1);
     $before = $pdo->t;
     $missingStart = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
-        'fecha_fin' => $same['fecha_fin'], 'horas_reales' => 3]], 'materiales' => []], $coord);
+        'captura_manual' => true, 'motivo_captura' => 'Prueba', 'fecha_fin' => $same['fecha_fin'], 'horas_reales' => 3]], 'materiales' => []], $coord);
     verify(isset($fail($missingStart, 422, 'Técnico termina sin fecha de inicio', $before)->fecha_inicio),
         'El error debe señalar la fecha de inicio.');
     verify($pdo->t['actividades'][$manual]['fecha_inicio'] === null && $pdo->t['actividades'][$manual]['fecha_fin'] === null,
         'No se guardó el fin de una actividad sin inicio.');
-    $expect($ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
-        'fecha_inicio' => $same['fecha_inicio']]], 'materiales' => []], $coord), 200, 'Registrar inicio técnico');
-    $response = $ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual, 'horas_reales' => 3,
-        'fecha_fin' => $same['fecha_fin']]], 'materiales' => []], $coord);
-    $expect($response, 200, 'Sin tramos: captura manual como hoy');
-    verify($pdo->t['actividades'][$manual]['horas_reales'] === 3, 'Horas capturadas a mano.');
-    $pdo->t['actividades'][$manual]['fecha_fin'] = null;
+    $fail($ordenes->saveExecution($o1, ['actividades' => [['idactividad' => $manual,
+        'fecha_inicio' => $same['fecha_inicio']]], 'materiales' => []], $coord), 422, 'D87 no admite inicio técnico sin motivo', $pdo->t);
+    // Actividad histórica previa a D87, con tiempos ya capturados a mano y aún abierta.
+    $pdo->t['actividades'][$manual]['fecha_inicio'] = $same['fecha_inicio'];
+    $pdo->t['actividades'][$manual]['horas_reales'] = 3;
+    verify($pdo->t['actividades'][$manual]['horas_reales'] === 3, 'Horas históricas capturadas a mano.');
     verify(str_contains($bandeja->start($manual, $ana)->message, 'capturados a mano'), 'Mensaje de captura manual.');
     $fail($bandeja->start($manual, $ana), 409, 'Iniciar tramos perdería las horas capturadas a mano', $pdo->t);
 
@@ -718,6 +730,70 @@ try {
     verify(!preg_match('/NOW\(|CURRENT_|CURDATE|costo|total_/i', $sql), 'La consulta usa el reloj de MySQL o lee costos.');
     if (isset($argv[1])) { file_put_contents($argv[1], json_encode(Mysql::$queries, JSON_UNESCAPED_UNICODE)); }
 
+    // D87: coordinador cierra el ciclo y conserva el estimado autorizado.
+    $at('18:00', '2026-12-23');
+    $manualOrder = $order('autorizada');
+    $pdo->t['ordenes'][$manualOrder]['test_history'] = [['accion' => 'autorizar', 'created_at' => '2026-12-23 14:00:00']];
+    $manualTech = ['id' => 41] + $ana;
+    $manualAct = $activity($manualOrder, 41, ['tarifa_hora' => '10.1250']);
+    $manualPayload = ['captura_manual' => true, 'fecha_inicio' => '2026-12-23 09:00:00',
+        'fecha_fin' => '2026-12-23 10:00:00', 'motivo_captura' => 'Registro tardío'];
+    $capture = fn(int $ot, int $act, array $data, array $actor = []) => $ordenes->saveExecution($ot,
+        ['actividades' => [['idactividad' => $act] + $data], 'materiales' => []], $actor ?: $coord);
+    $fail($capture($manualOrder, $manualAct, ['motivo_captura' => ''] + $manualPayload), 422, 'D87 motivo obligatorio', $pdo->t);
+    $withoutReason = array_diff_key($manualPayload, ['motivo_captura' => true]);
+    $fail($capture($manualOrder, $manualAct, $withoutReason), 422, 'D87 técnico sin motivo', $pdo->t);
+    $inactiveAct = $activity($manualOrder, 31, ['tarifa_hora' => '10.1250']);
+    $fail($capture($manualOrder, $inactiveAct, $manualPayload), 409, 'D87 tarifa vigente obligatoria aun con tarifa congelada', $pdo->t);
+    $fail($capture($manualOrder, $manualAct, ['fecha_fin' => '2026-12-24 10:00:00'] + $manualPayload), 422, 'D87 fin futuro', $pdo->t);
+    $fail($capture($manualOrder, $manualAct, ['fecha_inicio' => '2026-12-23 07:00:00'] + $manualPayload), 422, 'D87 antes de autorizar', $pdo->t);
+    $fail($capture($manualOrder, $manualAct, $manualPayload, $ana), 403, 'D87 sin permiso', $pdo->t);
+    $fail($capture($manualOrder, $manualAct, $manualPayload, ['plantaid' => 99] + $coord), 404, 'D87 otra planta', $pdo->t);
+    $expect($capture($manualOrder, $manualAct, $manualPayload), 200, 'D87 captura válida');
+    $saved = $pdo->t['actividades'][$manualAct];
+    verify($saved['fecha_fin'] === $manualPayload['fecha_fin'] && $saved['horas_reales'] === 1.0
+        && $saved['costo_real'] === '10.13' && $saved['costo_estimado'] === '10.00', 'D87 costo y fechas.');
+    verify($pdo->t['ordenes'][$manualOrder]['estatus'] === 'en_proceso', 'D87 inicio efectivo.');
+    verify(count(array_filter($pdo->t['historial'], fn($h) => $h['idorden'] === $manualOrder && $h['accion'] === 'iniciar')) === 1, 'D87 transición única.');
+    $groups = $expect($bandeja->index($manualTech), 200, 'D87 bandeja');
+    verify(!in_array($manualAct, array_column(array_merge(...array_values($groups)), 'idactividad')), 'D87 terminada desaparece.');
+    $fail($capture($manualOrder, $manualAct, $manualPayload), 409, 'D87 ya terminada', $pdo->t);
+    $otherOrder = $order('en_proceso');
+    $pdo->t['ordenes'][$otherOrder]['test_history'] = $pdo->t['ordenes'][$manualOrder]['test_history'];
+    $otherAct = $activity($otherOrder, 41, ['tarifa_hora' => '10.1250']);
+    $fail($capture($otherOrder, $otherAct, $manualPayload), 409, 'D87 traslape otra OT', $pdo->t);
+    $at('11:00', '2026-12-23');
+    $expect($bandeja->start($otherAct, $manualTech), 200, 'D87 tramo abierto');
+    $fail($capture($otherOrder, $otherAct, $manualPayload), 409, 'D87 no captura con tramo abierto', $pdo->t);
+    $expect($bandeja->finish($otherAct, [], $manualTech), 200, 'D87 cierra tramo de prueba');
+    $pdo->t['ordenes'][$manualOrder]['ciclo'] = 2;
+    $pdo->t['ordenes'][$manualOrder]['test_history'][] = ['accion' => 'rechazar_calidad', 'created_at' => '2026-12-23 17:00:00'];
+    $bandejaModel->rejections[$manualOrder] = ['idinspeccion' => 99, 'intento' => 2, 'observaciones' => 'Corregir',
+        'usuario' => 'Calidad', 'created_at' => '2026-12-23 17:00:00', 'respuestas' => '[]'];
+    $groups = $expect($bandeja->index($manualTech), 200, 'D87 reproceso antes de capturar');
+    $mine = array_column(array_merge(...array_values($groups)), null, 'idactividad');
+    verify(isset($mine[$manualAct]['rechazo_calidad']), 'D87 reproceso conserva rechazo antes de terminar.');
+    $at('15:00', '2026-12-23');
+    $expect($capture($manualOrder, $manualAct, ['fecha_inicio' => '2026-12-23 12:00:00',
+        'fecha_fin' => '2026-12-23 13:00:00'] + $manualPayload), 200, 'D87 reproceso manual');
+    $groups = $expect($bandeja->index($manualTech), 200, 'D87 reproceso terminado');
+    verify(!in_array($manualAct, array_column(array_merge(...array_values($groups)), 'idactividad'))
+        && $tramoModel->totals($manualAct, 2)['tramos'] === 1, 'D87 ciclo cerrado y rechazo fuera de Bandeja.');
+    $externalOrder = $order('autorizada');
+    $pdo->t['ordenes'][$externalOrder]['test_history'] = [['accion' => 'autorizar', 'created_at' => '2026-12-23 14:00:00']];
+    $externalAct = $activity($externalOrder, null, ['tipo_ejecutor' => 'proveedor']);
+    $fail($capture($externalOrder, $externalAct, ['motivo_captura' => str_repeat('a', 401)] + $manualPayload), 422,
+        'D87 proveedor motivo demasiado largo', $pdo->t);
+    $expect($capture($externalOrder, $externalAct, $withoutReason), 200, 'D87 captura proveedor sin motivo');
+    verify($pdo->t['ordenes'][$externalOrder]['estatus'] === 'en_proceso'
+        && $pdo->t['actividades'][$externalAct]['fecha_fin'] === $manualPayload['fecha_fin']
+        && !$tramoModel->byOrder($externalOrder), 'D87 proveedor sin tramo y con transición.');
+    verify(!str_contains($pdo->t['actividades'][$externalAct]['observaciones'], 'Motivo:'), 'D87 proveedor sin motivo conserva autor.');
+    $externalWithReason = $activity($externalOrder, null, ['tipo_ejecutor' => 'proveedor']);
+    $expect($capture($externalOrder, $externalWithReason, $manualPayload), 200, 'D87 captura proveedor con motivo');
+    verify(str_contains($pdo->t['actividades'][$externalWithReason]['observaciones'], 'Registro tardío')
+        && (bool)array_filter($pdo->t['audit'], fn($entry) => str_contains($entry[3] ?? '', 'Registro tardío')
+            && str_contains($entry[3] ?? '', "Actividad {$externalWithReason}:")), 'D87 motivo opcional en observaciones y auditoría.');
     echo "OK: bandeja, tiempos e integración con la OT, {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, 'ERROR: ' . $exception->getMessage() . ' (' . basename($exception->getFile()) . ':' . $exception->getLine() . ")\n");

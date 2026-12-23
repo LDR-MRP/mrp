@@ -37,6 +37,22 @@ class Srv_tiemposService
         return $id;
     }
 
+    /** D87: intervalo cerrado; la OT y la tarifa vigente ya están bloqueadas. */
+    public function captureClosed(int $orderId, int $activityId, int $cycle, int $technician, string $start,
+        string $end, string $reason, string $now, int $userId): void
+    {
+        if ($this->tramoModel->overlapsWork($technician, $start, $end, 0)) {
+            throw new Exception('El intervalo se traslapa con otro tramo del técnico.', 409);
+        }
+        $id = $this->tramoModel->createClosed([
+            'idorden' => $orderId, 'idactividad' => $activityId, 'ciclo' => $cycle,
+            'tecnicoid' => $technician, 'inicio' => $start, 'fin' => $end, 'observaciones' => $reason,
+            'revision' => self::seconds($start, $end) > Srv_tramosService::maxHours() * 3600 ? 'por_revisar' : 'no_requiere',
+        ], $now, $userId);
+        $this->persisted($id);
+        $this->refresh($orderId, $activityId, $userId);
+    }
+
     /** Sin $review, un tramo de trabajo que supera el máximo de horas queda por revisar. */
     public function close(array $segment, string $now, ?string $note, int $userId, ?string $review = null): void
     {

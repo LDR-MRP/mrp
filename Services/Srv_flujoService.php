@@ -152,7 +152,7 @@ class Srv_flujoService
     }
 
     /** D84: el llamador valida el ejecutor y bloquea la OT en su propia transacción. */
-    public function startActivity(array $order, int $activityId, array $user): void
+    public function startActivity(array $order, int $activityId, array $user, bool $manual = false): void
     {
         if (!$this->db->inTransaction()) {
             throw new LogicException('Se requiere una transacción abierta.');
@@ -186,7 +186,7 @@ class Srv_flujoService
         if (!$activity || !$this->authorized($activity)) {
             throw new Exception('Actividad no encontrada.', 404);
         }
-        $actor = ($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor' ? 'coordinador' : 'técnico';
+        $actor = $manual || ($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor' ? 'coordinador' : 'técnico';
         $comment = "Iniciada por inicio de actividad {$activityId} del {$actor} {$uid}";
         $this->persisted($this->ordenModel->updateStatus($id, Srv_estatusEnum::EN_PROCESO, $uid));
         $this->persisted($this->ordenModel->addHistory($id, Srv_accionEnum::INICIAR, Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, $comment, $uid));

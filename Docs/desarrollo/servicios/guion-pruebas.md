@@ -285,3 +285,17 @@ Usar proveedores existentes elegibles en la planta de prueba. Cuando un caso req
 | D85-07 | Usuario sin Almacén r abre URL/API; usuario con r sin w ve lista y detalle, intenta ambos movimientos por API. | Sin r 403 y sin bandeja; con r lectura, sin acciones, w ausente 403 sin movimiento. |
 | D85-08 | Consultar OT con SRV_ORDENES r sin Almacén y luego con Almacén r. | Estimado/Real/Desviación de lectura, sin botones; nota fija y enlace a Por surtir con folio si tiene Almacén r; desviación positiva con signo +. |
 | D85-09 | Comparar estimados, consumo, cierre, agenda, proveedor y D84 con regresión. | Sin cambios de cálculo ni transiciones por vales; regresión completa y E2E con rollback. |
+
+
+### D87 — Capturar tiempos desde Ejecución
+
+| Caso | Acción | Resultado |
+|---|---|---|
+| D87-01 | OT autorizada, técnico asignado, capturar intervalo válido y motivo | 200, tramo cerrado, costo con tarifa congelada, estimado intacto, OT en proceso con una transición, actividad ausente de Bandeja. |
+| D87-02 | Actividad terminada o con tramo abierto, intervalo traslapado con otra OT | 409, sin cambios. |
+| D87-03 | Fin futuro, inicio antes de autorización, motivo vacío de técnico, motivo mayor a 400 caracteres o fechas invertidas | 422, sin cambios. |
+| D87-04 | Usuario sin w, o de otra planta | 403 / 404 respectivamente. |
+| D87-05 | Proveedor, captura válida con y sin motivo | 200 en ambos casos, fechas guardadas, sin tramo, transición D84 cuando corresponda. El motivo informado se registra en observaciones y auditoría. |
+| D87-06 | Reproceso vigente, capturar intervalo posterior al rechazo | Tramo cerrado del ciclo actual, actividad retirada de Bandeja y rechazo D86 ya no visible para ella. |
+| D87-07 | Abrir modal desde Ejecución, guardar y refrescar | Hora de México, autor y motivo visibles; factura conserva su flujo. |
+| D87-08 | Técnico con tarifa congelada pero sin tarifa vigente | 409, sin movimientos. El SQL bloquea OT, tarifa y tramos en ese orden. |

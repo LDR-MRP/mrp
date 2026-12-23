@@ -8,6 +8,16 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-23 10:19 (America/Mexico_City) · A/B · Ajustes D87
+- La captura de técnico bloquea exclusivamente la tarifa vigente mediante el servicio de Tarifas antes de los tramos; conserva la tarifa congelada y devuelve 409 si falta una vigente. Prueba E2E verifica el orden de locks y ausencia de FOR UPDATE sobre usuarios.
+- Motivo obligatorio para técnico y opcional para proveedor, máximo 400 caracteres; modal, Request, servicio, contrato y guion alineados. Se verifica auditoría con motivo cuando se proporciona.
+- 12 suites PHP (3051 comprobaciones/casos), 4 JS (198), E2E 13 casos con rollback de 39 tablas, lint 10 PHP, node --check y git diff --check correctos. Sin commit.
+
+## 2026-12-23 10:13 (America/Mexico_City) · A/B · D87 Captura manual de tiempos
+- Ejecución recupera modal para capturar inicio, fin y motivo. El servicio usa la transacción de OT, D84, tarifa congelada D60 y tramo cerrado del ciclo vigente; proveedor conserva fechas sin tramo. Se preserva el inicio efectivo de proveedor con hora del servidor.
+- Validaciones de fechas, permiso w y alcance, actividad terminada o abierta, traslape entre OT y auditoría. Bandeja ya excluye el ciclo terminado y el rechazo D86 deja de aplicar.
+- Pruebas de regresión de captura, permisos, reproceso, proveedor y modal. 12 suites PHP (3038 comprobaciones/casos), 4 JS (195), E2E 13 casos con rollback de 39 tablas, lint 10 PHP, node --check y git diff --check correctos. Pendiente revisión visual manual; sin migraciones, rutas nuevas ni commit.
+
 ## 2026-12-23 09:54 (America/Mexico_City) · A · D86 Reproceso pausado
 - Bandeja y descarga conservan el rechazo durante el ciclo pendiente aunque no haya tramo abierto. La fecha de fin del ciclo actual determina su cierre; historial anterior se conserva.
 - Pruebas de pausa, ausencia de tramo abierto y terminación. 12 suites PHP (2989 comprobaciones/casos), 4 JS (190), E2E 12 casos, lint 4 PHP y git diff --check correctos. Sin commit.

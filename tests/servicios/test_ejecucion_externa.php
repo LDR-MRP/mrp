@@ -62,19 +62,63 @@ class ExternalDocuments extends Srv_evidenciaModel
     }
 }
 
+require_once dirname(__DIR__, 2) . '/Services/Srv_tiemposService.php';
+require_once dirname(__DIR__, 2) . '/Services/Srv_tramosService.php';
+class ExternalOrders extends OrdenFake
+{
+    public function getHistory(int $id, int $limit = 100, int $offset = 0): array
+    {
+        return $this->get($id)['test_history'] ?? array_values(array_map(
+            fn($row) => $row + ['created_at' => '2026-12-19 12:00:00'],
+            array_filter($this->getConexion()->t['historial'], fn($row) => $row['idorden'] === $id)));
+
+    }
+    public function captureAuthor(int $userId): string { return 'Coordinador de prueba'; }
+}
+
+class ExternalRates extends EstimateTarifaFake
+{
+    public function __construct(private PDO $connection) {}
+    public function lockActiveRate(int $technician): array
+    {
+        if (!$this->connection->inTransaction()) throw new LogicException('Tarifa fuera de transacción.');
+        $rate = [7 => '50.0000', 8 => '100.0000', 9 => '75.0000'][$technician] ?? null;
+        if ($rate === null) throw new Exception('El técnico no tiene salario activo configurado.', 422);
+        return ['tarifa_hora' => $rate, 'idhistorial_tarifa' => $technician];
+    }
+}
 class ExternalSegments extends Srv_tramoModel
 {
     use EnMemoria;
     public function measuredActivities(int $orderId): array { return []; }
     public function openByOrder(int $orderId): array { return []; }
     public function byOrder(int $orderId): array { return []; }
+    public function overlapsWork(int $technicianId, string $start, string $end, int $exceptId): bool
+    {
+        foreach ($this->pdo->t['tramos'] ?? [] as $row) {
+            if ($row['tecnicoid'] === $technicianId && $row['inicio'] < $end && $row['fin'] > $start) return true;
+        }
+        return false;
+    }
+    public function createClosed(array $data, string $now, int $userId): int
+    {
+        $this->pdo->t['tramos'] ??= [];
+        return $this->add('tramos', 'idtramo', $data);
+    }
+    public function totals(int $activityId, ?int $cycle = null): array
+    {
+        $rows = array_values(array_filter($this->pdo->t['tramos'] ?? [], fn($t) => $t['idactividad'] === $activityId
+            && ($cycle === null || $t['ciclo'] === $cycle)));
+        return ['tramos' => count($rows), 'abiertos' => 0, 'inicio' => $rows[0]['inicio'] ?? null,
+            'fin' => $rows[0]['fin'] ?? null, 'segundos_trabajo' => $rows ? strtotime($rows[0]['fin']) - strtotime($rows[0]['inicio']) : 0];
+    }
 }
 
 try {
     $pdo = new IntegracionPDO();
     $pdo->t['evidencias'] = [];
     $policy = new ExternalPolicy();
-    $orders = new OrdenFake($pdo);
+    $orders = new ExternalOrders($pdo);
     $scope = new AlcanceFake($pdo);
     $agenda = new AgendaFake($pdo);
     $segments = new ExternalSegments($pdo);
@@ -83,7 +127,7 @@ try {
     $inspections = new InspeccionFake($pdo);
     $user = ['id' => 7, 'plantaid' => 1];
     $service = new Srv_ordenesService($orders, $scope, $inspections, $docs, $policy, null, new Srv_vinService(),
-        new Srv_catalogosService(new CatalogoFake($pdo), $policy), null, $agenda, $segments, $provider, new EstimateTarifaFake());
+        new Srv_catalogosService(new CatalogoFake($pdo), $policy), null, $agenda, $segments, $provider, new ExternalRates($pdo));
     $flow = new Srv_flujoService($orders, $scope, $inspections, $docs, $policy, null, null, $agenda, $segments, null, new EstimateTarifaFake(), $provider);
     $evidence = new Srv_evidenciasService($orders, $docs, $inspections, $policy, $flow, $scope);
 
@@ -296,12 +340,12 @@ try {
     $expect(409, fn() => $save([$external]), 'El alcance autorizado no se reabre');
     $expect(409, fn() => $flow->start($id, $user), 'Inicio manual retirado');
     $execute = fn(array $activities, array $materials = []) => $service->saveExecution($id, ['actividades' => $activities, 'materiales' => $materials], $user);
-    $dates = ['fecha_inicio' => '2026-12-20 08:00:00', 'fecha_fin' => '2026-12-20 09:00:00'];
+    $dates = ['captura_manual' => true, 'motivo_captura' => 'Registro de prueba', 'fecha_inicio' => '2026-12-20 08:00:00', 'fecha_fin' => '2026-12-20 09:00:00'];
     $expect(409, fn() => $flow->sendToQuality($id, $user), 'Calidad antes de iniciar');
     $expect(422, fn() => $execute([['idactividad' => $act, 'horas_reales' => 0] + $dates]), 'Proveedor no admite horas reales');
     $expect(200, fn() => $execute([['idactividad' => $act] + $dates]), 'Ejecución de proveedor inicia OT');
     verify($orders->get($id)['estatus'] === 'en_proceso', 'OT solo externa inicia con actividad');
-    $expect(200, fn() => $execute([['idactividad' => $act] + $dates]), 'Segundo registro externo');
+    $expect(409, fn() => $execute([['idactividad' => $act] + $dates]), 'Segundo registro externo');
     verify(count(array_filter($pdo->t['historial'], fn($h) => $h['idorden'] === $id && $h['accion'] === 'iniciar')) === 1, 'Transición de inicio única');
     $expect(200, fn() => $flow->sendToQuality($id, $user), 'Calidad sin costo real');
     $expect(409, fn() => $execute([['idactividad' => $act, 'costo_real' => '150.00'] + $dates]), 'Factura tardía no modifica fechas');
@@ -351,6 +395,7 @@ try {
     verify($extra['proveedor_razon_social'] === $provider->row['razon_social']
         && $extra['proveedor_rfc'] === $provider->row['rfc'], 'Identidad fiscal congelada del adicional.');
     $provider->eligible = false;
+    $orders->updateHeader($extraOrder, ['test_history' => [['accion' => 'autorizar', 'created_at' => '2026-12-19 12:00:00']]], 7);
     $expect(200, fn() => $service->saveExecution($extraOrder, ['actividades' => [['idactividad' => $externalExtraId] + $dates],
         'materiales' => []], $user), 'Adicional autorizado continúa aunque el proveedor deje de ser elegible');
 
@@ -454,9 +499,11 @@ try {
         && $consumption['items'][2]['cantidad_estimada'] === 0.0, 'Comparación de alcance vigente contra kárdex.');
     $expect(403, fn() => $service->consumption($warehouseOrder, ['deny_read' => true] + $user), 'Consumo exige SRV_ORDENES r');
     $expect(404, fn() => $service->consumption($warehouseOrder, ['plantaid' => 2] + $user), 'Consumo respeta alcance de planta');
+    $orders->updateHeader($warehouseOrder, ['test_history' => [['accion' => 'autorizar', 'created_at' => '2026-12-19 12:00:00']]], 7);
+    $manual = ['captura_manual' => true, 'motivo_captura' => 'Registro de prueba'];
     $execution = $expect(200, fn() => $service->saveExecution($warehouseOrder, ['actividades' => [
-        ['idactividad' => $internalId, 'horas_reales' => 1, 'costo_real' => 50] + $dates,
-        ['idactividad' => $extraId, 'horas_reales' => 1, 'costo_real' => 50] + $dates,
+        ['idactividad' => $internalId] + $manual + $dates,
+        ['idactividad' => $extraId, 'fecha_inicio' => '2026-12-20 09:00:00', 'fecha_fin' => '2026-12-20 10:00:00'] + $manual,
     ], 'materiales' => []], $user), 'Ejecución de OT almacén');
     verify($execution['costos']['real']['materiales'] === 7.01 && $execution['costos']['real']['total'] === 107.01,
         'Ejecución calcula consumo desde kárdex.');
@@ -564,6 +611,12 @@ try {
     $_POST = ['actividades' => [['idactividad' => $act, 'fecha_inicio' => null]], 'materiales' => []];
     verify(isset(requestErrors(new Requests\Srv_ordenes\StoreExecutionRequest())['actividades.0.fecha_inicio']),
         'Request rechaza inicio nulo explícito.');
+    $_POST = ['actividades' => [['idactividad' => $act] + array_diff_key($dates, ['motivo_captura' => true])], 'materiales' => []];
+    verify(requestErrors(new Requests\Srv_ordenes\StoreExecutionRequest()) === [], 'D87 Request admite motivo omitido; servicio valida el ejecutor.');
+    $_POST['actividades'][0]['motivo_captura'] = str_repeat('a', 400);
+    verify(requestErrors(new Requests\Srv_ordenes\StoreExecutionRequest()) === [], 'D87 Request admite 400 caracteres.');
+    $_POST['actividades'][0]['motivo_captura'] .= 'a';
+    verify(isset(requestErrors(new Requests\Srv_ordenes\StoreExecutionRequest())['actividades.0.motivo_captura']), 'D87 Request rechaza 401 caracteres.');
     $_FILES['archivos'] = ['error' => UPLOAD_ERR_OK, 'size' => 5];
     $_POST = ['etapa' => 'avance', 'tipo_documento' => 'factura', 'idactividad' => $act];
     $request = new Requests\Srv_ordenes\UploadEvidenceRequest();

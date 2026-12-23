@@ -114,8 +114,18 @@ class Srv_tramoModel extends Mysql
             "SELECT t.idtramo FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico' " . self::VIGENTE . "
              WHERE t.estado != 0 AND t.tipo = 'trabajo' AND t.tecnicoid = ? AND t.idtramo != ?
                AND COALESCE(c.inicio_nuevo, t.inicio) < ?
-               AND (t.fin IS NULL OR COALESCE(c.fin_nuevo, t.fin) > ?) LIMIT 1",
+               AND (t.fin IS NULL OR COALESCE(c.fin_nuevo, t.fin) > ?) LIMIT 1 FOR UPDATE",
             [$technicianId, $exceptId, $end, $start]
+        );
+    }
+
+    public function createClosed(array $data, string $now, int $userId): int
+    {
+        return (int)$this->insert(
+            "INSERT INTO srv_tra_tramos (idorden, idactividad, ciclo, tecnicoid, tipo, inicio, fin,
+                cerrado_por, observaciones, revision, created_at, created_by) VALUES (?, ?, ?, ?, 'trabajo', ?, ?, ?, ?, ?, ?, ?)",
+            [$data['idorden'], $data['idactividad'], $data['ciclo'], $data['tecnicoid'], $data['inicio'], $data['fin'],
+                $userId, $data['observaciones'], $data['revision'], $now, $userId]
         );
     }
 

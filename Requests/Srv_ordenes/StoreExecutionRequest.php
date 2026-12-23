@@ -10,6 +10,20 @@ class StoreExecutionRequest extends BaseOrdenRequest
         foreach ($this->rows($this->input('actividades'), 'actividades') as $i => $row) {
             $path = 'actividades.' . $i;
             $this->integer($row['idactividad'] ?? null, $path . '.idactividad');
+            foreach (['captura_manual', 'iniciar_proveedor'] as $action) {
+                if (array_key_exists($action, $row) && $row[$action] !== true) {
+                    $this->addError($path . '.' . $action, 'Debe ser verdadero.');
+                }
+            }
+            if (array_key_exists('captura_manual', $row) || array_key_exists('motivo_captura', $row)) {
+                $this->dateValue($row['fecha_inicio'] ?? null, $path . '.fecha_inicio', 'Y-m-d H:i:s');
+                $this->dateValue($row['fecha_fin'] ?? null, $path . '.fecha_fin', 'Y-m-d H:i:s');
+                // El servicio conoce el ejecutor de la actividad y exige motivo al técnico.
+                $this->text($row, 'motivo_captura', $path . '.motivo_captura');
+                if (is_string($row['motivo_captura'] ?? null) && mb_strlen($row['motivo_captura']) > 400) {
+                    $this->addError($path . '.motivo_captura', 'Máximo 400 caracteres.');
+                }
+            }
             // La actividad y su inicio guardado se comprueban en el servicio, con la OT bloqueada.
             if (array_key_exists('fecha_inicio', $row)) {
                 $this->dateValue($row['fecha_inicio'], $path . '.fecha_inicio', 'Y-m-d H:i:s');
