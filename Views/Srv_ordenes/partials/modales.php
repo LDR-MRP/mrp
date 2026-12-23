@@ -49,9 +49,9 @@
             <label for="adicional-descripcion" class="form-label">Descripción</label><textarea id="adicional-descripcion" name="descripcion" class="form-control mb-3" required></textarea>
             <div id="adicional-ejecutor"></div>
             <label for="adicional-horas" class="form-label">Horas estimadas</label><input id="adicional-horas" name="horas_estimadas" type="number" min="0" step="0.01" required class="form-control mb-3">
-            <label for="adicional-costo" class="form-label">Costo estimado de mano de obra</label><input id="adicional-costo" name="costo_estimado" type="number" min="0" step="0.01" required class="form-control mb-3">
             <div id="adicional-campos"></div>
             <h6>Materiales</h6><div id="adicional-materiales"></div><button type="button" id="agregar-material-adicional" class="btn srv-btn mb-3">Agregar material</button>
+            <p id="adicional-total-materiales" class="srv-tenue"></p><p class="fw-semibold" id="adicional-total"></p><p id="adicional-sin-costo" class="srv-aviso-curso d-none" role="status"></p>
             <label for="adicional-comentario" class="form-label">Comentario</label><textarea id="adicional-comentario" name="comentario" class="form-control"></textarea>
         </div>
         <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-primario" data-permiso="SRV_ORDENES|w">Solicitar</button></div>
@@ -76,6 +76,10 @@
         <div class="modal-header"><h5 class="modal-title" id="titulo-documento-proveedor">Cargar documento</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
             <p id="documento-actividad" class="fw-semibold"></p>
+            <div id="documento-importe-bloque" class="d-none mb-3">
+                <label for="documento-importe" class="form-label">Importe de la cotización *</label>
+                <input id="documento-importe" name="importe_cotizacion" type="number" min="0.01" step="0.01" max="999999999999.99" class="form-control" disabled>
+            </div>
             <label for="documento-archivos" class="form-label">Archivos</label>
             <input id="documento-archivos" name="archivos[]" type="file" multiple required class="form-control">
         </div>

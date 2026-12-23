@@ -29,7 +29,9 @@ class Srv_ordenesService
         ?Srv_camposService $camposService = null,
         ?Srv_agendaModel $agendaModel = null,
         ?Srv_tramoModel $tramoModel = null,
-        private ?Srv_proveedorMrpModel $proveedorModel = null
+        private ?Srv_proveedorMrpModel $proveedorModel = null,
+        private ?Srv_tarifasService $tarifas = null,
+        private ?Srv_flujoService $flujo = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -61,30 +63,49 @@ class Srv_ordenesService
         });
     }
 
-    public function catalogs(array $user): ServiceResponse
+    public function catalogs(array $user, mixed $orderId = null): ServiceResponse
     {
-        return $this->run(function () use ($user): array {
+        return $this->run(function () use ($user, $orderId): array {
             $this->permission($user, 'r');
+            $order = null;
+            if ($orderId !== null) {
+                if (filter_var($orderId, FILTER_VALIDATE_INT) === false || (int)$orderId < 1) {
+                    $this->invalid(['idorden' => 'Selecciona una orden válida.']);
+                }
+                $order = $this->order((int)$orderId, $user);
+            }
             $users = $this->pages(fn(int $offset): array =>
                 $this->ordenModel->users((int)$user['plantaid'], 500, $offset));
-            return [
+            $data = [
                 'tipos_servicio' => $this->catalogosService->typeOptions(),
                 'estatus' => array_map(static fn($e): array =>
                     ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_estatusEnum::cases()),
                 'usuarios' => array_map(static fn(array $u): array =>
                     ['idusuario' => (int)$u['idusuario'], 'nombre' => $u['nombre']], $users),
             ];
+            if ($order !== null) {
+                $canReadRates = defined('SRV_TARIFAS') && $this->policy->can($user, 'r', SRV_TARIFAS);
+                $data['tecnicos_alcance'] = ($this->tarifas ??= new Srv_tarifasService())->estimateOptions((int)$order['plantaid'], $canReadRates);
+                $data['puede_ver_tarifas'] = $canReadRates;
+            }
+            return $data;
         });
     }
 
-    public function supplies(string $query, array $user): ServiceResponse
+    public function supplies(string $query, array $user, ?int $orderId = null): ServiceResponse
     {
-        return $this->run(function () use ($query, $user): array {
+        return $this->run(function () use ($query, $user, $orderId): array {
             $this->permission($user, 'r');
-            return array_map(static fn(array $row): array => [
-                'idinsumo' => (int)$row['idinsumo'], 'clave' => $row['clave'],
-                'descripcion' => $row['descripcion'], 'unidad' => $row['unidad'],
-            ], $this->ordenModel->supplies($query));
+            $order = $orderId === null ? null : $this->order($orderId, $user);
+            return array_map(function (array $row) use ($order): array {
+                $item = ['idinsumo' => (int)$row['idinsumo'], 'clave' => $row['clave'],
+                    'descripcion' => $row['descripcion'], 'unidad' => $row['unidad']];
+                if ($order !== null) {
+                    $estimate = $this->alcanceModel->inventoryEstimate((int)$row['idinsumo'], (int)$order['plantaid']);
+                    if ($estimate) $item += $this->costService->plantEstimate($estimate);
+                }
+                return $item;
+            }, $this->ordenModel->supplies($query));
         });
     }
 
@@ -235,8 +256,11 @@ class Srv_ordenesService
                 }
                 $referenced[$priorId] = true;
                 $values = $this->camposService->rows($config, $activity['campos'] ?? null, "actividades.{$index}.");
+                $estimate = $executor['tipo_ejecutor'] === 'tecnico' && isset($activity['tecnicoid'])
+                    ? ($this->tarifas ??= new Srv_tarifasService())->estimateAssignment($activity, $order, (new Srv_relojService())->now())
+                    : ['costo_estimado' => '0.00'];
                 $id = $this->alcanceModel->insertActivity($idorden,
-                    $executor + $this->fields($activity, 'descripcion horas_estimadas costo_estimado') + ['origen' => 'original'], $uid);
+                    $executor + $estimate + $this->fields($activity, 'descripcion horas_estimadas') + ['origen' => 'original'], $uid);
                 $this->persisted($id);
                 if ($priorId && $executor['tipo_ejecutor'] === 'proveedor'
                     && ($previous[$priorId]['tipo_ejecutor'] ?? 'tecnico') === 'proveedor'
@@ -247,6 +271,10 @@ class Srv_ordenesService
                         if (in_array($document['tipo_documento'] ?? null, ['cotizacion', 'factura'], true)
                             && (int)($document['estado'] ?? 2) === 2) {
                             $this->persisted($this->evidenciaModel->create($idorden, ['idactividad' => $id] + $document, $uid));
+                            if ($document['tipo_documento'] === 'cotizacion') {
+                                $this->persisted($this->alcanceModel->updateActivity($idorden, $id,
+                                    ['costo_estimado' => $previous[$priorId]['costo_estimado']], $uid));
+                            }
                         }
                     }
                 }
@@ -275,13 +303,17 @@ class Srv_ordenesService
     public function saveExecution(int $idorden, array $payload, array $user): ServiceResponse
     {
         return $this->run(function () use ($idorden, $payload, $user): array {
-            $order = $this->editable($idorden, $user, [Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA]);
-            $invoiceOnly = $order['estatus'] !== Srv_estatusEnum::EN_PROCESO->value;
+            $order = $this->editable($idorden, $user, [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA]);
+            $starting = $order['estatus'] === Srv_estatusEnum::AUTORIZADA->value;
+            $invoiceOnly = !$starting && $order['estatus'] !== Srv_estatusEnum::EN_PROCESO->value;
             if (!is_array($payload['actividades'] ?? null) || !is_array($payload['materiales'] ?? null)) {
                 $this->invalid(['ejecucion' => 'Se requieren actividades y materiales como arreglos.']);
             }
             if ($invoiceOnly && $payload['materiales']) {
                 throw new Exception('En Calidad o Liberada solo se permite capturar la factura de proveedor.', 409);
+            }
+            if ($starting && (!$payload['actividades'] || $payload['materiales'])) {
+                throw new Exception('Registra el inicio de una actividad de proveedor para iniciar la OT.', 409);
             }
             if (!$this->costService->isHistorical($order) && $payload['materiales']) {
                 $this->invalid(['materiales' => 'El consumo real se registra mediante vales de almacén.']);
@@ -299,6 +331,9 @@ class Srv_ordenesService
                     $this->invalid(['idactividad' => 'La actividad no pertenece al alcance autorizado de la OT.']);
                 }
                 $external = ($activities[$id]['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
+                if ($starting && (!$external || empty($activity['fecha_inicio']))) {
+                    throw new Exception('Registra el inicio de una actividad de proveedor para iniciar la OT.', 409);
+                }
                 if ($invoiceOnly && (!$external || !isset($activity['costo_real'])
                     || array_diff(array_keys($activity), ['idactividad', 'costo_real']))) {
                     throw new Exception('En Calidad o Liberada solo se permite capturar la factura de proveedor.', 409);
@@ -337,6 +372,12 @@ class Srv_ordenesService
                     if (!empty($merged['fecha_fin']) && $merged['fecha_fin'] < $merged['fecha_inicio']) {
                         $this->invalid(['fecha_inicio' => 'Se requiere inicio y el fin no puede ser anterior.']);
                     }
+                }
+                if ($order['estatus'] === Srv_estatusEnum::AUTORIZADA->value) {
+                    ($this->flujo ??= new Srv_flujoService($this->ordenModel, $this->alcanceModel, $this->inspeccionModel,
+                        $this->evidenciaModel, $this->policy, $this->costService, $this->camposService,
+                        $this->agendaModel, $this->tramoModel, tarifas: $this->tarifas))->startActivity($order, $id, $user);
+                    $order['estatus'] = Srv_estatusEnum::EN_PROCESO->value;
                 }
                 $this->persisted($this->alcanceModel->updateActivity($idorden, $id, $values, $uid));
             }
@@ -432,6 +473,14 @@ class Srv_ordenesService
             if (!$historical) {
                 $item['idinsumo'] = isset($material['idinsumo']) ? (int)$material['idinsumo'] : null;
                 $item['cantidad_consumida'] = $item['costo_unitario_real'] = null;
+                if ($canReadCosts && $order['estatus'] === 'inspeccionada' && $item['idinsumo'] !== null) {
+                    $estimate = $this->alcanceModel->inventoryEstimate($item['idinsumo'], (int)$order['plantaid']);
+                    if ($estimate) {
+                        $plant = $this->costService->plantEstimate($estimate);
+                        $item['costo_en_planta'] = $plant['costo_en_planta'];
+                        $item['costo_unitario_planta'] = $plant['costo_unitario_estimado'];
+                    }
+                }
             }
             if (!$canReadCosts) {
                 $item['costo_unitario_estimado'] = $item['costo_unitario_real'] = null;
@@ -627,7 +676,10 @@ class Srv_ordenesService
             $this->invalid(['unidad' => 'La unidad es obligatoria.']);
         }
         $provider = !$material && ($row['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
-        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado']) as $key) {
+        if (!$material && array_key_exists('costo_estimado', $row)) {
+            $this->invalid(['costo_estimado' => 'El importe se calcula con la tarifa o se registra al cargar la cotización.']);
+        }
+        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? [] : ['horas_estimadas']) as $key) {
             $this->nonnegative($row[$key] ?? null, $key);
         }
     }

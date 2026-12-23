@@ -50,13 +50,13 @@ const SrvInventarioUtils = {
         return `${path}?${params}`;
     },
     numberFormats: new Map(),
-    formatNumber(value, decimals, currency = false) {
+    formatNumber(value, decimals, currency = false, minimum = decimals) {
         if (value == null || value === '' || !Number.isFinite(Number(value))) return '—';
         const precision = Number(decimals);
-        const key = `${currency}:${precision}`;
+        const key = `${currency}:${precision}:${minimum}`;
         if (!this.numberFormats.has(key)) {
             this.numberFormats.set(key, new Intl.NumberFormat('es-MX', {
-                minimumFractionDigits: precision,
+                minimumFractionDigits: Number(minimum),
                 maximumFractionDigits: precision,
                 ...(currency ? {style: 'currency', currency: 'MXN', currencyDisplay: 'narrowSymbol'} : {})
             }));
@@ -68,6 +68,10 @@ const SrvInventarioUtils = {
     },
     quantity(value, unit, decimals = 4) {
         const formatted = this.formatNumber(value, decimals ?? 4);
+        return formatted === '—' || !unit ? formatted : `${formatted} ${unit}`;
+    },
+    compactQuantity(value, unit, decimals = 4) {
+        const formatted = this.formatNumber(value, decimals ?? 4, false, 0);
         return formatted === '—' || !unit ? formatted : `${formatted} ${unit}`;
     },
     uuid() {

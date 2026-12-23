@@ -1,8 +1,8 @@
 const SrvInventario = {
     ...SrvInventarioUtils,
     movementTypes: {
-        inventario_inicial: 'Inventario inicial', compra: 'Compra', ajuste_positivo: 'Ajuste positivo',
-        ajuste_negativo: 'Ajuste negativo', traspaso: 'Traspaso', salida_centro_consumo: 'Salida a centro de consumo',
+        inventario_inicial: 'Inventario inicial', compra: 'Compra', ajuste_positivo: 'Entrada (+)',
+        ajuste_negativo: 'Salida (−)', traspaso: 'Traspaso', salida_centro_consumo: 'Salida a centro de consumo',
         devolucion_proveedor: 'Devolución a proveedor', salida_ot: 'Salida de OT', devolucion_ot: 'Devolución de OT',
         reverso: 'Reverso', traspaso_entrada: 'Traspaso (entrada)', traspaso_salida: 'Traspaso (salida)'
     },
@@ -38,7 +38,9 @@ const SrvInventario = {
         bootstrap.Tab.getOrCreateInstance(document.getElementById(`inv-tab-${tab}`)).show();
     },
     catalogLabel(row) {
-        return `${row.clave} · ${row.nombre ?? row.descripcion}${this.active(row) ? '' : ' (Inactivo)'}`;
+        const label = row.nombre ?? row.descripcion;
+        const prefix = row.idmotivo == null ? `${row.clave} · ` : '';
+        return `${prefix}${label}${this.active(row) ? '' : ' (Inactivo)'}`;
     },
     catalogName(rows, key, id) {
         if (id == null) return '—';

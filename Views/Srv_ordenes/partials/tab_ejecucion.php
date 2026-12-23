@@ -1,10 +1,10 @@
-<h5>Ejecución</h5>
-<form id="form-asignaciones" class="d-none mb-4"><fieldset disabled>
-    <legend>Asignación de técnicos para iniciar</legend>
-    <div id="ejecucion-asignaciones"></div><div id="accion-iniciar"></div>
-</fieldset></form>
-<form id="form-ejecucion"><fieldset disabled>
-    <legend>Actividades</legend>
+<h5 class="mb-3" id="titulo-ejecucion">Ejecución</h5>
+<section id="form-asignaciones" class="d-none mb-3" aria-labelledby="titulo-asignaciones">
+    <h6 id="titulo-asignaciones">Asignación de técnicos</h6>
+    <dl id="ejecucion-asignaciones" class="srv-lectura srv-ejecucion-lectura"></dl>
+    <p class="srv-tenue">Las asignaciones se gestionan en Alcance y Agenda del taller.</p>
+</section>
+<form id="form-ejecucion" aria-labelledby="titulo-ejecucion"><fieldset disabled>
     <div id="ejecucion-actividades"></div>
     <div id="ot-materiales-manuales"><h6>Materiales</h6>
     <div class="table-responsive srv-tabla-marco mb-3"><table class="table srv-tabla">
@@ -20,8 +20,18 @@
         <button type="button" id="ot-almacen-salida" class="btn srv-btn srv-btn-primario d-none">Registrar salida</button>
         <button type="button" id="ot-almacen-devolucion" class="btn srv-btn d-none">Registrar devolución</button>
     </div>
-    <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla">
-        <thead><tr><th>Insumo</th><th>Estimado</th><th>Real</th><th>Desviación</th><th>Importe estimado</th><th>Importe real</th><th>Desviación de importe</th></tr></thead>
+    <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla srv-consumo-tabla" aria-labelledby="ot-almacen-titulo">
+        <colgroup><col></colgroup>
+        <colgroup><col span="3" class="srv-consumo-numero"></colgroup>
+        <colgroup><col span="3" class="srv-consumo-numero"></colgroup>
+        <thead>
+            <tr><th scope="col" rowspan="2">Insumo</th><th scope="colgroup" colspan="3" class="text-center">Cantidad</th><th scope="colgroup" colspan="3" class="text-center">Importe</th></tr>
+            <tr>
+                <th scope="col" class="text-end">Estimado</th><th scope="col" class="text-end">Real</th><th scope="col" class="text-end">Desviación</th>
+                <th scope="col" class="text-end">Estimado</th><th scope="col" class="text-end">Real</th><th scope="col" class="text-end">Desviación</th>
+            </tr>
+        </thead>
         <tbody id="ot-almacen-consumo"></tbody>
+        <tfoot id="ot-almacen-totales" class="d-none"></tfoot>
     </table></div>
 </section>

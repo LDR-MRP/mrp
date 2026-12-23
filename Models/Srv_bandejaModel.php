@@ -17,6 +17,10 @@ class Srv_bandejaModel extends Mysql
         $filter = $activityId === null ? '' : ' AND a.idactividad = ?';
         $statuses = [Srv_estatusEnum::AUTORIZADA->value, Srv_estatusEnum::EN_PROCESO->value,
             Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value];
+        if ($activityId !== null) {
+            $statuses = [...$statuses, Srv_estatusEnum::REGISTRADA->value, Srv_estatusEnum::INSPECCIONADA->value, Srv_estatusEnum::POR_AUTORIZAR->value];
+        }
+        $placeholders = implode(', ', array_fill(0, count($statuses), '?'));
         return $this->select_all(
             "SELECT a.idactividad, a.idorden, a.descripcion AS actividad, a.origen, a.horas_estimadas, a.tecnicoid,
                     a.fecha_inicio, a.fecha_fin, a.horas_reales, o.folio, o.vin, o.vin_modelo, o.estatus, o.ciclo,
@@ -29,7 +33,7 @@ class Srv_bandejaModel extends Mysql
              INNER JOIN (SELECT q.idorden, q.folio, q.vin, q.vin_modelo, q.estatus,
                                 1 + (SELECT COUNT(*) FROM srv_tra_historial h
                                       WHERE h.idorden = q.idorden AND h.accion = ? AND h.estado != 0) AS ciclo
-                           FROM srv_tra_ordenes q WHERE q.estado != 0 AND q.estatus IN (?, ?, ?)
+                           FROM srv_tra_ordenes q WHERE q.estado != 0 AND q.estatus IN ({$placeholders})
                             AND q.idorden IN (SELECT y.idorden FROM srv_tra_actividades y WHERE y.tecnicoid = ?)) o
                      ON o.idorden = a.idorden
              LEFT JOIN srv_tra_programacion p ON p.actividad_vigente = a.idactividad AND p.ciclo = o.ciclo

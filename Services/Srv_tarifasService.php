@@ -141,6 +141,43 @@ class Srv_tarifasService
         return ['tarifa_hora' => $version['tarifa_hora'], 'idhistorial_tarifa' => (int)$version['idhistorial_tarifa']];
     }
 
+    /** Técnicos de la planta de la OT, sin revelar salarios ni tarifas sin permiso. */
+    public function estimateOptions(int $plant, bool $canReadRates): array
+    {
+        return array_map(static function (array $row) use ($canReadRates): array {
+            $active = (int)($row['estado'] ?? 0) === 2 && isset($row['tarifa_hora']);
+            return [
+                'tecnicoid' => (int)$row['tecnicoid'], 'nombre' => $row['nombre'],
+                'tarifa_vigente' => $active, 'tarifa_hora' => $active && $canReadRates ? $row['tarifa_hora'] : null,
+            ];
+        }, $this->model->technicians($plant, SRV_BANDEJA));
+    }
+
+    /** Estimado de una actividad pendiente, dentro de la transacción que bloquea la OT. */
+    public function estimateAssignment(array $activity, array $order, string $now): array
+    {
+        $technician = filter_var($activity['tecnicoid'] ?? null, FILTER_VALIDATE_INT);
+        if (is_bool($activity['tecnicoid'] ?? null) || !$technician || $technician < 1 || !$this->model->eligible($technician, (int)$order['plantaid'], SRV_BANDEJA)) {
+            throw new InvalidArgumentException(json_encode(['tecnicoid' => 'Selecciona un técnico activo elegible de la planta de la OT.']));
+        }
+        try {
+            $values = $this->lockActiveRate($technician) + ['tecnicoid' => $technician, 'tarifa_asignada_at' => $now];
+        } catch (Exception $e) {
+            if ($e->getCode() !== 422) throw $e;
+            throw new InvalidArgumentException(json_encode(['tecnicoid' => $e->getMessage()]), 422, $e);
+        }
+        $hours = $activity['horas_estimadas'] ?? null;
+        if (!is_numeric($hours) || !is_finite((float)$hours) || (float)$hours < 0 || (float)$hours > 999999.99) {
+            throw new InvalidArgumentException(json_encode(['horas_estimadas' => 'Captura horas estimadas válidas.']));
+        }
+        $values['horas_estimadas'] = number_format((float)$hours, 2, '.', '');
+        $values['costo_estimado'] = self::calculateActivityCost($values['horas_estimadas'], (string)$values['tarifa_hora']);
+        if (bccomp($values['costo_estimado'], '999999999999.99', 2) > 0) {
+            throw new InvalidArgumentException(json_encode(['horas_estimadas' => 'El importe estimado excede el límite permitido.']));
+        }
+        return $values;
+    }
+
     /** La OT debe estar bloqueada por el llamador; una asignación existente conserva su tarifa. */
     public function assignment(array $activity, int $technician, array $order, Srv_tramoModel $segments, string $now): array
     {

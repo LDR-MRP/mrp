@@ -8,6 +8,43 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 22:52 (America/Mexico_City) · A/B · D84 Inicio efectivo de OT
+- Flujo centraliza transición automática e historial/auditoría al primer inicio técnico o externo bajo el bloqueo de OT; conserva asignaciones de Agenda, congela tarifa histórica faltante y revierte si falla la operación. Inicio manual responde 409.
+- Bandeja permite iniciar autorizadas y mantiene 404 ajena/409 duplicada. Ejecución muestra asignaciones de lectura y permite inicio externo desde autorizada. Estados, decisiones, contrato, guía y guion actualizados.
+- Regresión: 12 suites PHP (2921 comprobaciones/casos), 4 JS (170), lint PHP/JS y git diff --check correctos. E2E MVP4 real (11 casos), rollback con conteos idénticos de 39 tablas. Colisiones concurrentes y rollback de transición probados mediante dobles.
+- Pendiente validación visual y concurrencia con dos conexiones reales. Sin migraciones ni commit.
+
+## 2026-12-22 22:36 (America/Mexico_City) · B · UX Ejecución
+- `tab_ejecucion.php`, `ordenes/show.js` y `servicios.css`: título único, cuadrícula de lectura para actividades, grupos de columnas numéricas alineadas y de ancho uniforme, cantidades compactas e importes con dos decimales, desviaciones por color y total de importe.
+- Con saldo neto cero de cantidad e importe se muestran rayas en real y desviación; incluye el caso de devolución completa, indistinguible con los datos actuales. Guía visual actualizada. API y cálculos conservados.
+- `test_orden_almacen.js`: 114 comprobaciones, proveedores 21, visor 18 e inspección 16, cero fallos. `node --check`, `php -l` y `git diff --check` correctos. Pendiente prueba visual en navegador.
+
+## 2026-12-22 22:26 (America/Mexico_City) · A/B · D83 Costos estimados de OT
+- Requests, controlador y servicios de OT, flujo, evidencias, costos y tarifas calculan las estimaciones al guardar; técnico obligatorio al enviar, importe positivo al cargar cotización y materiales con promedio de planta. Se conserva D77.
+- Alcance y adicionales permiten elegir técnico, consultar insumos con autocompletado y ver subtotales, estimado y avisos en vivo; permisos D62 y alcance D81 conservados. Vistas, contrato y guía visual actualizados.
+- Verificación: 12 suites PHP (2887 comprobaciones/casos), tarifas completa, E2E MVP4 (11 casos y rollback verificado en 39 tablas), 4 suites JS (156 comprobaciones) y lint de PHP/JS, cero fallos. git diff --check correcto.
+- Pendiente prueba visual en navegador. Sin migraciones ni commit.
+
+## 2026-12-22 20:05 (America/Mexico_City) · B · UX Inspección inicial
+- Encabezado único, ayuda, contador de pendientes obligatorios y filas adaptables de checklist; etiquetas de observaciones/fotos y acción de registrar a la derecha.
+- Miniaturas locales de fotos generales y por reactivo con SrvVisor, eliminación real del FileList y liberación de URLs; mensajes de obligatoriedad según las reglas actuales D36/D37/D39. API y validaciones conservadas.
+- Pruebas JS: inspección 16, OT/almacén 83, proveedores 21, visor 18, cero fallos. node --check 2 JS, lint de tab_inspeccion.php y git diff --check correctos. Pendiente prueba visual.
+
+## 2026-12-22 19:54 (America/Mexico_City) · B · UX Motivos de almacén
+- Configuración agrupa motivos en Entradas (+) y Salidas (−), diferencia tipos con badges y muestra tipo y comentario Sí/No en detalle. Oculta claves internas fuera del formulario de alta; se conserva D69.
+- Etiquetas compartidas con Vales, nombres de motivos sin claves y comentario obligatorio según el indicador vigente. Campos y API intactos.
+- Pruebas OT/almacén 83, proveedores 21, visor 18; cero fallos. node --check 4 JS, lint de vales.php y git diff --check correctos. Pendiente confirmación visual.
+
+## 2026-12-22 19:48 (America/Mexico_City) · B · Visor de evidencias
+- `visor.js` reutiliza un modal Bootstrap con imagen ajustada, nombre y metadatos por texto, anterior/siguiente y teclado, indicador de carga/error y descarga por el endpoint autorizado.
+- OT integra visor en inspección, calidad, cierre y documentos de proveedor, agrupados por reactivo/etapa o actividad/tipo. PDF conserva pestaña nueva. Vista y guía visual actualizadas.
+- Pruebas: visor 18, OT/almacén 68, proveedores 21, cero fallos. node --check 4 JS, php -l de show.php y git diff --check correctos. Pendiente prueba visual en navegador.
+
+## 2026-12-22 18:02 (America/Mexico_City) · B · Corrección en Alcance
+- `ordenes/show.js`: el buscador de insumos establece autocomplete="off" mediante .attr() para evitar la invocación del widget jQuery UI desde el constructor. Única aparición en Servicios.
+- `test_orden_almacen.js`: el doble reproduce el error previo a la corrección; verifica el atributo en supplyFields y materialRow con material nuevo.
+- node --check 2 JS, suites OT/almacén 65 y proveedores 21, cero fallos. git diff --check correcto. Pendiente confirmación manual en navegador.
+
 ## 2026-12-22 16:11 (America/Mexico_City) · A · D82 B5a revisión
 - Reconstrucción local limitada a 32 tablas srv_ en orden de dependencias; se retira el bloque de borrado de módulos y permisos. Habilitación exige SHOW TABLES LIKE 'srv\_%' vacío antes de recrear. Se conservan IDs, permisos y constantes existentes.
 - Verificación estática: srv_002, srv_004, srv_006, srv_009 y srv_011 protegen altas de módulo por título (Almacén también por ID) y permisos por rol/módulo con NOT EXISTS; las cinco migraciones quedan intactas.

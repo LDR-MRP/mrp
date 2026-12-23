@@ -39,7 +39,8 @@ class Srv_evidenciasService
     /** #24. Las rutas devueltas son internas; nunca enviarlas al cliente. */
     public function store(
         int $idorden, string $etapa, array $files, array $user,
-        ?int $idinspeccion = null, string $tipoArchivo = 'foto', ?int $idactividad = null, ?string $tipoDocumento = null
+        ?int $idinspeccion = null, string $tipoArchivo = 'foto', ?int $idactividad = null, ?string $tipoDocumento = null,
+        mixed $importeCotizacion = null
     ): array {
         $rutas = [];
         if ($this->db->inTransaction()) {
@@ -51,10 +52,22 @@ class Srv_evidenciasService
             if ($idactividad !== null || $tipoDocumento !== null) {
                 $this->validateDocument($order, $idactividad, $tipoDocumento, $tipoArchivo, $idinspeccion);
             }
+            if ($tipoDocumento === 'cotizacion'
+                && (!is_numeric($importeCotizacion) || !is_finite((float)$importeCotizacion) || (float)$importeCotizacion <= 0
+                    || !preg_match('/^\d{1,12}(?:\.\d{1,2})?$/D', (string)$importeCotizacion))) {
+                $this->invalid(['importe_cotizacion' => 'Captura un importe de cotización mayor que cero, con hasta dos decimales.']);
+            }
             $this->validateContext($idorden, $etapa, $tipoArchivo, $idinspeccion);
             $entries = $this->entries($files, $tipoArchivo, 'archivos');
             $validated = $this->validateFiles($entries);
             $result = $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas, $idactividad, $tipoDocumento);
+            if ($tipoDocumento === 'cotizacion') {
+                $this->persisted($this->alcanceModel->updateActivity($idorden, $idactividad,
+                    ['costo_estimado' => (string)$importeCotizacion], (int)$user['id']));
+                $total = (new Srv_costosService())->estimatedOrder($idorden, $this->alcanceModel);
+                $this->persisted($this->ordenModel->updateTotals($idorden, $total,
+                    isset($order['total_real']) ? (float)$order['total_real'] : null, (int)$user['id']));
+            }
             if ($tipoDocumento !== null) {
                 $this->persisted($this->ordenModel->logAudit($idorden, AuditAction::UPDATED,
                     'Documento de proveedor: ' . $tipoDocumento . ', actividad ' . $idactividad, (int)$user['id']));

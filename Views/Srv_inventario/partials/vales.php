@@ -17,12 +17,17 @@
     </div>
 </div>
 <div class="srv-card d-none" id="inv-vale-detail">
-    <div class="srv-card-titulo d-flex flex-wrap justify-content-between align-items-center gap-2"><h2 class="srv-card-subtitulo" id="inv-vale-detail-title">Detalle del vale</h2><button type="button" id="inv-vale-reverse" class="btn srv-btn srv-btn-peligro d-none">Reversar vale</button></div>
+    <div class="srv-card-titulo d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center flex-wrap gap-2"><h2 class="srv-card-subtitulo" id="inv-vale-detail-title">Detalle del vale</h2><span id="inv-vale-detail-status" class="srv-chip srv-chip-info" role="status" aria-live="polite"></span></div>
+        <button type="button" id="inv-vale-reverse" class="btn srv-btn srv-btn-peligro d-none">Reversar vale</button>
+    </div>
     <div class="srv-card-body">
-        <p id="inv-vale-detail-status" class="srv-tenue" role="status" aria-live="polite"></p>
-        <dl id="inv-vale-detail-data" class="srv-datos"></dl>
+        <div id="inv-vale-detail-links" class="d-flex flex-wrap gap-2 mb-2"></div>
+        <dl id="inv-vale-detail-data" class="srv-vale-datos"></dl>
         <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla">
-            <thead><tr><th>Insumo</th><th>Almacén</th><th>Movimiento</th><th>Captura</th><th>Factor</th><th>Cantidad base</th><th>Costo unitario base</th><th>Importe</th><th>Existencia</th><th>Valor</th><th>Promedio</th></tr></thead><tbody id="inv-vale-detail-lines"></tbody>
+            <thead><tr id="inv-vale-detail-head"></tr></thead>
+            <tbody id="inv-vale-detail-lines"></tbody>
+            <tfoot id="inv-vale-detail-total"></tfoot>
         </table></div>
     </div>
 </div>
@@ -42,7 +47,7 @@
                 <div class="col-md-6 d-none" id="inv-vale-provider-group"></div>
                 <div class="col-md-6"><label for="inv-vale-reference" class="form-label">Referencia</label><input id="inv-vale-reference" name="referencia" class="form-control" maxlength="255"></div>
                 <div class="col-md-6 d-none" id="inv-vale-reason-group"><label for="inv-vale-reason" class="form-label">Motivo *</label><select id="inv-vale-reason" name="idmotivo" class="form-select"></select></div>
-                <div class="col-12 d-none" id="inv-vale-motive-group"><label for="inv-vale-motive" class="form-label">Descripción del motivo</label><textarea id="inv-vale-motive" name="motivo_texto" class="form-control" maxlength="500" rows="2"></textarea></div>
+                <div class="col-12 d-none" id="inv-vale-motive-group"><label for="inv-vale-motive" class="form-label">Comentario</label><textarea id="inv-vale-motive" name="motivo_texto" class="form-control" maxlength="500" rows="2"></textarea></div>
             </div>
             <div class="d-flex justify-content-between align-items-center gap-2 mb-2"><h3 class="srv-captura-titulo mb-0">Insumos</h3><button type="button" id="inv-vale-add-line" class="btn srv-btn">Agregar insumo</button></div>
             <p class="srv-tenue" id="inv-vale-cost-hint"></p>
@@ -59,6 +64,7 @@
         <div class="modal-header"><h5 class="modal-title" id="inv-reverse-title">Reversar vale</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
             <p id="inv-reverse-folio" class="fw-semibold"></p>
+            <p id="inv-reverse-importe" class="mb-3"></p>
             <label for="inv-reverse-reason" class="form-label">Motivo del reverso *</label><textarea name="motivo_texto" id="inv-reverse-reason" class="form-control" rows="3" maxlength="500" required></textarea>
         </div>
         <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Volver</button><button type="submit" class="btn srv-btn srv-btn-peligro">Reversar vale</button></div>

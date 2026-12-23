@@ -89,22 +89,30 @@ class Srv_movimientoModel extends Mysql
     public function byUuid(string $uuid): array|false
     {
         return $this->select("SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino,
-                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico
+                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico,
+                   CONCAT(u.nombres, ' ', u.apellidos) AS registrado_por,
+                   rev.iddocumento AS iddocumento_reverso
             FROM srv_tra_alm_documentos d
             JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
             LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
             LEFT JOIN usuarios t ON t.idusuario = d.idtecnico
+            LEFT JOIN usuarios u ON u.idusuario = d.created_by
+            LEFT JOIN srv_tra_alm_documentos rev ON rev.iddocumento_revertido = d.iddocumento
             WHERE d.operacion_uuid = ? LIMIT 1", [$uuid]);
     }
 
     public function document(int $id): array|false
     {
         return $this->select("SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino,
-                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico
+                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico,
+                   CONCAT(u.nombres, ' ', u.apellidos) AS registrado_por,
+                   rev.iddocumento AS iddocumento_reverso
             FROM srv_tra_alm_documentos d
             JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
             LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
             LEFT JOIN usuarios t ON t.idusuario = d.idtecnico
+            LEFT JOIN usuarios u ON u.idusuario = d.created_by
+            LEFT JOIN srv_tra_alm_documentos rev ON rev.iddocumento_revertido = d.iddocumento
             WHERE d.iddocumento = ? LIMIT 1", [$id]);
     }
 

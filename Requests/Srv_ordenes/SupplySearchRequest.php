@@ -3,7 +3,7 @@ namespace Requests\Srv_ordenes;
 
 class SupplySearchRequest extends BaseOrdenRequest
 {
-    protected array $fields = ['q'];
+    protected array $fields = ['q', 'idorden'];
 
     public function __construct(array $payload)
     {
@@ -17,6 +17,13 @@ class SupplySearchRequest extends BaseOrdenRequest
             $this->addError('q', 'Escribe al menos 2 caracteres.');
             return;
         }
+        if (mb_strlen(trim($query), 'UTF-8') > 100) {
+            $this->addError('q', 'La búsqueda admite hasta 100 caracteres.');
+            return;
+        }
         $this->data['q'] = trim($query);
+        if ($this->input('idorden') !== null) {
+            $this->integer($this->input('idorden'), 'idorden');
+        }
     }
 }

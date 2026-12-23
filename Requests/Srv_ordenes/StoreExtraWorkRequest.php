@@ -3,7 +3,7 @@ namespace Requests\Srv_ordenes;
 
 class StoreExtraWorkRequest extends BaseOrdenRequest
 {
-    protected array $fields = ['descripcion', 'horas_estimadas', 'costo_estimado', 'materiales', 'campos', 'comentario', 'tipo_ejecutor', 'idproveedor_mrp'];
+    protected array $fields = ['descripcion', 'horas_estimadas', 'tecnicoid', 'costo_estimado', 'materiales', 'campos', 'comentario', 'tipo_ejecutor', 'idproveedor_mrp'];
 
     public function rules(): void
     {

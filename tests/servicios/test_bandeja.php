@@ -126,8 +126,18 @@ class RateFake extends Srv_tarifasService
 class OrdenFake extends Srv_ordenModel
 {
     use EnMemoria;
+    public ?Closure $beforeLock = null;
     public function get(int $id): array|false { return $this->pdo->t['ordenes'][$id] ?? false; }
-    public function getForUpdate(int $id): array|false { $this->requireTransaction(); return $this->get($id); }
+    public function getForUpdate(int $id): array|false
+    {
+        $this->requireTransaction();
+        if ($this->beforeLock) {
+            $winner = $this->beforeLock;
+            $this->beforeLock = null;
+            $winner($this->get($id));
+        }
+        return $this->get($id);
+    }
     public function list(array $filters = []): array { return [$this->get($filters['idorden'])]; }
     public function getHistory(int $id, int $limit = 100, int $offset = 0): array { return []; }
     public function updateStatus(int $id, Srv_estatusEnum $status, int $userId): bool { $this->pdo->t['ordenes'][$id]['estatus'] = $status->value; return true; }
@@ -233,7 +243,7 @@ class BandejaFake extends Srv_bandejaModel
         foreach ($this->pdo->t['actividades'] as $id => $a) {
             $o = $this->pdo->t['ordenes'][$a['idorden']];
             if ($a['tecnicoid'] !== $technicianId || ($activityId !== null && $activityId !== $id)
-                || !in_array($o['estatus'], ['autorizada', 'en_proceso', 'adicional_por_autorizar'], true)
+                || !in_array($o['estatus'], $activityId === null ? ['autorizada', 'en_proceso', 'adicional_por_autorizar'] : ['autorizada', 'en_proceso', 'adicional_por_autorizar', 'registrada', 'inspeccionada', 'por_autorizar'], true)
                 || ($a['origen'] === 'adicional' && $a['estatus_autorizacion'] !== 'autorizada')) { continue; }
             $tramos = array_filter($this->pdo->t['tramos'], fn(array $t): bool => $t['idactividad'] === $id);
             $open = current(array_filter($tramos, fn(array $t): bool => $t['fin'] === null)) ?: [];
@@ -271,12 +281,12 @@ try {
     $policy = new Srv_permisosService();
     [$ordenModel, $alcance, $agendaModel, $tramoModel] = [new OrdenFake($pdo), new AlcanceFake($pdo), new AgendaFake($pdo), new TramoFake($pdo)];
     $tiempos = new Srv_tiemposService($tramoModel, $alcance);
-    $bandeja = new Srv_bandejaService(new BandejaFake($pdo), $tramoModel, $ordenModel, $tiempos, $policy, $clock);
     $tramos = new Srv_tramosService($tramoModel, $agendaModel, $ordenModel, $policy, $clock, $tiempos);
     $flujo = new Srv_flujoService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy,
         new Srv_costosService(), new Srv_camposService(), $agendaModel, $tramoModel, $clock, new RateFake($pdo));
+    $bandeja = new Srv_bandejaService(new BandejaFake($pdo), $tramoModel, $ordenModel, $tiempos, $policy, $clock, $flujo);
     $ordenes = new Srv_ordenesService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy, new Srv_costosService(),
-        new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel);
+        new Srv_vinService(), new Srv_catalogosService(), new Srv_camposService(), $agendaModel, $tramoModel, flujo: $flujo);
 
     $coord = ['id' => 7, 'rolid' => 1, 'plantaid' => 10];
     $ana = ['id' => 21, 'rolid' => 2, 'plantaid' => 10];
@@ -439,27 +449,73 @@ try {
     verify(count(array_filter($pdo->t['audit'], fn(array $r): bool => $r[0] === 'srv_tra_tramos' && str_contains($r[3], 'OT cancelada'))) === 1, 'Falta el rastro del cierre por cancelación.');
     verify(end($pdo->t['tramos'])['fin'] === $clock->hora && $pdo->t['actividades'][$d1]['horas_reales'] === 1.0 && !$tramoModel->openWork(21), 'Cancelar dejó un tramo abierto.');
 
-    // --- Iniciar la OT ---
+    // --- D84: inicio efectivo, asignación y transición única ---
     $o4 = $order('autorizada');
-    $e1 = $activity($o4, null);
+    $e1 = $activity($o4, 21);
     $e2 = $activity($o4, null);
-    $fail($bandeja->start($activity($o4), $ana), 409, 'Iniciar en la bandeja con OT autorizada', $pdo->t);
-    unset($pdo->t['actividades'][$e2 + 1]);
-    $before = $pdo->t;
-    $assign = fn(int ...$techs): array => ['asignaciones' => array_map(fn(int $id, int $tech): array => ['idactividad' => $id, 'tecnicoid' => $tech], [$e1, $e2], $techs)];
-    $fail($flujo->start($o4, $coord, []), 422, 'Sin programación: falta técnico', $before);
-    $expect($flujo->start($o4, $coord, $assign(21, 22)), 200, 'Sin programación: igual que hoy');
-    verify(array_column(array_slice($pdo->t['actividades'], -2), 'tecnicoid') === [21, 22], 'Técnicos asignados al iniciar.');
-    $pdo->t = $before;
-    $plan($o4, $e1, 22, '2026-12-22 08:00:00', '2026-12-22 10:00:00');
-    $before = $pdo->t;
-    $errors = $fail($flujo->start($o4, $coord, $assign(21, 21)), 422, 'Técnico distinto al programado', $before);
-    verify(isset($errors->{'asignaciones.0'}) && count((array)$errors) === 1, 'Campo del error de técnico programado.');
-    $fail($flujo->start($o4, $coord, []), 422, 'Falta técnico en la actividad sin programar', $before);
-    $expect($flujo->start($o4, $coord, $assign(22, 21)), 200, 'Mismo técnico que el programado');
-    $pdo->t = $before;
-    $expect($flujo->start($o4, $coord, ['asignaciones' => [['idactividad' => $e2, 'tecnicoid' => 21]]]), 200, 'Usa el técnico programado');
-    verify($pdo->t['actividades'][$e1]['tecnicoid'] === 22, 'No tomó el técnico de la agenda.');
+    $fail($flujo->start($o4, $coord), 409, 'Inicio manual retirado', $pdo->t);
+    $fail($bandeja->start($e1, $ana), 422, 'Falta asignar otra actividad original', $pdo->t);
+    $pdo->t['actividades'][$e2]['tecnicoid'] = 22;
+    $plan($o4, $e1, 21, '2026-12-22 08:00:00', '2026-12-22 10:00:00');
+    $expect($bandeja->start($e1, $ana), 200, 'Primer técnico inicia OT autorizada');
+    verify($pdo->t['ordenes'][$o4]['estatus'] === 'en_proceso', 'Primer inicio cambia estado');
+    $expect($bandeja->start($e2, $beto), 200, 'Segundo técnico inicia sin repetir transición');
+    verify(count(array_filter($pdo->t['historial'], fn($h) => $h['idorden'] === $o4 && $h['accion'] === 'iniciar')) === 1, 'Historial de inicio único');
+    verify($pdo->t['actividades'][$e1]['tarifa_hora'] === '10.1250' && $pdo->t['actividades'][$e2]['tarifa_hora'] === '20.1250', 'Tarifas históricas congeladas');
+    $expect($bandeja->finish($e1, [], $ana), 200, 'Termina primer técnico');
+    $expect($bandeja->finish($e2, [], $beto), 200, 'Termina segundo técnico');
+    $pendingOrder = $order('por_autorizar');
+    $pendingAct = $activity($pendingOrder);
+    $fail($bandeja->start($pendingAct, $ana), 409, 'OT aún no autorizada', $pdo->t);
+
+    // Mezcla de ejecutores, ambos órdenes de llegada bajo el bloqueo de OT.
+    foreach ([true, false] as $externalFirst) {
+        $mixed = $order('autorizada');
+        $internal = $activity($mixed, 21, ['tarifa_hora' => '10.1250']);
+        $external = $activity($mixed, null, ['tipo_ejecutor' => 'proveedor']);
+        $startExternal = fn() => $ordenes->saveExecution($mixed, ['actividades' => [['idactividad' => $external,
+            'fecha_inicio' => $clock->hora]], 'materiales' => []], $coord);
+        if ($externalFirst) {
+            $expect($startExternal(), 200, 'Primero inicia proveedor');
+            $expect($bandeja->start($internal, $ana), 200, 'Segundo inicia técnico');
+        } else {
+            $expect($bandeja->start($internal, $ana), 200, 'Primero inicia técnico');
+            $expect($startExternal(), 200, 'Segundo inicia proveedor');
+        }
+        verify(count(array_filter($pdo->t['historial'], fn($h) => $h['idorden'] === $mixed && $h['accion'] === 'iniciar')) === 1, 'OT mixta inicia una sola vez');
+        $expect($bandeja->finish($internal, [], $ana), 200, 'Cerrar tramo mixto');
+    }
+
+    // Simula al ganador del FOR UPDATE mientras la segunda petición esperaba el bloqueo.
+    foreach ([false, true] as $externalWinner) {
+        $race = $order('autorizada');
+        $first = $activity($race, $externalWinner ? null : 22, $externalWinner ? ['tipo_ejecutor' => 'proveedor'] : ['tarifa_hora' => '20.1250']);
+        $second = $activity($race, 21, ['tarifa_hora' => '10.1250']);
+        $ordenModel->beforeLock = function (array $locked) use ($flujo, $first, $externalWinner, $coord, $beto, $alcance, $tiempos, $clock, $race): void {
+            $actor = $externalWinner ? $coord : $beto;
+            $flujo->startActivity($locked, $first, $actor);
+            if ($externalWinner) {
+                $alcance->updateActivity($race, $first, ['fecha_inicio' => $clock->hora], $actor['id']);
+            } else {
+                $tiempos->open(['idorden' => $race, 'idactividad' => $first, 'ciclo' => 1,
+                    'tecnicoid' => $beto['id'], 'tipo' => 'trabajo', 'motivo' => null, 'motivo_detalle' => null], $clock->hora, $beto['id']);
+                $tiempos->refresh($race, $first, $beto['id']);
+            }
+        };
+        $expect($bandeja->start($second, $ana), 200, 'Inicio concurrente tras esperar el bloqueo');
+        verify(count(array_filter($pdo->t['historial'], fn($h) => $h['idorden'] === $race && $h['accion'] === 'iniciar')) === 1,
+            'Una transición al serializar dos inicios');
+        $expect($bandeja->finish($second, [], $ana), 200, 'Cerrar segundo tramo concurrente');
+        if (!$externalWinner) $expect($bandeja->finish($first, [], $beto), 200, 'Cerrar primer tramo concurrente');
+    }
+    $busy = $activity($order('en_proceso'));
+    $waitingOrder = $order('autorizada');
+    $waitingActivity = $activity($waitingOrder);
+    $expect($bandeja->start($busy, $ana), 200, 'Trabajo previo en otra OT');
+    $tramoModel->hideBusy = true;
+    $fail($bandeja->start($waitingActivity, $ana), 409, 'Colisión al abrir tramo revierte la transición y tarifa', $pdo->t);
+    $tramoModel->hideBusy = false;
+    $expect($bandeja->finish($busy, [], $ana), 200, 'Cerrar trabajo previo');
 
     foreach (['cancel', 'reject'] as $action) {
         $pending = $order('por_autorizar');
@@ -468,13 +524,11 @@ try {
         $expect($flujo->$action($pending, $coord, ['comentario' => 'Cliente cancela la autorización']), 200, 'Liberación de programación');
         verify($pdo->t['programacion'][$reservation]['estado'] === 1, 'Reserva liberada tras ' . $action);
     }
-    verify($pdo->t['actividades'][$e2]['tarifa_hora'] === '10.1250'
-        && $pdo->t['actividades'][$e2]['idhistorial_tarifa'] === 21
-        && $pdo->t['actividades'][$e2]['costo_estimado'] === '10.00', 'Congelación al iniciar conserva estimado');
+    verify($pdo->t['actividades'][$e2]['costo_estimado'] === '10.00', 'Congelación al iniciar conserva estimado');
     $missingOrder = $order('autorizada');
-    $missingActivity = $activity($missingOrder, null);
-    $fail($flujo->start($missingOrder, $coord, ['asignaciones' => [['idactividad' => $missingActivity, 'tecnicoid' => 31]]]), 422,
-        'Inicio sin salario', $pdo->t);
+    $missingActivity = $activity($missingOrder, 31);
+    $missingTech = ['id' => 31] + $ana;
+    $fail($bandeja->start($missingActivity, $missingTech), 409, 'Inicio sin tarifa vigente', $pdo->t);
 
     $measuredOrder = $order('en_proceso');
     $measuredActivity = $activity($measuredOrder, 21, ['tarifa_hora' => '10.1250']);
@@ -543,7 +597,7 @@ try {
     $agendaModel->fail = $tramoModel->fail = true;
     $motivo = ['comentario' => 'El cliente canceló el servicio'];
     foreach ([
-        'Iniciar' => fn() => $flujo->start($o6, $coord, ['asignaciones' => [['idactividad' => $f1, 'tecnicoid' => 21]]]),
+        'Iniciar' => fn() => $bandeja->start($f1, $ana),
         'Enviar a calidad' => fn() => $flujo->transition($o7, Srv_accionEnum::ENVIAR_CALIDAD, $coord),
         'Cancelar' => fn() => $flujo->cancel($o7, $coord, $motivo),
         'Guardar ejecución' => fn() => $ordenes->saveExecution($o7, ['actividades' => [['idactividad' => $f2, 'costo_real' => 1]], 'materiales' => []], $coord),
@@ -581,7 +635,7 @@ try {
     $ids = array_map(fn(array $rows): array => array_column($rows, 'idactividad'), $groups);
     verify($ids === ['hoy' => [$late, $today, $running], 'proximas' => [$tomorrow], 'sin_fecha' => [$none]], 'Grupos de la bandeja: ' . json_encode($ids));
     verify(array_column($groups['hoy'], 'atrasada') === [true, false, false] && $groups['hoy'][2]['horas_hombre'] === 0.5, 'Atraso o tiempo corriendo.');
-    verify($groups['proximas'][0]['acciones'] === [] && $groups['sin_fecha'][0]['acciones'] === ['iniciar'], 'Acciones según el estatus de la OT.');
+    verify($groups['proximas'][0]['acciones'] === ['iniciar'] && $groups['sin_fecha'][0]['acciones'] === ['iniciar'], 'Acciones según el estatus de la OT.');
     verify(!preg_match('/costo|total_|precio/', json_encode($groups)), 'La bandeja expone costos.');
     verify(!preg_match('/"(salario_neto|tarifa_hora)"\s*:/', json_encode($groups)), 'La bandeja expone salarios o tarifas.');
     verify(count($expect($bandeja->index($beto), 200, 'Bandeja de otro técnico')['sin_fecha']) === 1, 'Cada técnico ve lo suyo.');

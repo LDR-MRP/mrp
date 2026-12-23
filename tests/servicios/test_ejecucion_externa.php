@@ -83,8 +83,8 @@ try {
     $inspections = new InspeccionFake($pdo);
     $user = ['id' => 7, 'plantaid' => 1];
     $service = new Srv_ordenesService($orders, $scope, $inspections, $docs, $policy, null, new Srv_vinService(),
-        new Srv_catalogosService(new CatalogoFake($pdo), $policy), null, $agenda, $segments, $provider);
-    $flow = new Srv_flujoService($orders, $scope, $inspections, $docs, $policy, null, null, $agenda, $segments, null, null, $provider);
+        new Srv_catalogosService(new CatalogoFake($pdo), $policy), null, $agenda, $segments, $provider, new EstimateTarifaFake());
+    $flow = new Srv_flujoService($orders, $scope, $inspections, $docs, $policy, null, null, $agenda, $segments, null, new EstimateTarifaFake(), $provider);
     $evidence = new Srv_evidenciasService($orders, $docs, $inspections, $policy, $flow, $scope);
 
     $expect = function (int $code, Closure $call, string $case) use ($pdo): mixed {
@@ -112,14 +112,21 @@ try {
     ]);
     $id = $newOrder();
     $external = ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => $provider->row['id'], 'descripcion' => 'Externa',
-        'costo_estimado' => '150.00', 'materiales' => [], 'campos' => []];
-    $internal = ['descripcion' => 'Interna', 'horas_estimadas' => '1.00', 'costo_estimado' => '50.00',
+        'materiales' => [], 'campos' => []];
+    $internal = ['descripcion' => 'Interna', 'horas_estimadas' => '1.00', 'tecnicoid' => 7,
         'materiales' => [], 'campos' => []];
     $save = fn(array $activities) => $service->saveScope($id,
         ['fecha_compromiso' => '2026-12-30', 'actividades' => $activities, 'materiales_generales' => []], $user);
-    $document = fn(int $act, string $kind, string $path = 'storage/srv_evidencias/test.pdf') => $docs->create($id,
-        ['idactividad' => $act, 'tipo_documento' => $kind, 'tipo_archivo' => 'documento', 'etapa' => 'avance',
+    $registerQuote = static function (int $order, int $activity) use ($scope, $orders): void {
+        $scope->updateActivity($order, $activity, ['costo_estimado' => '150.00'], 7);
+        $orders->updateTotals($order, (new Srv_costosService())->estimatedOrder($order, $scope), null, 7);
+    };
+    $document = function (int $act, string $kind, string $path = 'storage/srv_evidencias/test.pdf') use ($docs, $id, $registerQuote) {
+        $result = $docs->create($id, ['idactividad' => $act, 'tipo_documento' => $kind, 'tipo_archivo' => 'documento', 'etapa' => 'avance',
             'ruta' => $path, 'nombre_original' => 'ficticio.pdf', 'mime' => 'application/pdf', 'tamano' => 5], 7);
+        if ($kind === 'cotizacion') $registerQuote($id, $act);
+        return $result;
+    };
 
     foreach ([
         ['tipo_ejecutor' => 'otro'] + $external,
@@ -191,7 +198,20 @@ try {
         $selectedId = $scope->getActivities($pendingOrder)[0]['idactividad'];
         verify($docs->list($pendingOrder, ['idactividad' => $selectedId]) === [], 'La actividad seleccionada aún no tiene cotización.');
         $expect(422, fn() => $flow->submit($pendingOrder, $user), 'Proveedor elegible sin cotización impide envío');
-        $stored = $uploadService->store($pendingOrder, 'avance', [$file], $user, null, 'documento', $selectedId, 'cotizacion');
+        foreach ([null, '0', '-1', '1.001'] as $amount) {
+            $before = $pdo->t;
+            try {
+                $uploadService->store($pendingOrder, 'avance', [$file], $user, null, 'documento', $selectedId, 'cotizacion', $amount);
+                throw new RuntimeException('Se aceptó importe de cotización inválido.');
+            } catch (InvalidArgumentException $e) {
+                verify(isset(json_decode($e->getMessage(), true)['importe_cotizacion']) && $pdo->t === $before
+                    && $uploadService->moves === 0, 'Cotización exige importe positivo antes de guardar archivos.');
+            }
+        }
+        $stored = $uploadService->store($pendingOrder, 'avance', [$file], $user, null, 'documento', $selectedId, 'cotizacion', '150.00');
+        verify((float)$scope->getActivity($pendingOrder, $selectedId)['costo_estimado'] === 150.0
+            && (float)$orders->get($pendingOrder)['total_estimado'] === 150.0, 'Importe y presupuesto se actualizan al cargar cotización.');
+
         $quote = $docs->list($pendingOrder, ['idactividad' => $selectedId, 'tipo_documento' => 'cotizacion']);
         verify($uploadService->moves === 1 && !is_file($source) && count($stored['rutas']) === 1
             && is_file($stored['rutas'][0]) && file_get_contents($stored['rutas'][0]) === $pdf, 'Cotización guardada tras seleccionar proveedor.');
@@ -274,13 +294,15 @@ try {
         && $approvedDetail['actividades'][0]['proveedor_elegible'] === null
         && $provider->identityCalls === $identityCalls, 'Identidad congelada sin consultar el maestro.');
     $expect(409, fn() => $save([$external]), 'El alcance autorizado no se reabre');
-    $expect(422, fn() => $flow->start($id, $user, ['asignaciones' => [['idactividad' => $act, 'tecnicoid' => 9]]]), 'Proveedor no admite técnico');
-    $expect(200, fn() => $flow->start($id, $user), 'OT solo externa inicia sin técnico');
+    $expect(409, fn() => $flow->start($id, $user), 'Inicio manual retirado');
     $execute = fn(array $activities, array $materials = []) => $service->saveExecution($id, ['actividades' => $activities, 'materiales' => $materials], $user);
     $dates = ['fecha_inicio' => '2026-12-20 08:00:00', 'fecha_fin' => '2026-12-20 09:00:00'];
-    $expect(422, fn() => $flow->sendToQuality($id, $user), 'Calidad sin inicio/fin');
+    $expect(409, fn() => $flow->sendToQuality($id, $user), 'Calidad antes de iniciar');
     $expect(422, fn() => $execute([['idactividad' => $act, 'horas_reales' => 0] + $dates]), 'Proveedor no admite horas reales');
-    $expect(200, fn() => $execute([['idactividad' => $act] + $dates]), 'Ejecución de proveedor');
+    $expect(200, fn() => $execute([['idactividad' => $act] + $dates]), 'Ejecución de proveedor inicia OT');
+    verify($orders->get($id)['estatus'] === 'en_proceso', 'OT solo externa inicia con actividad');
+    $expect(200, fn() => $execute([['idactividad' => $act] + $dates]), 'Segundo registro externo');
+    verify(count(array_filter($pdo->t['historial'], fn($h) => $h['idorden'] === $id && $h['accion'] === 'iniciar')) === 1, 'Transición de inicio única');
     $expect(200, fn() => $flow->sendToQuality($id, $user), 'Calidad sin costo real');
     $expect(409, fn() => $execute([['idactividad' => $act, 'costo_real' => '150.00'] + $dates]), 'Factura tardía no modifica fechas');
     $expect(409, fn() => $execute([['idactividad' => $act, 'costo_real' => '150.00']], [['idmaterial' => 1]]), 'Factura tardía no modifica materiales');
@@ -320,6 +342,7 @@ try {
     $docs->create($extraOrder, ['idactividad' => $externalExtraId, 'tipo_documento' => 'cotizacion',
         'tipo_archivo' => 'documento', 'etapa' => 'avance', 'ruta' => 'storage/srv_evidencias/test.pdf',
         'nombre_original' => 'ficticio.pdf', 'mime' => 'application/pdf', 'tamano' => 5], 7);
+    $registerQuote($extraOrder, $externalExtraId);
     $provider->eligible = false;
     $expect(422, fn() => $flow->approveExtra($extraOrder, $externalExtraId, $user), 'Adicional perdió elegibilidad antes de autorizar');
     $provider->eligible = true;
@@ -342,6 +365,7 @@ try {
         $quoteIds[] = $docs->create($multiOrder, ['idactividad' => $activity['idactividad'], 'tipo_documento' => 'cotizacion',
             'tipo_archivo' => 'documento', 'etapa' => 'avance', 'ruta' => 'storage/srv_evidencias/test.pdf',
             'nombre_original' => 'ficticio.pdf', 'mime' => 'application/pdf', 'tamano' => 5], 7);
+        $registerQuote($multiOrder, $activity['idactividad']);
     }
     $expect(200, fn() => $flow->submit($multiOrder, $user), 'Enviar dos proveedores con sus cotizaciones');
     $pdo->t['evidencias'][$quoteIds[1]]['estado'] = 0;
@@ -359,16 +383,44 @@ try {
         'fecha_compromiso' => '2026-12-30',
         'actividades' => [['materiales' => [['idinsumo' => 1, 'unidad' => 'otra', 'cantidad_estimada' => '2']]] + $internal],
         'materiales_generales' => [
-            ['idinsumo' => 1, 'cantidad_estimada' => '1', 'costo_unitario_estimado' => '4.00'],
+            ['idinsumo' => 1, 'cantidad_estimada' => '1'],
             ['idinsumo' => 2, 'cantidad_estimada' => '1'],
         ],
     ];
+    $expect(422, fn() => $service->saveScope($warehouseOrder,
+        ['materiales_generales' => [['idinsumo' => 1, 'cantidad_estimada' => '1', 'costo_unitario_estimado' => '4.00']]] + $scopeInput, $user), 'Rechazar costo de material manual');
+    $expect(422, fn() => $service->saveScope($warehouseOrder, ['actividades' => [
+        ['costo_estimado' => 999] + $scopeInput['actividades'][0]]] + $scopeInput, $user), 'Rechazar importe técnico manual');
+    $expect(422, fn() => $service->saveScope($warehouseOrder, ['actividades' => [
+        ['tecnicoid' => 999] + $scopeInput['actividades'][0]]] + $scopeInput, $user), 'Rechazar técnico sin tarifa');
+    $expect(200, fn() => $service->saveScope($warehouseOrder, ['actividades' => [
+        ['tecnicoid' => null] + $scopeInput['actividades'][0]]] + $scopeInput, $user), 'Guardar técnico pendiente');
+    $expect(422, fn() => $flow->submit($warehouseOrder, $user), 'Enviar sin técnico asignado');
     $response = $expect(200, fn() => $service->saveScope($warehouseOrder, $scopeInput, $user), 'Alcance OT almacén');
-    verify($response['total_estimado'] === 59.2, 'Estimado usa promedio ponderado 26/10 y costo editable.');
+    verify($response['total_estimado'] === 57.8, 'Estimado usa promedio ponderado 26/10 exclusivamente.');
+    $changed = $expect(200, fn() => $service->saveScope($warehouseOrder, ['actividades' => [
+        ['horas_estimadas' => '5.00'] + $scopeInput['actividades'][0]]] + $scopeInput, $user), 'Cambiar horas antes de autorizar');
+    verify($changed['total_estimado'] === 257.8, 'Recalcula horas con tarifa vigente del técnico.');
+    $changed = $expect(200, fn() => $service->saveScope($warehouseOrder, ['actividades' => [
+        ['tecnicoid' => 8, 'horas_estimadas' => '5.00'] + $scopeInput['actividades'][0]]] + $scopeInput, $user), 'Cambiar técnico antes de autorizar');
+    verify($changed['total_estimado'] === 507.8 && $scope->getActivities($warehouseOrder)[0]['tarifa_hora'] === '100.0000',
+        'Recalcula importe y congela tarifa del nuevo técnico.');
+    $expect(200, fn() => $service->saveScope($warehouseOrder, $scopeInput, $user), 'Restaurar estimado de prueba');
+
+    $pdo->t['inventory_estimates'][1][5] = ['idinsumo' => 5, 'descripcion' => 'Pintura', 'unidad' => 'L', 'cantidad_planta' => '4.0000', 'valor_planta' => '10.00'];
+    $supply = $expect(200, fn() => $service->supplies('pintura', $user, $warehouseOrder), 'Promedio con contexto de la OT');
+    verify($supply[0]['costo_unitario_estimado'] === '2.5000' && $supply[0]['costo_en_planta'], 'Buscador y guardado comparten promedio ponderado.');
+    $pdo->t['inventory_estimates'][1][5]['cantidad_planta'] = '0.0000';
+    $supply = $expect(200, fn() => $service->supplies('pintura', $user, $warehouseOrder), 'Insumo sin existencias');
+    verify($supply[0]['costo_unitario_estimado'] === '0.0000' && !$supply[0]['costo_en_planta'], 'Buscador distingue ausencia de existencias.');
+    $expect(404, fn() => $service->supplies('pintura', ['plantaid' => 2] + $user, $warehouseOrder), 'Búsqueda con contexto ajeno rechazada');
+    $catalogue = $expect(200, fn() => $service->catalogs($user, $warehouseOrder), 'Técnicos de planta de OT');
+    verify($catalogue['tecnicos_alcance'][0]['tarifa_hora'] === null && !$catalogue['puede_ver_tarifas'], 'Sin SRV_TARIFAS r no expone tarifa.');
+
     $estimated = $scope->getMaterials($warehouseOrder);
     verify($estimated[0]['idinsumo'] === 1 && $estimated[0]['unidad'] === 'PZ'
-        && $estimated[0]['costo_unitario_estimado'] === '2.6000' && $estimated[1]['costo_unitario_estimado'] === '4.00'
-        && $estimated[2]['costo_unitario_estimado'] === '0.0000', 'Insumo, unidad base, propuesta editable y sin existencias.');
+        && $estimated[0]['costo_unitario_estimado'] === '2.6000' && $estimated[1]['costo_unitario_estimado'] === '2.6000'
+        && $estimated[2]['costo_unitario_estimado'] === '0.0000', 'Insumo, unidad base, promedio automático y sin existencias.');
     foreach ([['cantidad_estimada' => 1], ['idinsumo' => 999, 'cantidad_estimada' => 1]] as $bad) {
         $expect(422, fn() => $service->saveScope($warehouseOrder, ['materiales_generales' => [$bad]] + $scopeInput, $user),
             'Estimado sin insumo activo');
@@ -378,6 +430,7 @@ try {
     verify($maskedScope['total_estimado'] === null && count($scope->getMaterials($warehouseOrder)) === 3,
         'Reemplazo de estimado conserva versiones y protege importe.');
     $internalId = $scope->getActivities($warehouseOrder)[0]['idactividad'];
+    $expect(200, fn() => $flow->submit($warehouseOrder, $user), 'Material sin existencias no impide enviar a autorización');
     $orders->updateHeader($warehouseOrder, ['estatus' => 'en_proceso'], 7);
     $expect(422, fn() => $service->saveExecution($warehouseOrder, ['actividades' => [], 'materiales' => [
         ['idmaterial' => $scope->getMaterials($warehouseOrder)[0]['idmaterial'], 'cantidad_consumida' => 1, 'costo_unitario_real' => 10],
@@ -389,15 +442,15 @@ try {
     verify($pending['items'][0]['cantidad_estimada'] === 3.0, 'Adicional pendiente fuera del estimado vigente.');
     verify($pending['items'][0]['decimales_unidad'] === 3, 'Consumo expone precisión de unidad base incluso sin salidas y con permiso exclusivo de OT.');
     $response = $expect(200, fn() => $flow->approveExtra($warehouseOrder, $extraId, $user), 'Autorizar adicional de almacén');
-    verify($response['total_estimado'] === 111.8, 'Adicional autorizado incluye estimado de insumo.');
+    verify($response['total_estimado'] === 110.4, 'Adicional autorizado incluye estimado de insumo.');
     $pdo->t['consumption'][$warehouseOrder] = [
         ['idinsumo' => 1, 'descripcion' => 'Insumo A', 'unidad' => 'PZ', 'cantidad_real' => '2.0000', 'importe_real' => '7.01'],
         ['idinsumo' => 3, 'descripcion' => 'Insumo sin estimado', 'unidad' => 'PZ', 'cantidad_real' => '1.0000', 'importe_real' => '0.00'],
     ];
     $consumption = $expect(200, fn() => $service->consumption($warehouseOrder, $user), 'Consumo neto por insumo');
-    verify($consumption['items'][0]['cantidad_estimada'] === 4.0 && $consumption['items'][0]['importe_estimado'] === 11.8
+    verify($consumption['items'][0]['cantidad_estimada'] === 4.0 && $consumption['items'][0]['importe_estimado'] === 10.4
         && $consumption['items'][0]['cantidad_real'] === 2.0 && $consumption['items'][0]['importe_real'] === 7.01
-        && $consumption['items'][0]['desviacion_cantidad'] === -2.0 && $consumption['items'][0]['desviacion_importe'] === -4.79
+        && $consumption['items'][0]['desviacion_cantidad'] === -2.0 && $consumption['items'][0]['desviacion_importe'] === -3.39
         && $consumption['items'][2]['cantidad_estimada'] === 0.0, 'Comparación de alcance vigente contra kárdex.');
     $expect(403, fn() => $service->consumption($warehouseOrder, ['deny_read' => true] + $user), 'Consumo exige SRV_ORDENES r');
     $expect(404, fn() => $service->consumption($warehouseOrder, ['plantaid' => 2] + $user), 'Consumo respeta alcance de planta');
@@ -490,6 +543,12 @@ try {
         'Request de cierre conserva confirmación explícita.');
 
     // Request: el alcance permite proveedor pendiente y el adicional lo exige.
+    $_POST = ['fecha_compromiso' => '2026-12-30', 'actividades' => [['costo_estimado' => 999] + $internal], 'materiales_generales' => []];
+    verify(isset(requestErrors(new Requests\Srv_ordenes\StoreScopeRequest())['actividades.0.costo_estimado']), 'Request rechaza costo técnico enviado.');
+    $_POST = ['fecha_compromiso' => '2026-12-30', 'actividades' => [$internal], 'materiales_generales' => [
+        ['idinsumo' => 1, 'cantidad_estimada' => '1', 'costo_unitario_estimado' => 999]]];
+    verify(isset(requestErrors(new Requests\Srv_ordenes\StoreScopeRequest())['materiales_generales.0.costo_unitario_estimado']), 'Request rechaza costo de catálogo enviado.');
+
     $_POST = ['fecha_compromiso' => '2026-12-30', 'actividades' => [$external], 'materiales_generales' => []];
     verify(requestErrors(new Requests\Srv_ordenes\StoreScopeRequest()) === [], 'Request acepta proveedor sin horas.');
     $_POST = ['fecha_compromiso' => '2026-12-30', 'actividades' => [array_diff_key($external, ['idproveedor_mrp' => true])], 'materiales_generales' => []];

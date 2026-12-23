@@ -166,7 +166,7 @@ function run3a(PDO $db): array
     $rates = new E2eRates($ratesModel, $policy);
     $agenda = new E2eAgenda($agendaModel, $orders, $scope, null, null, $policy, $clock, $rates);
     $flow = new E2eFlow($orders, $scope, null, null, $policy, null, null, $agendaModel, null, $clock, $rates);
-    $work = new E2eBandeja(null, null, $orders, null, $policy, $clock);
+    $work = new E2eBandeja(null, null, $orders, null, $policy, $clock, $flow);
 
     $nonce = bin2hex(random_bytes(6));
     $plant = one($db, 'SELECT plantaid FROM usuarios WHERE status = 1 AND plantaid > 0 LIMIT 1');
@@ -254,11 +254,12 @@ function run3a(PDO $db): array
     expect($flow->approve($id, $actor), 200, 'Autorizar OT');
     $reservation = expect($agenda->update($reservation, $slot($activity, $a), $actor), 200, '3a-03')['programacion']['idprogramacion'];
     $assertEstimate($id, $activity, '250.00', '100.0000');
-    expect($flow->start($id, $actor), 200, 'Iniciar OT con programación');
+    check($orders->get($id)['estatus'] === 'autorizada', 'La programación no inicia la OT');
     echo "OK 3a-03: estimado autorizado conservado.\n";
 
     $clock->time = '2099-01-01 08:00:00';
     expect($work->start($activity, $actor), 200, 'Iniciar tramo real');
+    check($orders->get($id)['estatus'] === 'en_proceso', 'Primer tramo inicia la OT');
     $clock->time = '2099-01-01 09:00:00';
     expect($work->pause($activity, [], $actor), 200, 'Cerrar tramo de trabajo');
     check($scope->getActivity($id, $activity)['costo_real'] === '100.00', 'Costo real por tramo incorrecto.');
@@ -292,11 +293,12 @@ function run3a(PDO $db): array
     expect($agenda->store($slot($act3, $a), $actor), 201, 'Reutilizar horario rechazado');
     [$id4, $act4] = $makeOrder();
     expect($flow->approve($id4, $actor), 200, 'Autorizar OT sin agenda');
-    $missing = $flow->start($id4, $actor, ['asignaciones' => [['idactividad' => $act4, 'tecnicoid' => $c]]]);
-    expect($missing, 422, '3a-06 inicio');
-    check(str_contains($missing->message, 'salario') && $scope->getActivity($id4, $act4)['tecnicoid'] === null
-        && $orders->get($id4)['estatus'] === 'autorizada', 'El inicio sin salario dejó cambios.');
-    echo "OK 3a-06: técnico sin salario devuelve 422 en agenda e inicio.\n";
+    check($scope->updateActivity($id4, $act4, ['tecnicoid' => $c], $actor['id']), 'Fixture histórico sin tarifa');
+    $missing = $work->start($act4, $users['C']);
+    expect($missing, 409, '3a-06 inicio');
+    check(str_contains($missing->message, 'tarifa vigente') && $scope->getActivity($id4, $act4)['tarifa_hora'] === null
+        && $orders->get($id4)['estatus'] === 'autorizada', 'El inicio sin tarifa dejó cambios.');
+    echo "OK 3a-06: técnico sin tarifa devuelve 409 al iniciar.\n";
     return [$actor, $users, $clock, $policy, $orders, $scope, $agenda, $flow, $act3];
 }
 
@@ -330,7 +332,7 @@ function run3b(PDO $db, array $context, string $temp): bool
     $providers = new Srv_proveedorMrpModel();
     $documents = new Srv_evidenciaModel();
     $tramos = new Srv_tramoModel();
-    $service = new E2eOrders($orders, $scope, null, $documents, $policy, null, null, null, null, null, $tramos, $providers);
+    $service = new E2eOrders($orders, $scope, null, $documents, $policy, null, null, null, null, null, $tramos, $providers, new E2eRates(new Srv_tarifaModel(), $policy));
     $evidence = new E2eEvidence($orders, $documents, null, $policy, $flow, $scope);
     $evidence->root = $temp;
     $nonce = bin2hex(random_bytes(6));
@@ -346,8 +348,8 @@ function run3b(PDO $db, array $context, string $temp): bool
     ]);
     check($id > 0 && $orders->setFolio($id, 'E2E-B-' . $nonce, $actor['id']), 'No se creó la OT mixta.');
     $external = ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => $provider, 'descripcion' => 'Actividad externa',
-        'costo_estimado' => '500.00', 'materiales' => [], 'campos' => []];
-    $internal = ['descripcion' => 'Actividad interna', 'horas_estimadas' => '1.00', 'costo_estimado' => '100.00',
+        'materiales' => [], 'campos' => []];
+    $internal = ['descripcion' => 'Actividad interna', 'horas_estimadas' => '1.00', 'tecnicoid' => $users['B']['id'],
         'materiales' => [], 'campos' => []];
     $save = fn(array $activities) => $service->saveScope($id,
         ['fecha_compromiso' => '2099-01-02', 'actividades' => $activities, 'materiales_generales' => []], $actor);
@@ -359,7 +361,7 @@ function run3b(PDO $db, array $context, string $temp): bool
         check(file_put_contents($path, $bytes) !== false, 'No se escribió el archivo ficticio.');
         return ['name' => 'e2e.' . $mime, 'tmp_name' => $path, 'error' => UPLOAD_ERR_OK, 'size' => strlen($bytes), 'type' => ''];
     };
-    $upload = fn(int $activity, string $kind) => $evidence->store($id, 'avance', [$file()], $actor, null, 'documento', $activity, $kind);
+    $upload = fn(int $activity, string $kind) => $evidence->store($id, 'avance', [$file()], $actor, null, 'documento', $activity, $kind, $kind === 'cotizacion' ? '500.00' : null);
     $getDoc = fn(int $activity, string $kind): array => $documents->list($id,
         ['idactividad' => $activity, 'tipo_documento' => $kind, 'estado' => 2, 'limit' => 10]);
     expect($save([['horas_estimadas' => '1.00'] + $external]), 422, 'Proveedor no registra horas');
@@ -417,8 +419,7 @@ function run3b(PDO $db, array $context, string $temp): bool
     check($authorizedActivity['proveedor_rfc'] === $snapshot['proveedor_rfc']
         && $authorizedActivity['proveedor_razon_social'] === $snapshot['proveedor_razon_social']
         && $authorizedActivity['proveedor_elegible'] === null, 'El detalle autorizado no presenta la identidad congelada.');
-    expect($flow->start($id, $actor, ['asignaciones' => [['idactividad' => $act, 'tecnicoid' => $users['B']['id']]]]), 422, 'Asignar técnico a proveedor');
-    expect($flow->start($id, $actor, ['asignaciones' => [['idactividad' => $internalId, 'tecnicoid' => $users['B']['id']]]]), 200, 'Iniciar OT mixta');
+    expect($flow->start($id, $actor), 409, 'Inicio manual retirado');
     check($scope->getActivity($id, $act)['tecnicoid'] === null && $scope->getActivity($id, $act)['tarifa_hora'] === null,
         'Proveedor recibió técnico o tarifa.');
     $own = (new Srv_bandejaModel())->activities($users['B']['id']);
@@ -436,6 +437,8 @@ function run3b(PDO $db, array $context, string $temp): bool
     $execute = fn(array $activities) => $service->saveExecution($id, ['actividades' => $activities, 'materiales' => []], $actor);
     $dates = ['fecha_inicio' => '2099-01-01 08:00:00', 'fecha_fin' => '2099-01-01 09:00:00'];
     expect($execute([['idactividad' => $act, 'horas_reales' => 1] + $dates]), 422, 'Proveedor no admite horas reales');
+    expect($execute([['idactividad' => $act] + $dates]), 200, 'Inicio externo de OT mixta');
+    check($orders->get($id)['estatus'] === 'en_proceso', 'El inicio externo cambia la OT');
     expect($flow->sendToQuality($id, $actor), 422, 'Calidad sin terminar');
     $missingStart = expect($execute([['idactividad' => $internalId, 'fecha_fin' => $dates['fecha_fin'], 'horas_reales' => 1]]),
         422, 'Técnico sin inicio');

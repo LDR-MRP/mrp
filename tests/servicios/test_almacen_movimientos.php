@@ -182,11 +182,17 @@ class MovementMemory extends Srv_movimientoModel
             return false;
         }
         foreach ($this->db->documents as $doc) {
-            if ($doc['operacion_uuid'] === $uuid) { return $doc; }
+            if ($doc['operacion_uuid'] === $uuid) { return $this->document($doc['iddocumento']); }
         }
         return false;
     }
-    public function document(int $id): array|false { return $this->db->documents[$id] ?? false; }
+    public function document(int $id): array|false
+    {
+        $doc = $this->db->documents[$id] ?? false;
+        if (!$doc) { return false; }
+        $reversals = array_column(array_filter($this->db->documents, static fn($row) => ($row['iddocumento_revertido'] ?? null) === $id), 'iddocumento');
+        return $doc + ['registrado_por' => 'Usuario de prueba', 'iddocumento_reverso' => $reversals[0] ?? null];
+    }
     public function lines(int $id): array
     {
         return array_values(array_filter($this->db->lines, static fn($line) => $line['iddocumento'] === $id));
@@ -402,6 +408,17 @@ try {
     [$insertSql, $insertParams] = end($sql->queries);
     check(str_contains($insertSql, 'idproveedor_mrp, proveedor') && $insertParams[11] === PROVIDER_MRP_ID
         && $insertParams[12] === 'Identidad ficticia', 'SQL guarda ID unsigned y razón social congelada');
+    $sql->document(7);
+    [$documentQuery, $documentParams] = end($sql->queries);
+    check(str_contains($documentQuery, 'u.idusuario = d.created_by')
+        && str_contains($documentQuery, 'AS registrado_por') && str_contains($documentQuery, 'rev.iddocumento_revertido = d.iddocumento')
+        && str_contains($documentQuery, 'AS iddocumento_reverso') && $documentParams === [7], 'Detalle consulta registrador y reverso por referencias');
+    $retryUuid = uuid();
+    $sql->byUuid($retryUuid);
+    [$retryQuery, $retryParams] = end($sql->queries);
+    check(str_contains($retryQuery, 'AS registrado_por') && str_contains($retryQuery, 'AS iddocumento_reverso')
+        && $retryParams === [$retryUuid], 'Lectura por UUID devuelve los mismos campos de presentación');
+
 
     $initial = $store(payload('inventario_inicial', [line(1, '3', '1.01')]));
     check($initial->code === 201 && $initial->data['folio'] === 'E-000001', 'Folio de entrada inicial');
@@ -509,6 +526,13 @@ try {
     checkReverseDocument($db->documents[$reversed->data['iddocumento']], $db->documents[$zero->data['iddocumento']]);
     check($reversed->data['lineas'][0]['importe'] === '4.93' && $reversed->data['lineas'][0]['cantidad_base'] === '3.5000', 'Reverso exacto');
     check($reversed->data['lineas'][0]['idlinea_origen'] === $zero->data['lineas'][0]['idlinea'], 'Vínculo a línea original');
+    $originalDetail = $service->show($user, $zero->data['iddocumento']);
+    check($zero->data['registrado_por'] === 'Usuario de prueba' && $zero->data['iddocumento_reverso'] === null,
+        'Vale emitido incluye registrador y ausencia de reverso');
+    check($originalDetail->data['iddocumento_reverso'] === $reversed->data['iddocumento']
+        && $reversed->data['iddocumento_revertido'] === $zero->data['iddocumento']
+        && $reversed->data['registrado_por'] === 'Usuario de prueba', 'Detalle presenta vínculos en ambas direcciones del reverso');
+
     check($service->reverse($user, $zero->data['iddocumento'], new ReversoRequest(['operacion_uuid' => $reversed->data['operacion_uuid'], 'motivo_texto' => 'Corrección de prueba']))->code === 200, 'Reintento idempotente de reverso');
     check($providers->calls === $providerCalls, 'Reintento de reverso tampoco consulta proveedores');
     $providers->eligible = true;

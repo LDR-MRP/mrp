@@ -20,7 +20,7 @@ Si el comando de `VIN` no funciona con tu configuración de MySQL, búscalo en p
 ## Casos
 | # | Caso | Pasos | Resultado esperado |
 | --- | --- | --- | --- |
-| 1 | Flujo completo de pintura | Abrir → inspección con foto → alcance (1 actividad, 1 material) → enviar → autorizar → iniciar con técnico → registrar ejecución → enviar a calidad → dictamen aprobado con PDI → subir foto de cierre → cerrar | Estatus `finalizada`; `total_real` calculado; 9 o más filas en historial; `log_audit` con cada acción |
+| 1 | Flujo completo de pintura | Abrir → inspección con foto → alcance (1 actividad, 1 material) → enviar → autorizar → iniciar actividad en Bandeja → registrar ejecución → enviar a calidad → dictamen aprobado con PDI → subir foto de cierre → cerrar | Estatus `finalizada`; `total_real` calculado; 9 o más filas en historial; `log_audit` con cada acción |
 | 2 | Adicional autorizado (**no disponible en pantalla por D41**; solo por API, `POST /{id}/extras`) | En `en_proceso`: solicitar adicional → autorizar adicional | Regresa a `en_proceso`; `total_estimado` sube; la actividad adicional queda `autorizada` y debe ejecutarse antes de enviar a calidad |
 | 3 | Adicional no autorizado (**no disponible en pantalla por D41**; solo por API, `POST /{id}/extras`) | Solicitar adicional → rechazar con comentario | Regresa a `en_proceso`; `total_estimado` no cambia; el adicional queda `no_autorizada` y no bloquea el envío a calidad |
 | 4 | Rechazo de calidad con dos PDI | Dictamen con un reactivo Rechazado y su foto, sin observaciones → corregir → enviar a calidad → dictamen `aprobada` con PDI | Dos inspecciones de calidad (intento 1 y 2), cada una con su evidencia; termina en `liberada` |
@@ -48,7 +48,7 @@ Requieren dos técnicos en la misma planta (rol con Ver y Actualizar en la bande
 | # | Caso | Pasos | Resultado esperado |
 | --- | --- | --- | --- |
 | 16 | Lugares | Crear "Cabina 1", repetir "cabina 1", inactivarla y reactivarla | El repetido da 409. Inactiva, no se ofrece al programar |
-| 17 | Programar e iniciar | Programar una actividad de una OT `autorizada` con el técnico A. Iniciar la OT asignando al técnico B | 422 que pide cambiarlo en la agenda. Con A, o sin enviar asignación, inicia |
+| 17 | Programar e iniciar | Programar actividad de una OT `autorizada` con técnico A. Como técnico B intentar iniciar la actividad de A, luego hacerlo como A | B recibe 404. A inicia y cambia la OT a `en_proceso` |
 | 18 | Empalme | Programar al técnico A en otra actividad a la misma hora. Guardar, y luego aceptar con motivo | Primero avisa y no guarda; después guarda y marca el empalme |
 | 19 | Fecha compromiso | Programar con fin posterior a la fecha compromiso | Guarda y avisa |
 | 20 | Reprogramar y quitar | Cambiar horario sin motivo y con motivo; quitar y ver el historial | Sin motivo, 422. El historial conserva lo anterior con autor y motivo |
@@ -121,7 +121,7 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | 3a-01 | Crear alcance, enviar a autorización y programar técnico con salario activo. | Estimado de actividad = horas estimadas × tarifa; total de OT actualizado. El horario genera empalme. |
 | 3a-02 | Cambiar de técnico en por_autorizar; luego autorizar y volver a cambiar antes de trabajar. | Antes de autorizar cambia estimado y total; después se conserva el estimado aprobado. |
 | 3a-03 | Cambiar salario del técnico asignado y mover horario con el mismo técnico. | Se conserva la tarifa e historial de la asignación. |
-| 3a-04 | Programar o iniciar una nueva asignación a técnico sin salario activo. | 422, sin cambios en la OT, reserva ni costos. |
+| 3a-04 | Programar una nueva asignación a técnico sin salario activo. Intentar primer inicio histórico con técnico asignado sin tarifa. | 422 al programar, 409 al iniciar, sin cambios. |
 | 3a-05 | Iniciar, registrar y cerrar un tramo; intentar reasignar. | 409, incluso después de cerrar el tramo. |
 | 3a-06 | Cancelar o rechazar autorización de OT programada. | Reserva histórica, horario disponible. |
 | 3a-07 | Guardar otra versión de alcance con una reserva vigente previa. | Actividad anterior con estado 0 y reserva histórica; sin reserva vigente huérfana. |
@@ -133,7 +133,7 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | Caso | Acción | Resultado |
 | --- | --- | --- |
 | 3b-01 | Crear alcance mixto con proveedor elegible sin horas, adjuntar cotización y volver a guardar con idactividad vigente y el mismo ID MRP. | Versión nueva con documentos vigentes, versión anterior y archivo histórico conservados. Documento en actividad técnica o de otra OT da 422. |
-| 3b-02 | Enviar una OT mixta sin cotización de una actividad externa; adjuntarla, enviar y autorizar. Consultar después de un cambio del maestro por su responsable. | 422 al enviar sin cotización. Después de autorizar, razón social y RFC congelados. El inicio exige asignar solo las actividades técnicas. |
+| 3b-02 | Enviar una OT mixta sin cotización de una actividad externa; adjuntarla, enviar y autorizar. Consultar después de un cambio del maestro por su responsable. | 422 al enviar sin cotización. Después de autorizar, razón social y RFC congelados. El primer inicio efectivo exige asignaciones técnicas válidas. |
 | 3b-03 | Intentar programar proveedor o registrar horas/tramo; ejecutar inicio y fin con w y enviar a Calidad sin factura. | Agenda y tramo 409, horas 422. Calidad acepta proveedores terminados sin factura. |
 | 3b-04 | Rechazar Calidad, solicitar adicional de proveedor elegible por cobro de reproceso, cargar su cotización en adicional_por_autorizar y autorizar. | Revalida elegibilidad y cotización. El adicional congela su identidad propia y conserva la actividad original. |
 | 3b-05 | Capturar factura en Calidad o Liberada e intentar editar fechas, horas, costos internos o materiales. | Solo importe real y evidencia de factura externa permitidos; exige w y no cambia estatus. |
@@ -160,7 +160,7 @@ docker exec -it mrp-db mysql -u root -p db_mrp -e "SELECT accion, estatus_anteri
 | --- | --- | --- |
 | 4b-01 | En Alcance, crear actividad técnica y externa, guardar pendiente, seleccionar proveedor y guardar, adjuntar cotización. Editar y guardar conservando proveedor. | Payload conserva idactividad vigente, tipo_ejecutor e idproveedor_mrp textual. Cotización vinculada a nueva versión solo con el mismo ID; cambiar proveedor exige nueva cotización. |
 | 4b-02 | Enviar a autorización sin cotización vigente, adjuntarla, enviar y autorizar. Repetir con proveedor que perdió elegibilidad antes de la autorización. | 422 por cotización faltante o proveedor inelegible. Al autorizar se congelan razón social y RFC. |
-| 4b-03 | Iniciar trabajos, registrar inicio, fin y observaciones del proveedor; registrar actividad técnica por separado. | Solo se asignan técnicos a actividades internas; proveedor sin horas ni tramos; ejecución técnica conserva su flujo. |
+| 4b-03 | Registrar inicio, fin y observaciones del proveedor; iniciar actividad técnica por separado. | Solo se asignan técnicos a actividades internas; proveedor sin horas ni tramos; ejecución técnica conserva su flujo. |
 | 4b-04 | Solicitar adicional externo sin proveedor y luego con proveedor elegible; cargar cotización en adicional_por_autorizar y autorizar; repetir con rechazo y comentario. | 422 sin selección; al autorizar se revalidan proveedor y cotización, y se congela identidad. Rechazado queda fuera de ejecución y presupuesto autorizado. |
 | 4b-05 | Enviar a Calidad con proveedor terminado sin factura; adjuntar factura y guardar importe durante Calidad; repetir en Liberada. | Se conservan estatus y fechas; el payload solo envía idactividad y costo_real para externos, materiales vacío. |
 | 4b-06 | En Liberada, intentar cerrar sin factura o importe de un proveedor, completar faltantes y foto de cierre, cerrar. En OT con almacén registrar consumo o confirmar consumo cero. | Aviso, lista de facturas e importes y rechazo 422 hasta completar requisitos. |
@@ -259,3 +259,15 @@ Usar proveedores existentes elegibles en la planta de prueba. Cuando un caso req
 | D82-07 | Enviar compra y devolución con ID no elegible, y otro tipo de vale con ID MRP; repetir correctamente. | 422 y sin cambios de folio ni existencias en intentos inválidos. Vale válido conserva ID y razón social congelada. |
 | D82-08 | Reintentar el UUID de compra o devolución tras pérdida de elegibilidad y revertir según permisos. | Devuelve vale original y permite reverso con identidad congelada según D81; sin duplicar movimientos. |
 | D82-09 | Consultar la pantalla de Catálogos y las antiguas rutas CRUD de proveedores. | Permanecen las pestañas de catálogos de servicio; las rutas retiradas no se registran. |
+
+### D84 — Inicio efectivo de la OT
+
+| Caso | Acción | Resultado esperado |
+|---|---|---|
+| D84-01 | Autorizar OT con dos técnicos asignados; cada técnico inicia su actividad | Primer inicio cambia a `en_proceso`, segundo conserva estado; una fila `iniciar` en historial y una auditoría de transición |
+| D84-02 | Intentar iniciar actividad propia antes de autorizar; intentar actividad de otro técnico y repetir un inicio | 409 con mensaje de OT aún no autorizada, 404 actividad ajena, 409 duplicado |
+| D84-03 | OT únicamente externa: registrar primer inicio desde Ejecución | Cambia a `en_proceso` junto con la captura externa, sin tramo |
+| D84-04 | OT mixta: iniciar proveedor y luego técnico; repetir con orden inverso | Una única transición en cada OT |
+| D84-05 | OT autorizada histórica con técnico asignado sin tarifa congelada, con y sin tarifa vigente | Congela la vigente sin alterar estimado; sin tarifa devuelve 409 con mensaje y sin cambios |
+| D84-06 | Dos técnicos distintos inician simultáneamente en una OT autorizada; repetir con técnico y coordinador iniciando proveedor | Una transición e historial únicos; ambos inicios válidos persisten tras serializar por OT |
+| D84-07 | Falla la apertura del tramo después de la transición | Se revierten estado, historial, auditoría y congelamiento |

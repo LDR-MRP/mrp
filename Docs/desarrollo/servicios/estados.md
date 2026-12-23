@@ -26,7 +26,7 @@ Nombres provisionales hasta P-07: cambiar solo `label()`.
 | `enviar_autorizacion` | `inspeccionada` | `por_autorizar` | w | Al menos 1 actividad original; `fecha_compromiso`; `total_estimado` > 0; actividades externas con proveedor elegible y cotización vigente | UPDATED |
 | `autorizar` | `por_autorizar` | `autorizada` | u | Comentario opcional; cotización vigente y proveedor elegible para la planta de la OT en cada actividad externa. Congela razón social y RFC | APPROVED |
 | `no_autorizar` | `por_autorizar` | `cancelada` | u | Comentario obligatorio (mínimo 10 caracteres) | REJECTED |
-| `iniciar` | `autorizada` | `en_proceso` | w | Cada actividad original interna con técnico asignado; las externas conservan su proveedor autorizado. Si está programada, el técnico es el de la agenda: enviar otro da 422. Nueva asignación sin salario activo: 422; reasignación con trabajo: 409 | UPDATED |
+| `iniciar` (D84, automático) | `autorizada` | `en_proceso` | `SRV_BANDEJA u` para tramo técnico; `SRV_ORDENES w` para inicio externo | Primer inicio efectivo, con OT bloqueada; todas las actividades técnicas originales asignadas y respetando Agenda. Congelar tarifa histórica faltante sin cambiar estimado (409 si no hay vigente). Historial y auditoría indican actividad y usuario; siguientes inicios no repiten transición. | UPDATED |
 | `solicitar_adicional` | `en_proceso` | `adicional_por_autorizar` | w | No hay otro adicional pendiente; campos técnicos obligatorios completos; proveedor elegible para la planta si es externo. Crea actividad `origen='adicional'`, `estatus_autorizacion='pendiente'` | UPDATED |
 | `autorizar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Externo: cotización vigente y proveedor elegible para la planta de la OT, congela identidad. Marca la actividad `autorizada`, guarda `resuelto_por` y `fecha_resolucion`, recalcula `total_estimado` | APPROVED |
 | `rechazar_adicional` | `adicional_por_autorizar` | `en_proceso` | u | Comentario obligatorio. Marca `no_autorizada`; no suma al presupuesto | REJECTED |
@@ -40,7 +40,7 @@ Ambos dictámenes responden 409 si la OT no tiene `config_servicio` (ver `habili
 
 Nombres visibles: el checklist de calidad se llama "Checklist de inspección final"; el estatus `en_calidad`, la pestaña y los botones siguen diciendo "Calidad" (D40). En pantalla, aprobar y rechazar salen de un solo botón "Dictamen de calidad"; el resultado se deriva del checklist (D42).
 
-`iniciar`, `enviar_calidad`, `cancelar` y Registrar ejecución responden **503** si falta la migración `srv_005`.
+El inicio efectivo (D84), `enviar_calidad`, `cancelar` y Registrar ejecución responden **503** si falta la migración `srv_005`.
 
 Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | Acción | Estatus permitidos | Permiso |
@@ -50,7 +50,9 @@ Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | Registrar ejecución (horas internas, inicio/fin de proveedor, consumos, costos reales). Los tiempos medidos con tramos no se capturan a mano (422) | `en_proceso` | w |
 | Capturar exclusivamente importe real de factura de actividad externa autorizada | `en_calidad`, `liberada` | w |
 | Programar, reprogramar y quitar de la agenda | `por_autorizar`, `autorizada`, `en_proceso` | `SRV_AGENDA` w, u, d |
-| Iniciar y reanudar en la bandeja | `en_proceso` | `SRV_BANDEJA` u |
+| Iniciar en la bandeja | `autorizada`, `en_proceso` | `SRV_BANDEJA` u |
+| Reanudar en la bandeja | `en_proceso` | `SRV_BANDEJA` u |
+| Primer inicio de actividad externa en Ejecución | `autorizada` | `SRV_ORDENES` w |
 | Pausar, poner en proceso y terminar en la bandeja | `en_proceso`, `adicional_por_autorizar` | `SRV_BANDEJA` u |
 | Corregir un tramo | Cualquiera excepto `finalizada` y `cancelada` | `SRV_AGENDA` u |
 | Subir evidencias | Cualquiera excepto `finalizada` y `cancelada` | w |
@@ -82,3 +84,5 @@ Mientras no se definan los roles, **las acciones se autorizan con los permisos d
 3. Excepciones según `SERVICE_CONTRACTS.md`: 422 sin log; 400-409 log WARNING; 500 log CRITICAL y `rollBack`.
 4. Si la acción guarda archivos y la transacción falla, borrar los archivos ya escritos.
 5. `acciones_permitidas` del detalle = acciones cuyo "Desde" incluye el estatus actual y que el usuario tiene permiso de ejecutar.
+
+D84: `POST /{id}/start` queda retirado del flujo del coordinador (409). La asignación se consulta en Ejecución y se gestiona en Alcance o Agenda. Una actividad ajena devuelve 404 y un inicio duplicado 409. Antes de autorizar, intentar iniciar una actividad propia devuelve 409 «La OT aún no está autorizada».

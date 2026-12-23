@@ -85,7 +85,7 @@ const SrvInventarioVales = {
         }
         if (!more) $body.empty();
         data.items.forEach(row => {
-            const $row = SrvInventario.row([row.folio, row.created_at, SrvInventario.documentLabel(row),
+            const $row = SrvInventario.row([row.folio, SrvFechas.utc(row.created_at), SrvInventario.documentLabel(row),
                 this.name('warehouses', 'idalmacen', row.idalmacen), this.name('warehouses', 'idalmacen', row.idalmacen_destino)]);
             $row.append($('<td>').append(SrvInventario.button('Ver detalle', () => this.show(row.iddocumento))));
             $body.append($row);
@@ -101,42 +101,85 @@ const SrvInventarioVales = {
         this.detail = null;
         $('#inv-vale-detail').removeClass('d-none');
         $('#inv-vale-detail-title').text('Detalle del vale');
-        $('#inv-vale-detail-status').text('Cargando detalle…');
+        $('#inv-vale-detail-status').text('Cargando detalle…').attr('class', 'srv-chip srv-chip-info');
         $('#inv-vale-reverse').addClass('d-none');
-        $('#inv-vale-detail-data, #inv-vale-detail-lines').empty();
+        $('#inv-vale-detail-data, #inv-vale-detail-links, #inv-vale-detail-head, #inv-vale-detail-lines, #inv-vale-detail-total').empty();
         const row = await SrvInventario.request(`/movements/${encodeURIComponent(id)}`);
         if (sequence !== this.detailSequence) return;
         if (!row) { $('#inv-vale-detail-status').text('No se pudo cargar el vale.'); return; }
         this.renderDetail(row);
         document.getElementById('inv-vale-detail').scrollIntoView({block: 'nearest'});
     },
+    canReverse(row) {
+        return !!row && row.serie !== 'R' && row.iddocumento_reverso == null
+            && this.newTypes.includes(row.tipo) && SrvInventario.can('u');
+    },
+    total(row) {
+        // Los importes históricos son DECIMAL(14,2) firmados; sumar centavos evita redondeos intermedios.
+        return (row.lineas || []).reduce((cents, line) => cents + Math.round(Number(line.importe) * 100), 0) / 100;
+    },
     renderDetail(row) {
         ++this.detailSequence;
         this.detail = row;
         $('#inv-vale-detail').removeClass('d-none');
-        $('#inv-vale-detail-title').text(row.folio);
-        $('#inv-vale-detail-status').text(SrvInventario.documentLabel(row));
-        $('#inv-vale-reverse').toggleClass('d-none', !SrvInventario.can('u') || row.serie === 'R' || !this.newTypes.includes(row.tipo));
+        const movement = SrvInventario.movementLabel(row.tipo);
+        const type = movement.charAt(0).toLocaleLowerCase('es-MX') + movement.slice(1);
+        $('#inv-vale-detail-title').text(`${row.serie === 'R' ? 'Reverso de' : 'Vale de'} ${type} · ${row.folio}`);
+        const reversed = row.iddocumento_reverso != null;
+        $('#inv-vale-detail-status').text(reversed ? 'Reversado' : 'Aplicado').attr('class', `srv-chip srv-chip-${reversed ? 'cancelado' : 'hecho'}`);
+        $('#inv-vale-reverse').toggleClass('d-none', !this.canReverse(row));
+        const $links = $('#inv-vale-detail-links').empty();
+        if (row.iddocumento_revertido != null) $links.append(SrvInventario.button('Ver vale original', () => this.show(row.iddocumento_revertido)));
+        if (reversed) $links.append(SrvInventario.button('Ver reverso', () => this.show(row.iddocumento_reverso)));
         const fields = [
-            ['Fecha', row.created_at], ['Almacén', row.almacen], ['Almacén destino', row.almacen_destino],
-            ['Proveedor', row.proveedor], ['Referencia', row.referencia],
-            ['Centro de consumo', row.idcentro == null ? null : this.name('consumption-centers', 'idcentro', row.idcentro)],
+            ['Fecha', SrvFechas.utc(row.created_at)], ['Almacén', row.almacen], ['Almacén destino', row.almacen_destino],
+            ['Proveedor', row.proveedor], ['Registró', row.registrado_por ?? (row.created_by != null ? `Usuario #${row.created_by}` : '—')],
+            ['Referencia', row.referencia], ['Centro de consumo', row.idcentro == null ? null : this.name('consumption-centers', 'idcentro', row.idcentro)],
             ['Técnico receptor', row.idtecnico == null ? null : row.tecnico ?? '—'], ['Motivo', row.idmotivo == null ? null : this.name('reasons', 'idmotivo', row.idmotivo)],
-            ['Descripción del motivo', row.motivo_texto], ['Orden de servicio (ID)', row.idorden], ['Vale revertido (ID)', row.iddocumento_revertido]
+            ['Comentario', row.motivo_texto], ['Orden de servicio (ID)', row.idorden]
         ];
         const $detail = $('#inv-vale-detail-data').empty();
-        fields.filter(([, value]) => value != null && value !== '').forEach(([label, value]) => $detail.append($('<dt>').text(label), $('<dd>').text(value)));
-        const $lines = $('#inv-vale-detail-lines').empty();
-        (row.lineas || []).forEach(line => {
-            const quantity = value => SrvInventario.quantity(value, line.unidad, line.decimales_unidad);
-            $lines.append(SrvInventario.row([
-                `${line.clave} · ${line.descripcion}`, line.almacen, SrvInventario.movementLabel(line.tipo),
-                SrvInventario.quantity(line.cantidad_capturada, line.unidad_capturada, line.decimales_unidad_capturada),
-                line.factor_usado, quantity(line.cantidad_base), SrvInventario.money(line.costo_unitario_base, 4),
-                SrvInventario.money(line.importe), quantity(line.existencia_resultante),
-                SrvInventario.money(line.valor_resultante), SrvInventario.money(line.promedio_resultante, 4)
-            ]));
+        fields.filter(([, value]) => value != null && value !== '').forEach(([label, value]) =>
+            $detail.append($('<div>').append($('<dt>').text(label), $('<dd>').text(value))));
+        this.renderDetailLines(row);
+    },
+    renderDetailLines(row) {
+        const lines = row.lineas || [];
+        const converted = lines.some(line => Number(line.factor_usado) !== 1);
+        const labels = ['Insumo', ...(converted ? ['Captura', 'Factor'] : []), converted ? 'Cantidad base' : 'Cantidad',
+            'Costo unitario base', 'Importe', 'Existencia después', 'Valor después', 'Costo promedio después'];
+        const $head = $('#inv-vale-detail-head').empty();
+        labels.forEach((label, index) => {
+            const $th = $('<th>', {scope: 'col', class: index ? 'text-end' : ''}).text(label);
+            if (index >= labels.length - 3) $th.attr('title', 'Saldo del almacén después de este movimiento');
+            $head.append($th);
         });
+        const $lines = $('#inv-vale-detail-lines').empty();
+        // En traspasos se conservan ambos saldos bajo un encabezado por almacén.
+        const groups = new Map();
+        lines.forEach(line => {
+            if (!groups.has(line.idalmacen)) groups.set(line.idalmacen, []);
+            groups.get(line.idalmacen).push(line);
+        });
+        groups.forEach(items => {
+            if (groups.size > 1) $lines.append($('<tr>').append($('<th>', {colspan: labels.length, scope: 'rowgroup', class: 'srv-tenue'}).text(items[0].almacen)));
+            items.forEach(line => {
+                const quantity = value => SrvInventario.compactQuantity(value, line.unidad, line.decimales_unidad);
+                const values = [
+                    `${line.clave} · ${line.descripcion}`,
+                    ...(converted ? [SrvInventario.compactQuantity(line.cantidad_capturada, line.unidad_capturada, line.decimales_unidad_capturada),
+                        SrvInventario.formatNumber(line.factor_usado, 6, false, 0)] : []),
+                    quantity(line.cantidad_base), SrvInventario.money(line.costo_unitario_base), SrvInventario.money(line.importe),
+                    quantity(line.existencia_resultante), SrvInventario.money(line.valor_resultante), SrvInventario.money(line.promedio_resultante)
+                ];
+                $lines.append($('<tr>').append(values.map((value, index) => $('<td>', {class: index ? 'text-end' : ''}).text(value))));
+            });
+        });
+        $('#inv-vale-detail-total').empty().append($('<tr>').append(
+            $('<th>', {scope: 'row', colspan: labels.length - 4}).text('Total del vale'),
+            $('<td>', {class: 'text-end fw-semibold'}).text(SrvInventario.money(this.total(row))),
+            $('<td>', {colspan: 3})
+        ));
     },
     openNew() {
         if (!SrvInventario.can('w') || !this.catalogs.warehouses || this.saving) return;
@@ -188,7 +231,7 @@ const SrvInventarioVales = {
         const reason = this.find('reasons', 'idmotivo', $('#inv-vale-reason').val());
         const required = this.reasonTypes.includes(this.type) && Number(reason?.requiere_texto) === 1;
         $('#inv-vale-motive').prop('required', required);
-        $('label[for="inv-vale-motive"]').text(`Descripción del motivo${required ? ' *' : ''}`);
+        $('label[for="inv-vale-motive"]').text(`Comentario${required ? ' *' : ''}`);
     },
     async loadDraftStock() {
         const draft = this.draft;
@@ -360,9 +403,10 @@ const SrvInventarioVales = {
     },
     openReverse() {
         const row = this.detail;
-        if (!row || row.serie === 'R' || !this.newTypes.includes(row.tipo) || !SrvInventario.can('u')) return;
+        if (!this.canReverse(row)) return;
         this.reverseDraft = {id: row.iddocumento, uuid: SrvInventario.uuid()};
         $('#inv-reverse-folio').text(row.folio);
+        $('#inv-reverse-importe').text(`Importe del vale: ${SrvInventario.money(this.total(row))}`);
         $('#inv-reverse-reason').val('');
         this.modal('inv-reverse-modal').show();
     },

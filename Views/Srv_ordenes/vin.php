@@ -30,4 +30,5 @@
     <div class="srv-card-body"><div class="table-responsive"><table id="tblOrdenesVin" class="table srv-tabla align-middle w-100"><thead><tr><th>Folio</th><th>Tipo</th><th>Estatus</th><th>Responsable</th><th>Compromiso</th><th>Estimado</th><th>Real</th><th>Acciones</th></tr></thead><tbody></tbody></table></div></div>
 </div>
 </div></div></div>
+<script defer src="<?= media(); ?>/js/modulos/servicios/fechas.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>

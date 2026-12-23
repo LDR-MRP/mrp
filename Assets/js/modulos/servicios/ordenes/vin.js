@@ -1,10 +1,6 @@
 const SrvOrdenesVin = {
     api: `${Sys_Core.Config.baseUrl}/api/v1/service-orders`,
     sequence: 0,
-    // Solo fecha (AAAA-MM-DD): new Date() la toma como UTC y en México muestra el día anterior.
-    localDate(value) {
-        return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value;
-    },
     // Solo presentación: color del chip por estatus, como en el detalle.
     tones: {inspeccionada: 'info', autorizada: 'info', en_calidad: 'info', por_autorizar: 'curso', en_proceso: 'curso', adicional_por_autorizar: 'curso', liberada: 'hecho', finalizada: 'hecho', cancelada: 'cancelado'},
     init() {
@@ -26,7 +22,7 @@ const SrvOrdenesVin = {
                 column('tipo_servicio_label', undefined, () => 'srv-chip-info'),
                 column('estatus_label', undefined, row => this.tones[row.estatus] ? `srv-chip-${this.tones[row.estatus]}` : ''),
                 column('responsable'),
-                column('fecha_compromiso', value => Sys_Core.Format.toDate(this.localDate(value))),
+                column('fecha_compromiso', value => SrvFechas.date(value)),
                 ...['total_estimado', 'total_real'].map(key => column(key, value => Sys_Core.Format.toCurrency(value))),
                 {data: 'idorden', orderable: false, defaultContent: '', render: () => '',
                     createdCell: (cell, id) => {

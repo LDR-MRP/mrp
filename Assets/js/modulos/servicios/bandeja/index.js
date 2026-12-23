@@ -94,8 +94,7 @@ const SrvBandeja = {
         $('#bt-carga').text(total ? '' : 'No tienes actividades asignadas.');
     },
     dateTime(value) {
-        const [date, time] = String(value).split(' ');
-        return `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}`;
+        return SrvFechas.local(value);
     },
     card(row) {
         const [state, chip] = this.states[row.estado] ?? [row.estado, ''];
@@ -122,7 +121,7 @@ const SrvBandeja = {
     },
     note(row) {
         if (row.estado === 'manual') return 'Sus tiempos se capturan en la OT. Consulta al coordinador.';
-        if (row.estatus === 'autorizada') return 'La OT todavía no inicia. Pide al coordinador que la inicie.';
+        if (['registrada', 'inspeccionada', 'por_autorizar'].includes(row.estatus)) return 'La OT aún no está autorizada';
         if (row.estatus === 'adicional_por_autorizar' && row.estado !== 'trabajo') return 'Hay un trabajo adicional por autorizar. Podrás continuar cuando se resuelva.';
         return '';
     },

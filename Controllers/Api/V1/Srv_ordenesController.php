@@ -33,15 +33,15 @@ class Srv_ordenesController
     public function catalogs()
     {
         return $this->respond(function () {
-            return $this->orders()->catalogs($this->request['auth_user']);
+            return $this->orders()->catalogs($this->request['auth_user'], $_GET['idorden'] ?? null);
         });
     }
 
     public function supplies()
     {
         return $this->respond(
-            fn(array $payload) => $this->orders()->supplies($payload['q'], $this->request['auth_user']),
-            new OrdenRequests\SupplySearchRequest(['q' => $_GET['q'] ?? null])
+            fn(array $payload) => $this->orders()->supplies($payload['q'], $this->request['auth_user'], isset($payload['idorden']) ? (int)$payload['idorden'] : null),
+            new OrdenRequests\SupplySearchRequest(['q' => $_GET['q'] ?? null, 'idorden' => $_GET['idorden'] ?? null])
         );
     }
 
@@ -226,7 +226,7 @@ class Srv_ordenesController
             $result = $this->evidences()->store(
                 $id, $payload['etapa'], $_FILES['archivos'], $this->request['auth_user'], null,
                 isset($payload['tipo_documento']) ? 'documento' : 'foto',
-                isset($payload['idactividad']) ? (int)$payload['idactividad'] : null, $payload['tipo_documento'] ?? null
+                isset($payload['idactividad']) ? (int)$payload['idactividad'] : null, $payload['tipo_documento'] ?? null, $payload['importe_cotizacion'] ?? null
             );
             return \ServiceResponse::success($result['evidencias']);
         }, new OrdenRequests\UploadEvidenceRequest());
