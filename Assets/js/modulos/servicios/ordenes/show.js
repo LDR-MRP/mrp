@@ -90,7 +90,6 @@ const SrvOrdenShow = {
     },
     bind() {
         $('#srv-orden-detalle').on('click', '[data-ot-action]', e => this.openAction($(e.currentTarget)));
-        this.bindWarehouse();
         $('#ot-ver-historial').on('click', e => {
             e.preventDefault();
             bootstrap.Tab.getOrCreateInstance(document.getElementById('ot-tab-historial')).show();
@@ -772,12 +771,6 @@ const SrvOrdenShow = {
     hasWarehouse() {
         return !!this.data && Number(this.data.materiales_historicos) === 0 && this.data.materiales_historicos != null;
     },
-    canWarehouse(type) {
-        if (!this.hasWarehouse() || typeof MODS === 'undefined' || !Sys_Core.Auth.hasPermissions(MODS.SRV_ALMACEN, 'w')) return false;
-        const statuses = ['autorizada', 'en_proceso', 'adicional_por_autorizar'];
-        if (type === 'devolucion_ot') statuses.push('en_calidad', 'liberada', 'cancelada');
-        return statuses.includes(this.data.estatus);
-    },
     readConsumption() {
         return SrvInventarioUtils.request(`/api/v1/service-orders/${this.id}/consumption`, {external: true});
     },
@@ -785,10 +778,14 @@ const SrvOrdenShow = {
         const visible = this.hasWarehouse() && typeof MODS !== 'undefined' && Sys_Core.Auth.hasPermissions(MODS.SRV_ORDENES, 'r');
         $('#ot-materiales-manuales').toggleClass('d-none', this.hasWarehouse());
         $('#ot-almacen').toggleClass('d-none', !visible);
-        $('#ot-almacen-salida').toggleClass('d-none', !this.canWarehouse('salida_ot'));
-        $('#ot-almacen-devolucion').toggleClass('d-none', !this.canWarehouse('devolucion_ot'));
         if (!visible) return;
         const order = this.data;
+        const $note = $('#ot-almacen-nota').empty().append($('<span>').text('Las salidas y devoluciones se registran en Almacén'));
+        if (Sys_Core.Auth.hasPermissions(MODS.SRV_ALMACEN, 'r')) {
+            const modo = order.estatus === 'adicional_por_autorizar' ? 'adicional' : ['autorizada', 'en_proceso'].includes(order.estatus) ? 'surtir' : 'devolver';
+            const href = SrvInventarioUtils.query(`${Sys_Core.Config.baseUrl}/Srv_inventario`, {folio: order.folio, modo, idorden: order.idorden ?? this.id});
+            $note.append($('<span>').text('. '), $('<a>', {href: `${href}#inv-por_surtir`}).text('Ver Por surtir'));
+        }
         const $body = $('#ot-almacen-consumo');
         const $totals = $('#ot-almacen-totales').empty().addClass('d-none');
         const message = text => $body.empty().append($('<tr>').append($('<td>', {colspan: 7, class: 'srv-tenue'}).text(text)));
@@ -799,6 +796,7 @@ const SrvOrdenShow = {
         if (!result.items.length) return message('Sin materiales.');
         const hasReal = item => Number(item.cantidad_real) !== 0 || Number(item.importe_real) !== 0;
         const tone = value => Number(value) > 0 ? 'srv-consumo-exceso' : Number(value) < 0 ? 'srv-consumo-ahorro' : '';
+        const signed = (value, format) => `${Number(value) > 0 ? '+' : ''}${format(value)}`;
         const cell = (text, color = '') => $('<td>', {class: `text-end ${color}`.trim()}).text(text);
         $body.empty();
         result.items.forEach(item => {
@@ -809,10 +807,10 @@ const SrvOrdenShow = {
                 $('<td>').text(item.descripcion),
                 cell(quantity(item.cantidad_estimada)),
                 cell(real ? quantity(item.cantidad_real) : '—'),
-                cell(real ? quantity(item.desviacion_cantidad) : '—', real ? tone(item.desviacion_cantidad) : ''),
+                cell(real ? signed(item.desviacion_cantidad, quantity) : '—', real ? tone(item.desviacion_cantidad) : ''),
                 cell(money(item.importe_estimado)),
                 cell(real ? money(item.importe_real) : '—'),
-                cell(real ? money(item.desviacion_importe) : '—', real ? tone(item.desviacion_importe) : '')
+                cell(real ? signed(item.desviacion_importe, money) : '—', real ? tone(item.desviacion_importe) : '')
             ));
         });
         // Sumar los importes del API en centavos para su presentación en el pie de tabla.
@@ -823,157 +821,8 @@ const SrvOrdenShow = {
             $('<th>', {scope: 'row', colspan: 4}).text('Total'),
             $('<th>', {class: 'text-end'}).text(SrvInventarioUtils.money(total('importe_estimado'))),
             $('<th>', {class: 'text-end'}).text(real ? SrvInventarioUtils.money(total('importe_real')) : '—'),
-            $('<th>', {class: `text-end ${real ? tone(deviation) : ''}`.trim()}).text(real ? SrvInventarioUtils.money(deviation) : '—')
+            $('<th>', {class: `text-end ${real ? tone(deviation) : ''}`.trim()}).text(real ? signed(deviation, value => SrvInventarioUtils.money(value)) : '—')
         )).removeClass('d-none');
-    },
-    bindWarehouse() {
-        $('#ot-almacen-salida').on('click', () => this.openWarehouse('salida_ot'));
-        $('#ot-almacen-devolucion').on('click', () => this.openWarehouse('devolucion_ot'));
-        this.cancelReceiverSearch = SrvInventarioUtils.bindUserSearch($('#ot-almacen-buscar-tecnico'), $('#ot-almacen-tecnico'), $('#ot-almacen-busqueda'));
-        $('#ot-almacen-id').on('change', () => {
-            if (!this.warehouseDraft || this.warehouseDraft.loading) return;
-            $('#ot-almacen-lineas').empty();
-            this.addWarehouseLine();
-        });
-        $('#ot-almacen-agregar').on('click', () => this.addWarehouseLine());
-        $('#form-ot-almacen').on('submit', e => {
-            e.preventDefault();
-            this.submitWarehouse();
-        });
-    },
-    async openWarehouse(type) {
-        if (!this.canWarehouse(type) || this.warehouseDraft?.submitting) return;
-        if (this.scopeDirty || this.executionDirty) return Sys_Core.UI.notify('Guarda los cambios de alcance o ejecución antes de registrar el vale.', 'warning');
-        const draft = {type, uuid: SrvInventarioUtils.uuid(), loading: true, supplies: [], units: [], outputs: []};
-        this.warehouseDraft = draft;
-        const order = this.data;
-        const returning = type === 'devolucion_ot';
-        const $form = $('#form-ot-almacen');
-        $form[0].reset();
-        this.cancelReceiverSearch();
-        $('#ot-almacen-lineas').empty();
-        SrvInventarioUtils.options($('#ot-almacen-id'), [], 'idalmacen', row => row.nombre);
-        SrvInventarioUtils.options($('#ot-almacen-tecnico'), [], 'id', row => row.nombre);
-        $('#ot-almacen-busqueda').text('Escribe al menos dos caracteres.');
-        $('#titulo-ot-almacen').text(returning ? 'Registrar devolución' : 'Registrar salida');
-        $('#ot-almacen-linea-titulo').text(returning ? 'Salida pendiente' : 'Insumo');
-        $('#ot-almacen-receptor').toggleClass('d-none', returning).find(':input').prop('disabled', returning);
-        $('#ot-almacen-estado').text('Cargando catálogos…');
-        $('#ot-almacen-guardar, #ot-almacen-agregar, #ot-almacen-id').prop('disabled', true);
-        this.modal('modal-ot-almacen');
-        const request = path => SrvInventarioUtils.request(path);
-        const [warehouses, supplies, units, outputs] = await Promise.all([
-            request('/warehouses'), returning ? [] : request('/supplies'), returning ? [] : request('/units'),
-            returning ? request(`/orders/${this.id}/outputs`) : []
-        ]);
-        if (draft !== this.warehouseDraft || order !== this.data) return;
-        draft.loading = false;
-        if (![warehouses, supplies, units, outputs].every(Array.isArray)) {
-            $('#ot-almacen-estado').text('No se pudieron cargar los datos. Cierra el formulario y vuelve a abrirlo.');
-            return;
-        }
-        draft.supplies = supplies.filter(row => Number(row.estado) === 2);
-        draft.units = units.filter(row => Number(row.estado) === 2);
-        draft.outputs = outputs.filter(row => Number(row.cantidad_pendiente) > 0);
-        const choices = warehouses.filter(row => Number(row.estado) === 2 && Number(row.plantaid) === Number(order.plantaid)
-            && (!returning || draft.outputs.some(line => Number(line.idalmacen) === Number(row.idalmacen))));
-        SrvInventarioUtils.options($('#ot-almacen-id'), choices, 'idalmacen', row => `${row.clave} · ${row.nombre}`, 'Seleccionar almacén', choices.length === 1 ? choices[0].idalmacen : '');
-        $('#ot-almacen-id').prop('disabled', !choices.length);
-        $('#ot-almacen-estado').text(choices.length ? 'Selecciona el almacén y las líneas.' : returning ? 'Sin salidas pendientes en almacenes activos.' : 'Sin almacenes activos en la planta.');
-        $('#ot-almacen-guardar, #ot-almacen-agregar').prop('disabled', !choices.length);
-        if (choices.length === 1) this.addWarehouseLine();
-    },
-    addWarehouseLine() {
-        const draft = this.warehouseDraft;
-        const warehouse = $('#ot-almacen-id').val();
-        if (!draft || draft.loading || draft.submitting || !warehouse || !this.canWarehouse(draft.type)) return;
-        const returning = draft.type === 'devolucion_ot';
-        const $supply = $('<select>', {class: 'form-select', required: true, 'aria-label': returning ? 'Salida pendiente' : 'Insumo'});
-        const $unit = $('<select>', {class: 'form-select', required: true, 'aria-label': 'Unidad'});
-        const $quantity = $('<input>', {class: 'form-control', type: 'number', min: '0.0001', step: '0.0001', required: true, 'aria-label': 'Cantidad'});
-        const $pending = $('<small>', {class: 'srv-tenue'});
-        const $row = $('<tr>').append($('<td>').append($supply, $pending), $('<td>').append($unit), $('<td>').append($quantity));
-        const choices = returning ? draft.outputs.filter(row => String(row.idalmacen) === warehouse) : draft.supplies;
-        const key = returning ? 'idlinea' : 'idinsumo';
-        SrvInventarioUtils.options($supply, choices, key, row => returning
-            ? `${row.folio} · ${row.descripcion} · ${SrvInventarioUtils.quantity(row.cantidad_pendiente, row.unidad, row.decimales_unidad)}`
-            : `${row.clave} · ${row.descripcion}`);
-        SrvInventarioUtils.options($unit, [], 'idunidad', row => row.clave);
-        let sequence = 0;
-        const setPrecision = row => {
-            const precision = Number(row?.decimales ?? 4);
-            const step = 10 ** -precision;
-            $quantity.attr({step, min: step});
-        };
-        $supply.on('change', async () => {
-            const current = ++sequence;
-            const supply = choices.find(row => String(row[key]) === $supply.val());
-            $row.data('supply', supply || null);
-            $quantity.val('').removeAttr('max');
-            $pending.text('');
-            SrvInventarioUtils.options($unit, [], 'idunidad', row => row.clave);
-            $unit.prop('disabled', false);
-            $row.data('units', []);
-            if (!supply) return;
-            if (returning) {
-                const base = {idunidad: supply.idunidad, clave: supply.unidad, decimales: supply.decimales_unidad};
-                $row.data('units', [base]);
-                SrvInventarioUtils.options($unit, [base], 'idunidad', row => row.clave, 'Seleccionar', base.idunidad);
-                $quantity.attr('max', supply.cantidad_pendiente);
-                $pending.text(`Costo de salida: ${SrvInventarioUtils.money(supply.costo_unitario_base, 4)}`);
-                setPrecision(base);
-                return;
-            }
-            $unit.prop('disabled', true);
-            const conversions = await SrvInventarioUtils.request(`/supplies/${supply.idinsumo}/conversions`);
-            if (draft !== this.warehouseDraft || sequence !== current || !$row.closest('tbody').length) return;
-            const base = draft.units.find(row => Number(row.idunidad) === Number(supply.idunidad));
-            const alternate = Array.isArray(conversions) ? conversions.filter(row => Number(row.estado) === 2)
-                .map(row => draft.units.find(unit => Number(unit.idunidad) === Number(row.idunidad))).filter(Boolean) : [];
-            const units = base ? [base, ...alternate] : [];
-            $row.data('units', units);
-            SrvInventarioUtils.options($unit, units, 'idunidad', row => `${row.clave} · ${row.nombre}`, 'Seleccionar', base?.idunidad);
-            $unit.prop('disabled', false);
-            setPrecision(base);
-        });
-        $unit.on('change', () => setPrecision(($row.data('units') || []).find(row => String(row.idunidad) === $unit.val())));
-        $row.append($('<td>').append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-peligro', text: 'Quitar'}).on('click', () => { ++sequence; $row.remove(); })));
-        $row.data({supplyInput: $supply, unitInput: $unit, quantityInput: $quantity});
-        $('#ot-almacen-lineas').append($row);
-    },
-    async submitWarehouse() {
-        const draft = this.warehouseDraft;
-        if (!draft || draft.loading || draft.submitting || !this.canWarehouse(draft.type)) return;
-        const returning = draft.type === 'devolucion_ot';
-        const lineas = [];
-        const notify = text => Sys_Core.UI.notify(text, 'warning');
-        for (const el of $('#ot-almacen-lineas > tr').toArray()) {
-            const $row = $(el);
-            const supply = $row.data('supply');
-            const unit = $row.data('unitInput').val();
-            const quantity = $row.data('quantityInput').val();
-            if (!supply || !unit || !quantity || Number(quantity) <= 0) return notify('Completa insumo, unidad y cantidad de cada línea.');
-            if (returning && (Number(quantity) > Number(supply.cantidad_pendiente) || lineas.some(line => line.idlinea_origen === supply.idlinea))) return notify('Revisa el pendiente y selecciona cada salida una sola vez.');
-            lineas.push({idinsumo: supply.idinsumo, idunidad_capturada: unit, cantidad_capturada: quantity,
-                ...(returning ? {idlinea_origen: supply.idlinea} : {})});
-        }
-        if (!lineas.length) return notify('Agrega al menos una línea.');
-        const idalmacen = $('#ot-almacen-id').val();
-        const idtecnico = $('#ot-almacen-tecnico').val();
-        if (!idalmacen || (!returning && !idtecnico)) return notify('Completa el almacén y el receptor.');
-        const payload = {operacion_uuid: draft.uuid, tipo: draft.type, idorden: this.id, idalmacen, lineas,
-            ...(returning ? {} : {idtecnico})};
-        draft.submitting = true;
-        const $button = $('#ot-almacen-guardar').prop('disabled', true);
-        const $inputs = $('#form-ot-almacen .modal-body :input:enabled').prop('disabled', true);
-        const result = await SrvInventarioUtils.request('/movements', {method: 'POST', payload});
-        draft.submitting = false;
-        $button.prop('disabled', false);
-        $inputs.prop('disabled', false);
-        if (!result) return;
-        bootstrap.Modal.getInstance(document.getElementById('modal-ot-almacen'))?.hide();
-        this.warehouseDraft = null;
-        this.load();
     },
     supplyFields(material) {
         const $picker = $('<div>', {'data-insumo-selector': '', class: 'position-relative'});

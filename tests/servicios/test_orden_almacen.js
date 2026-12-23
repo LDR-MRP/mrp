@@ -61,7 +61,7 @@ const $ = (selector, attrs) => {
     return nodes.get(selector);
 };
 const notices = [];
-const permissions = new Set(['1:r', '2:w']);
+const permissions = new Set(['1:r', '2:r', '2:w']);
 const env = vm.createContext({$, crypto: webcrypto, URLSearchParams, setTimeout, clearTimeout,
     document: {getElementById() {}, createTextNode: text => text},
     bootstrap: {Modal: {getInstance: () => ({hide() {}}), getOrCreateInstance: () => ({show() {}, hide() {}})}},
@@ -80,34 +80,54 @@ const vales = vm.runInContext('SrvInventarioVales', env);
 const catalogs = vm.runInContext('SrvCatalogos', env);
 let checks = 0;
 const check = (condition, label) => { assert.ok(condition, label); checks++; };
-const order = {materiales_historicos: 0, plantaid: 7, estatus: 'autorizada', acciones_permitidas: ['cerrar']};
+const order = {idorden: 42, folio: 'OT-2026-000042', materiales_historicos: 0, plantaid: 7, estatus: 'autorizada', acciones_permitidas: ['cerrar']};
 
 (async () => {
     check(utils.money('1234.5') === '$1,234.50' && utils.quantity('1.25', 'L', 3) === '1.250 L', 'Formato de almacén compartido');
     const uuid = utils.uuid();
     check(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid) && uuid !== utils.uuid(), 'UUID v4 distinto por formulario');
-    screen.data = {...order};
+    const supplyPath = path.join(root, 'inventario/por_surtir.js');
+    const executionTemplate = fs.readFileSync(path.resolve(__dirname, '../../Views/Srv_ordenes/partials/tab_ejecucion.php'), 'utf8');
+    check(!executionTemplate.includes('id="ot-almacen-salida"') && !executionTemplate.includes('id="ot-almacen-devolucion"'), 'D85 la OT no tiene botones de vale');
+    check(!Object.hasOwn(screen, 'openWarehouse') && fs.existsSync(supplyPath), 'D85 operaciones viven en Almacén');
+    vm.runInContext(fs.readFileSync(supplyPath, 'utf8'), env);
+    const supplyScreen = vm.runInContext('SrvInventarioSupply', env);
+    supplyScreen.data = {...order};
     for (const status of ['registrada', 'inspeccionada', 'por_autorizar', 'autorizada', 'en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada', 'finalizada', 'cancelada']) {
-        screen.data.estatus = status;
-        check(screen.canWarehouse('salida_ot') === ['autorizada', 'en_proceso', 'adicional_por_autorizar'].includes(status), `Salida: ${status}`);
-        check(screen.canWarehouse('devolucion_ot') === ['autorizada', 'en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada', 'cancelada'].includes(status), `Devolución: ${status}`);
+        supplyScreen.data.estatus = status;
+        check(supplyScreen.canWarehouse('salida_ot') === ['autorizada', 'en_proceso', 'adicional_por_autorizar'].includes(status), `Salida: ${status}`);
+        check(supplyScreen.canWarehouse('devolucion_ot') === ['autorizada', 'en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada', 'cancelada'].includes(status), `Devolución: ${status}`);
     }
-    screen.data = {...order};
+    supplyScreen.data = {...order};
     permissions.delete('2:w');
-    check(!screen.canWarehouse('salida_ot') && !screen.canWarehouse('devolucion_ot'), 'Almacén w controla ambos botones');
+    check(!supplyScreen.canWarehouse('salida_ot') && !supplyScreen.canWarehouse('devolucion_ot'), 'Almacén w controla ambos botones');
+    permissions.delete('2:r');
+    check(!supplyScreen.canRead(), 'D85 sin Almacén r no ve la bandeja');
+    screen.data = {...order};
     let reads = 0;
     screen.readConsumption = async () => { reads++; return {items: [{descripcion: 'Pintura', unidad: 'L', decimales_unidad: 3, cantidad_estimada: 2, cantidad_real: 1, desviacion_cantidad: -1, importe_estimado: 70, importe_real: 35, desviacion_importe: -35}]}; };
     await screen.renderWarehouse();
     check(reads === 1 && !$('#ot-almacen').hasClass('d-none') && $('#ot-materiales-manuales').hasClass('d-none'), 'OT r consulta consumo aun sin permiso de almacén');
     const consumptionRows = $('#ot-almacen-consumo');
     const consumptionTotals = $('#ot-almacen-totales');
+    check($('#ot-almacen-nota').childrenList[0].text() === 'Las salidas y devoluciones se registran en Almacén' && $('#ot-almacen-nota').childrenList.length === 1, 'D85 nota sin enlace para usuario sin Almacén');
+    permissions.add('2:r');
+    await screen.renderWarehouse();
+    const supplyLink = $('#ot-almacen-nota').childrenList.find(child => child.attrs.href);
+    check(supplyLink?.attrs.href.includes('folio=OT-2026-000042') && supplyLink.attrs.href.includes('#inv-por_surtir'), 'D85 enlace filtrado por folio con Almacén r');
+    permissions.delete('2:r');
     check(consumptionRows.childrenList[0].childrenList[1].attrs.text === '2 L', 'Usa la precisión de la unidad sin ceros sobrantes');
     check(consumptionRows.childrenList[0].childrenList[3].attrs.class.includes('srv-consumo-ahorro')
         && consumptionRows.childrenList[0].childrenList[6].attrs.class.includes('srv-consumo-ahorro'), 'Ahorro de cantidad e importe en verde');
     screen.data = {...order, materiales_historicos: 1};
     await screen.renderWarehouse();
-    check(reads === 1 && $('#ot-almacen').hasClass('d-none') && !$('#ot-materiales-manuales').hasClass('d-none'), 'Histórica conserva ejecución manual y omite API de almacén');
-    check(!screen.canWarehouse('salida_ot') && !screen.canWarehouse('devolucion_ot'), 'Histórica sin vales');
+    check(reads === 2 && $('#ot-almacen').hasClass('d-none') && !$('#ot-materiales-manuales').hasClass('d-none'), 'Histórica conserva ejecución manual y omite API de almacén');
+    supplyScreen.data = {...order, materiales_historicos: 1};
+    permissions.add('2:r');
+    permissions.add('2:w');
+    check(!supplyScreen.canWarehouse('salida_ot') && !supplyScreen.canWarehouse('devolucion_ot'), 'Histórica sin vales');
+    permissions.delete('2:r');
+    permissions.delete('2:w');
     screen.data = {...order};
     const noReal = {descripcion: '<b>Sin consumo</b>', unidad: 'L', decimales_unidad: 3, cantidad_estimada: '1.500', cantidad_real: 0,
         desviacion_cantidad: -1.5, importe_estimado: 187.5, importe_real: 0, desviacion_importe: -187.5};
@@ -124,6 +144,7 @@ const order = {materiales_historicos: 0, plantaid: 7, estatus: 'autorizada', acc
     await screen.renderWarehouse();
     const [, overRow, equalRow, freeRow] = consumptionRows.childrenList;
     check(overRow.childrenList[3].attrs.class.includes('srv-consumo-exceso') && overRow.childrenList[6].attrs.class.includes('srv-consumo-exceso'), 'Sobreconsumo de cantidad e importe en rojo');
+    check(overRow.childrenList[3].text() === '+0.5 L' && overRow.childrenList[6].text() === '+$10.00', 'D85 desviación positiva con signo');
     check(equalRow.childrenList[3].text() === '0 KG' && equalRow.childrenList[6].text() === '$0.00'
         && [3, 6].every(index => equalRow.childrenList[index].attrs.class === 'text-end'), 'Desviaciones iguales a cero, neutras');
     check(freeRow.childrenList[2].text() === '2 KG' && freeRow.childrenList[5].text() === '$0.00', 'Consumo real sin costo permanece visible');
@@ -194,40 +215,83 @@ const order = {materiales_historicos: 0, plantaid: 7, estatus: 'autorizada', acc
     confirm.length = 0;
     submitClose();
     check(!('confirmar_consumo_cero' in submitted[2].payload), 'Cierre con consumo omite confirmación');
+    permissions.add('2:r');
     permissions.add('2:w');
-    screen.data = {...order};
-    screen.id = 42;
-    screen.cancelReceiverSearch = () => {};
-    screen.addWarehouseLine = () => {};
+    supplyScreen.data = {...order};
+    supplyScreen.items = [{idinsumo: 12, idunidad: 2, estado: 2, cantidad_estimada: '2', cantidad_pendiente: '2', cantidad_maxima: '2.2'}];
+    supplyScreen.id = 42;
+    supplyScreen.cancelReceiverSearch = () => {};
+    supplyScreen.addWarehouseLine = () => {};
     const options = [];
     utils.options = ($select, rows, key, label, placeholder, selected) => { options.push({rows, key}); $select.val(String(selected || '')); };
-    utils.request = async endpoint => ({'/warehouses': [{idalmacen: 1, plantaid: 7, estado: 2}, {idalmacen: 2, plantaid: 8, estado: 2}, {idalmacen: 3, plantaid: 7, estado: 1}], '/supplies': [], '/units': []}[endpoint]);
-    await screen.openWarehouse('salida_ot');
+    utils.request = async endpoint => ({'/warehouses': [{idalmacen: 1, plantaid: 7, estado: 2}, {idalmacen: 2, plantaid: 8, estado: 2}, {idalmacen: 3, plantaid: 7, estado: 1}], '/units': [], '/stock?idalmacen=1': [{idinsumo: 12, cantidad: '10'}]}[endpoint]);
+    await supplyScreen.openWarehouse('salida_ot');
     check(options.findLast(item => item.key === 'idalmacen').rows.map(row => row.idalmacen).join() === '1', 'Salida filtra almacenes activos de la misma planta');
-    const draftUuid = screen.warehouseDraft.uuid;
+    const draftUuid = supplyScreen.warehouseDraft.uuid;
     $('#ot-almacen-id').val('1');
     $('#ot-almacen-tecnico').val('8');
-    const line = new Element().data({supply: {idinsumo: 12}, unitInput: new Element().val('2'), quantityInput: new Element().val('1.25')});
+    const line = new Element().data({supply: {idinsumo: 12, cantidad_pendiente: '2', cantidad_maxima: '2.2'}, units: [{idunidad: 2, factor: '1'}], unitInput: new Element().val('2'), quantityInput: new Element().val('1.25')});
     $('#ot-almacen-lineas > tr').empty().append(line);
     const sent = [];
     utils.request = async (endpoint, options) => { sent.push({endpoint, payload: options.payload}); return null; };
-    await screen.submitWarehouse();
-    await screen.submitWarehouse();
+    await supplyScreen.submitWarehouse();
+    await supplyScreen.submitWarehouse();
     check(sent.length === 2 && sent.every(item => item.endpoint === '/movements' && item.payload.operacion_uuid === draftUuid), 'Reintento conserva UUID de la salida');
     check(sent[0].payload.idorden === 42 && sent[0].payload.idtecnico === '8' && sent[0].payload.lineas[0].cantidad_capturada === '1.25', 'Payload de salida con receptor y cantidad original');
     utils.request = async endpoint => ({'/warehouses': [{idalmacen: 1, plantaid: 7, estado: 2}, {idalmacen: 4, plantaid: 7, estado: 2}],
-        '/orders/42/outputs': [{idalmacen: 1, idlinea: 77, cantidad_pendiente: '1.0000'}, {idalmacen: 4, idlinea: 78, cantidad_pendiente: '0.0000'}]}[endpoint]);
-    await screen.openWarehouse('devolucion_ot');
-    check(screen.warehouseDraft.uuid !== draftUuid && screen.warehouseDraft.outputs.length === 1
+        '/stock?idalmacen=1': [], '/orders/42/outputs': [{idalmacen: 1, idlinea: 77, cantidad_pendiente: '1.0000'}, {idalmacen: 4, idlinea: 78, cantidad_pendiente: '0.0000'}]}[endpoint]);
+    await supplyScreen.openWarehouse('devolucion_ot');
+    check(supplyScreen.warehouseDraft.uuid !== draftUuid && supplyScreen.warehouseDraft.outputs.length === 1
         && options.findLast(item => item.key === 'idalmacen').rows.map(row => row.idalmacen).join() === '1', 'Devolución ofrece únicamente salidas y almacenes con pendiente');
     utils.request = async (endpoint, options) => { sent.push({endpoint, payload: options.payload}); return null; };
     line.data('supply', {idinsumo: 12, idlinea: 77, cantidad_pendiente: '1.0000'});
-    await screen.submitWarehouse();
+    await supplyScreen.submitWarehouse();
     check(sent.length === 2 && notices.length === 1, 'Devolución bloquea cantidad mayor al pendiente');
     line.data('quantityInput').val('1');
-    await screen.submitWarehouse();
+    await supplyScreen.submitWarehouse();
     check(sent[2].payload.lineas[0].idlinea_origen === 77 && !('idtecnico' in sent[2].payload), 'Devolución vinculada a la línea original');
+    check(supplyScreen.canRead(), 'D85 Almacén r permite listar');
+    const requestsD85 = [];
+    $('#inv-supply-mode').val('adicional');
+    $('#inv-supply-folio').val(order.folio);
+    utils.request = async endpoint => { requestsD85.push(endpoint); return {items: [order], next_cursor: null}; };
+    await supplyScreen.loadList();
+    check(requestsD85[0].includes('modo=adicional') && requestsD85[0].includes('folio=OT-2026-000042'), 'D85 filtros de bandeja via endpoint');
+    check($('#inv-supply-orders').childrenList.length === 1, 'D85 renderiza OT en bandeja');
+    permissions.delete('2:r');
+    const countD85 = requestsD85.length;
+    await supplyScreen.loadList();
+    check(requestsD85.length === countD85, 'D85 sin r no consulta bandeja');
+    permissions.add('2:r');
+    permissions.delete('2:w');
+    utils.request = async () => ({order: {...order, estatus: 'cancelada'}, items: [{idinsumo: 12, descripcion: 'Pintura', unidad: 'L',
+        cantidad_estimada: '2', cantidad_entregada: '2', cantidad_devuelta: '0', cantidad_real: '2', cantidad_pendiente: '0',
+        cantidad_maxima: '0.2', variacion_pct: '10', estado: 2}]});
+    await supplyScreen.selectOrder(42);
+    check($('#inv-supply-detail-rows').childrenList.length === 1 && $('#inv-supply-issue').hasClass('d-none') && $('#inv-supply-return').hasClass('d-none'), 'D85 lector de Almacén ve detalle sin acciones');
+    permissions.add('2:w');
+    await supplyScreen.selectOrder(42);
+    check($('#inv-supply-issue').hasClass('d-none') && !$('#inv-supply-return').hasClass('d-none'), 'D85 cancelada permite devolver y no surtir');
+    supplyScreen.data = {...order};
+    supplyScreen.warehouseDraft = {type: 'salida_ot', uuid: 'fixture', loading: false, submitting: false};
+    $('#ot-almacen-id').val('1');
+    $('#ot-almacen-tecnico').val('8');
+    line.data('supply', {idinsumo: 12, cantidad_pendiente: '1', cantidad_maxima: '1.1'});
+    line.data('quantityInput').val('1.05');
+    $('#ot-almacen-comentario').val('');
+    const beforeD85 = notices.length;
+    utils.request = async (endpoint, options) => { sent.push({endpoint, payload: options.payload}); return null; };
+    await supplyScreen.submitWarehouse();
+    check(notices.length === beforeD85 + 1, 'D85 exceso sin comentario se bloquea en interfaz');
+    $('#ot-almacen-comentario').val('Consumo adicional');
+    await supplyScreen.submitWarehouse();
+    check(sent.at(-1).payload.motivo_texto === 'Consumo adicional', 'D85 envía comentario de exceso en el vale');
+    line.data('quantityInput').val('1.2');
+    const sentBeforeLimit = sent.length;
+    await supplyScreen.submitWarehouse();
+    check(sent.length === sentBeforeLimit, 'D85 interfaz bloquea exceso sobre tolerancia');
     const searches = [];
+    screen.id = 42;
     utils.request = async (endpoint, options) => {
         searches.push({endpoint, options});
         return [{idinsumo: 12, descripcion: 'Pintura', clave: 'P01', unidad: 'L'}];

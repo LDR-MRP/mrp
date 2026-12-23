@@ -16,10 +16,6 @@
 </fieldset></form>
 <section id="ot-almacen" class="d-none mt-3" aria-labelledby="ot-almacen-titulo">
     <h6 id="ot-almacen-titulo">Materiales de almacén</h6>
-    <div class="d-flex flex-wrap gap-2 mb-3">
-        <button type="button" id="ot-almacen-salida" class="btn srv-btn srv-btn-primario d-none">Registrar salida</button>
-        <button type="button" id="ot-almacen-devolucion" class="btn srv-btn d-none">Registrar devolución</button>
-    </div>
     <div class="table-responsive srv-tabla-marco"><table class="table srv-tabla srv-consumo-tabla" aria-labelledby="ot-almacen-titulo">
         <colgroup><col></colgroup>
         <colgroup><col span="3" class="srv-consumo-numero"></colgroup>
@@ -34,4 +30,5 @@
         <tbody id="ot-almacen-consumo"></tbody>
         <tfoot id="ot-almacen-totales" class="d-none"></tfoot>
     </table></div>
+    <p id="ot-almacen-nota" class="srv-tenue mt-2 mb-0"></p>
 </section>

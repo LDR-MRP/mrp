@@ -9,12 +9,12 @@
         </ol></nav>
     </div>
     <ul class="nav srv-tabs mb-3" role="tablist" id="inv-tabs" data-planta-alcance="<?= isset($data['plant_scope']['plantaid']) ? (int)$data['plant_scope']['plantaid'] : ''; ?>">
-        <?php foreach (['existencias' => 'Existencias', 'vales' => 'Vales', 'kardex' => 'Kárdex', 'configuracion' => 'Configuración'] as $tab => $label): ?>
+        <?php foreach (['existencias' => 'Existencias', 'vales' => 'Vales', 'por_surtir' => 'Por surtir', 'kardex' => 'Kárdex', 'configuracion' => 'Configuración'] as $tab => $label): ?>
         <li class="nav-item" role="presentation"><button class="nav-link<?= $tab === 'existencias' ? ' active' : ''; ?>" id="inv-tab-<?= $tab; ?>" data-bs-toggle="tab" data-bs-target="#inv-<?= $tab; ?>" type="button" role="tab" aria-controls="inv-<?= $tab; ?>" aria-selected="<?= $tab === 'existencias' ? 'true' : 'false'; ?>"><?= $label; ?></button></li>
         <?php endforeach; ?>
     </ul>
     <div class="tab-content">
-        <?php foreach (['existencias', 'vales', 'kardex', 'configuracion'] as $tab): ?>
+        <?php foreach (['existencias', 'vales', 'por_surtir', 'kardex', 'configuracion'] as $tab): ?>
         <div class="tab-pane<?= $tab === 'existencias' ? ' show active' : ''; ?>" id="inv-<?= $tab; ?>" role="tabpanel" aria-labelledby="inv-tab-<?= $tab; ?>">
             <?php require __DIR__ . '/partials/' . $tab . '.php'; ?>
         </div>
@@ -29,4 +29,5 @@
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/existencias.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/vales.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/kardex.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/inventario/por_surtir.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>
