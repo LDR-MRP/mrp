@@ -1401,6 +1401,11 @@ public function selectBitacoraPedido(int $idpedido): array
                 pv.fecha_asignacion,
                 ns.numero_serie,
                 ns.estado AS estado_vin,
+                ns.estatus_comercial,
+                ns.numero_motor,
+                ns.vin_origen,
+                COALESCE(color.nombre, 'Sin color') AS color,
+                COALESCE(logi.nombre, 'Sin estado logístico') AS estado_logistico,
                 COALESCE(a.descripcion, '') AS almacen,
                 COALESCE(pl.nombre_planta, '') AS planta,
                 COALESCE(f.factura, '') AS factura,
@@ -1409,6 +1414,8 @@ public function selectBitacoraPedido(int $idpedido): array
             FROM ped_pedidos_vins pv
             INNER JOIN wms_numeros_series ns ON ns.id_numeros_serie = pv.id_numeros_serie
             LEFT JOIN wms_almacenes a ON a.idalmacen = ns.almacenid
+            LEFT JOIN wms_colores_unidad color ON color.idcolor = ns.idcolor
+            LEFT JOIN wms_estatus_logisticos logi ON logi.idestatus_logistico = ns.estatus_logistico
             LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
             LEFT JOIN wms_vin_facturacion f ON f.id_numeros_serie = ns.id_numeros_serie AND f.estatus IN (1, 2)
             LEFT JOIN vta_cobranza_unidades c ON c.id_numeros_serie = ns.id_numeros_serie
@@ -1424,84 +1431,55 @@ public function selectBitacoraPedido(int $idpedido): array
         ];
     }
 
+    /** Lista completa del inventario del modelo, incluidos VIN no asignables. */
     public function getVinsDisponiblesParaPedido(int $idpedidoDetalle, string $busqueda = ''): array
     {
-        if ($idpedidoDetalle <= 0) {
-            return [];
+        if ($idpedidoDetalle <= 0) return [];
+        $det = $this->select("SELECT u.inventarioid FROM ped_pedidos_detalle d
+            INNER JOIN web_unidades u ON u.idunidad = d.idunidad
+            WHERE d.idpedido_detalle = ? AND d.estado = 2 LIMIT 1", [$idpedidoDetalle]);
+        $inventarioid = (int)($det['inventarioid'] ?? 0);
+        if ($inventarioid <= 0) return [];
+
+        $params = [$inventarioid];
+        $where = '';
+        $busqueda = trim($busqueda);
+        if ($busqueda !== '') {
+            $where = " AND (ns.numero_serie LIKE ? OR ns.numero_motor LIKE ? OR
+                     ns.vin_origen LIKE ? OR a.descripcion LIKE ? OR col.nombre LIKE ?)";
+            $like = '%' . $busqueda . '%';
+            array_push($params, $like, $like, $like, $like, $like);
         }
-
-        $det = $this->select("
-            SELECT d.idpedido_detalle, d.idpedido, COALESCE(u.inventarioid, 0) AS inventarioid
-            FROM ped_pedidos_detalle d
-            LEFT JOIN web_unidades u ON u.idunidad = d.idunidad
-            WHERE d.idpedido_detalle = ? AND d.estado = 2
-            LIMIT 1
-        ", [$idpedidoDetalle]);
-
-        if (!$det) {
-            return [];
-        }
-
-        $invId = (int)($det['inventarioid'] ?? 0);
-        $params = [];
-        $whereInv = '';
-        if ($invId > 0) {
-            $whereInv = " AND ns.inventarioid = ? ";
-            $params[] = $invId;
-        }
-        $whereSearch = '';
-        $busq = trim($busqueda);
-        if ($busq !== '') {
-            $whereSearch = " AND (ns.numero_serie LIKE ? OR ns.numero_motor LIKE ? OR a.descripcion LIKE ?) ";
-            $like = '%' . $busq . '%';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-        }
-
-        $sql = "
-            SELECT
-                ns.id_numeros_serie,
-                ns.numero_serie,
-                ns.estado AS estado_vin,
-                ns.inventarioid,
-                i.cve_articulo,
-                i.descripcion AS modelo_wms,
-                a.idalmacen,
-                a.cve_almacen,
-                a.descripcion AS almacen,
-                COALESCE(pl.nombre_planta, '') AS planta,
-                COALESCE(ns.numero_motor, '') AS numero_motor,
-                COALESCE(f.factura, '') AS factura,
-                COALESCE(f.distribuidor, '') AS distribuidor,
-                c.estatus_pago
-            FROM wms_numeros_series ns
-            INNER JOIN wms_almacenes a ON a.idalmacen = ns.almacenid
-            INNER JOIN wms_inventario i ON i.idinventario = ns.inventarioid
-            LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
-            LEFT JOIN wms_vin_facturacion f ON f.id_numeros_serie = ns.id_numeros_serie AND f.estatus IN (1, 2)
-            LEFT JOIN vta_cobranza_unidades c ON c.id_numeros_serie = ns.id_numeros_serie
-                AND (c.idfacturacion = f.idfacturacion OR f.idfacturacion IS NULL)
-            WHERE (ns.estado IN ('1', '2') OR COALESCE(f.estatus, 0) = 1)
-              AND a.estado = 2
-              AND a.pt = 1
-              {$whereInv}
-              {$whereSearch}
-              AND NOT EXISTS (
-                  SELECT 1 FROM ped_pedidos_vins pv
-                  WHERE pv.id_numeros_serie = ns.id_numeros_serie
-                    AND pv.estatus = 'ACTIVA'
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM ped_backorder_asignaciones ba
-                  WHERE ba.id_numeros_serie = ns.id_numeros_serie
-                    AND ba.estatus = 'ACTIVA'
-              )
-            ORDER BY (f.idfacturacion IS NOT NULL) DESC, ns.estado ASC, ns.fecha DESC, ns.id_numeros_serie DESC
-            LIMIT 250
-        ";
-
-        return $this->select_all($sql, $params) ?: [];
+        return $this->select_all("SELECT
+            ns.id_numeros_serie, ns.numero_serie, ns.numero_motor, ns.vin_origen,
+            ns.inventarioid, ns.estado AS estado_vin, ns.estatus_comercial,
+            ns.estatus_logistico, ns.almacenid, ns.idcolor,
+            COALESCE(col.nombre, 'Sin color') AS color,
+            COALESCE(logi.nombre, 'Sin estado logístico') AS estado_logistico,
+            a.cve_almacen, a.descripcion AS almacen,
+            COALESCE(pl.nombre_planta, '') AS planta,
+            i.cve_articulo, i.descripcion AS modelo_wms,
+            CASE ns.estatus_comercial
+              WHEN 1 THEN 'Disponible' WHEN 2 THEN 'Facturado'
+              WHEN 3 THEN 'Reservado' WHEN 4 THEN 'Asignado'
+              WHEN 5 THEN 'Orden de venta generada' WHEN 6 THEN 'Bloqueado'
+              ELSE 'Desconocido' END AS estado_comercial,
+            CASE
+              WHEN ns.estatus_comercial <> 1 THEN 'ESTADO_COMERCIAL'
+              WHEN ns.numero_motor IS NULL OR TRIM(ns.numero_motor) = '' THEN 'SIN_MOTOR'
+              WHEN ns.idcolor IS NULL OR col.idcolor IS NULL THEN 'SIN_COLOR'
+              WHEN EXISTS (SELECT 1 FROM ped_pedidos_vins pv WHERE pv.id_numeros_serie = ns.id_numeros_serie AND pv.estatus = 'ACTIVA') THEN 'ASIGNADO_PEDIDO'
+              WHEN EXISTS (SELECT 1 FROM ped_backorder_asignaciones ba WHERE ba.id_numeros_serie = ns.id_numeros_serie AND ba.estatus = 'ACTIVA') THEN 'ASIGNADO_BACKORDER'
+              ELSE 'ASIGNABLE' END AS motivo_disponibilidad
+          FROM wms_numeros_series ns
+          LEFT JOIN wms_almacenes a ON a.idalmacen = ns.almacenid
+          LEFT JOIN mrp_planta pl ON pl.idplanta = a.plantaid
+          LEFT JOIN wms_inventario i ON i.idinventario = ns.inventarioid
+          LEFT JOIN wms_colores_unidad col ON col.idcolor = ns.idcolor
+          LEFT JOIN wms_estatus_logisticos logi ON logi.idestatus_logistico = ns.estatus_logistico
+          WHERE ns.inventarioid = ? {$where}
+          ORDER BY CASE WHEN ns.estatus_comercial = 1 THEN 0 ELSE 1 END,
+                   ns.numero_serie", $params) ?: [];
     }
 
     public function asignarVinPedido(int $idpedido, int $idpedidoDetalle, int $idNumerosSerie, int $idUsuario): array
@@ -1546,19 +1524,26 @@ public function selectBitacoraPedido(int $idpedido): array
             }
 
             $vin = $this->select("
-                SELECT ns.id_numeros_serie, ns.numero_serie, ns.inventarioid, ns.estado,
-                       a.pt, a.estado AS alm_estado
+                SELECT ns.id_numeros_serie, ns.numero_serie, ns.inventarioid,
+                       ns.estado, ns.estatus_comercial, ns.numero_motor, ns.idcolor,
+                       col.idcolor AS color_valido
                 FROM wms_numeros_series ns
-                INNER JOIN wms_almacenes a ON a.idalmacen = ns.almacenid
+                LEFT JOIN wms_colores_unidad col ON col.idcolor = ns.idcolor
                 WHERE ns.id_numeros_serie = ?
                 FOR UPDATE
             ", [$idNumerosSerie]);
 
-            if (!$vin || !in_array((string)$vin['estado'], ['1', '2', '3'], true)) {
-                throw new Exception('El VIN seleccionado no existe o está inactivo.');
+            if (!$vin) {
+                throw new Exception('El VIN seleccionado no existe.');
             }
-            if ((int)$vin['alm_estado'] !== 2 || (int)$vin['pt'] !== 1) {
-                throw new Exception("El VIN {$vin['numero_serie']} no pertenece a un almacén de Producto Terminado (pt = 1).");
+            if ((int)$vin['estatus_comercial'] !== 1) {
+                throw new Exception("El VIN {$vin['numero_serie']} no está disponible comercialmente.");
+            }
+            if (trim((string)($vin['numero_motor'] ?? '')) === '') {
+                throw new Exception('El VIN no puede asignarse porque no tiene número de motor.');
+            }
+            if (empty($vin['idcolor']) || empty($vin['color_valido'])) {
+                throw new Exception('El VIN no puede asignarse porque no tiene un color válido.');
             }
             $invEsperado = (int)($det['inventarioid'] ?? 0);
             if ($invEsperado > 0 && (int)$vin['inventarioid'] !== $invEsperado) {
@@ -1576,16 +1561,22 @@ public function selectBitacoraPedido(int $idpedido): array
                 throw new Exception("El VIN {$vin['numero_serie']} ya se encuentra asignado al pedido {$yaPed['folio_pedido']}.");
             }
 
+            $yaBackorder = $this->select("SELECT idasignacion FROM ped_backorder_asignaciones
+                WHERE id_numeros_serie = ? AND estatus = 'ACTIVA' LIMIT 1", [$idNumerosSerie]);
+            if ($yaBackorder) {
+                throw new Exception('El VIN ya tiene una asignación activa en Backorders.');
+            }
+
             $boRow = $this->select("
                 SELECT idbackorder FROM ped_backorder WHERE idpedido_detalle = ? LIMIT 1 FOR UPDATE
             ", [$idpedidoDetalle]);
             $idBackorder = !empty($boRow['idbackorder']) ? (int)$boRow['idbackorder'] : null;
 
-            $idAsig = (int)$this->insert("
-                INSERT INTO ped_pedidos_vins
-                    (idpedido, idpedido_detalle, idbackorder, id_numeros_serie, estatus, asignado_por)
-                VALUES (?, ?, ?, ?, 'ACTIVA', ?)
-            ", [$idpedido, $idpedidoDetalle, $idBackorder, $idNumerosSerie, $idUsuario]);
+            $db->prepare("INSERT INTO ped_pedidos_vins
+                (idpedido, idpedido_detalle, idbackorder, id_numeros_serie, estatus, asignado_por)
+                VALUES (?, ?, ?, ?, 'ACTIVA', ?)")
+                ->execute([$idpedido, $idpedidoDetalle, $idBackorder, $idNumerosSerie, $idUsuario]);
+            $idAsig = (int)$db->lastInsertId();
 
             if ($idBackorder) {
                 $yaBo = $this->select("
@@ -1600,6 +1591,11 @@ public function selectBitacoraPedido(int $idpedido): array
                 }
                 $this->recalcularBackorderPorId($db, $idBackorder);
             }
+
+            $db->prepare("UPDATE wms_numeros_series SET estatus_comercial = 4,
+                asoc_usuario_modifica = ?, asoc_fecha_modifica = NOW()
+                WHERE id_numeros_serie = ? AND estatus_comercial = 1")
+                ->execute([$idUsuario, $idNumerosSerie]);
 
             // Enlazar también en wms_vin_facturacion y lgs_unidades si existen registros para este VIN
             $db->prepare("
@@ -1622,15 +1618,9 @@ public function selectBitacoraPedido(int $idpedido): array
                 $idUsuario
             );
 
-            $this->insertBitacoraEvento([
-                'idpedido'          => $idpedido,
-                'tipo_evento'       => 'ASIGNACION_VIN',
-                'descripcion'       => "VIN {$vin['numero_serie']} asignado a la partida #{$idpedidoDetalle}.",
-                'estatus_anterior'  => $det['estatus_pedido'],
-                'estatus_nuevo'     => $det['estatus_pedido'],
-                'usuario_registro'  => $idUsuario,
-                'origen'            => 'ADMIN',
-            ]);
+            $this->registrarBitacoraVin($db, $idpedido, 'ASIGNACION_VIN',
+                "VIN {$vin['numero_serie']} asignado a la partida #{$idpedidoDetalle}.",
+                'DISPONIBLE', 'ASIGNADO', $idUsuario);
 
             $db->commit();
 
@@ -1667,6 +1657,12 @@ public function selectBitacoraPedido(int $idpedido): array
 
             if (!$asig || strtoupper((string)$asig['estatus']) !== 'ACTIVA') {
                 throw new Exception('La asignación de VIN no existe o ya fue liberada.');
+            }
+
+            $vinBloqueado = $this->select("SELECT estatus_comercial FROM wms_numeros_series
+                WHERE id_numeros_serie = ? FOR UPDATE", [(int)$asig['id_numeros_serie']]);
+            if ((int)($vinBloqueado['estatus_comercial'] ?? 0) !== 4) {
+                throw new Exception('Solo se pueden liberar VIN en estado comercial Asignado. Revise órdenes de venta y facturación.');
             }
 
             // Verificar que el VIN no esté comprometido en un envío oficial EN- activo
@@ -1720,15 +1716,14 @@ public function selectBitacoraPedido(int $idpedido): array
                   AND id_pedido = ?
             ")->execute([$idUsuario, (int)$asig['id_numeros_serie'], (string)$asig['numero_serie'], (int)$asig['idpedido']]);
 
-            $this->insertBitacoraEvento([
-                'idpedido'          => (int)$asig['idpedido'],
-                'tipo_evento'       => 'LIBERACION_VIN',
-                'descripcion'       => "VIN {$asig['numero_serie']} liberado de la partida #{$asig['idpedido_detalle']}. Motivo: {$motivoFinal}",
-                'estatus_anterior'  => $asig['estatus_pedido'],
-                'estatus_nuevo'     => $asig['estatus_pedido'],
-                'usuario_registro'  => $idUsuario,
-                'origen'            => 'ADMIN',
-            ]);
+            $db->prepare("UPDATE wms_numeros_series SET estatus_comercial = 1,
+                asoc_usuario_modifica = ?, asoc_fecha_modifica = NOW()
+                WHERE id_numeros_serie = ? AND estatus_comercial = 4")
+                ->execute([$idUsuario, (int)$asig['id_numeros_serie']]);
+
+            $this->registrarBitacoraVin($db, (int)$asig['idpedido'], 'LIBERACION_VIN',
+                "VIN {$asig['numero_serie']} liberado de la partida #{$asig['idpedido_detalle']}. Motivo: {$motivoFinal}",
+                'ASIGNADO', 'DISPONIBLE', $idUsuario);
 
             $db->commit();
 
@@ -1742,6 +1737,145 @@ public function selectBitacoraPedido(int $idpedido): array
             }
             throw $e;
         }
+    }
+
+    /** Sustituye un VIN por otro de forma atómica y auditable. */
+    public function cambiarVinPedido(int $idAsignacion, int $idNuevoVin, int $idUsuario, string $motivo): array
+    {
+        if ($idAsignacion <= 0 || $idNuevoVin <= 0 || $idUsuario <= 0 || trim($motivo) === '') {
+            throw new Exception('Selecciona el nuevo VIN e indica un motivo del cambio.');
+        }
+        $db = $this->getConexion();
+        $db->beginTransaction();
+        try {
+            $asig = $this->select("SELECT pv.*, p.folio_pedido, p.idcliente,
+                    p.estatus AS estatus_pedido, d.idunidad, d.idsucursal_entrega,
+                    d.direccion_entrega, u.inventarioid,
+                    old.numero_serie AS vin_anterior,
+                    COALESCE(s.nombre_sucursal, d.direccion_entrega, '') AS destino_txt
+                FROM ped_pedidos_vins pv
+                INNER JOIN ped_pedidos p ON p.idpedido = pv.idpedido
+                INNER JOIN ped_pedidos_detalle d ON d.idpedido_detalle = pv.idpedido_detalle
+                INNER JOIN web_unidades u ON u.idunidad = d.idunidad
+                INNER JOIN wms_numeros_series old ON old.id_numeros_serie = pv.id_numeros_serie
+                LEFT JOIN cli_clientes_sucursales s ON s.idsucursal = d.idsucursal_entrega
+                WHERE pv.id = ? FOR UPDATE", [$idAsignacion]);
+            if (!$asig || $asig['estatus'] !== 'ACTIVA') {
+                throw new Exception('La asignación original ya no está activa.');
+            }
+            if (in_array(strtoupper((string)$asig['estatus_pedido']), ['CANCELADO','RECHAZADO'], true)) {
+                throw new Exception('No se puede modificar un pedido cancelado o rechazado.');
+            }
+            $idAnterior = (int)$asig['id_numeros_serie'];
+            if ($idAnterior === $idNuevoVin) {
+                throw new Exception('Selecciona un VIN diferente al actual.');
+            }
+            // Bloqueo determinista de ambos VIN para evitar carreras entre pedidos.
+            $ids = [$idAnterior, $idNuevoVin]; sort($ids, SORT_NUMERIC);
+            $bloq = $db->prepare('SELECT id_numeros_serie, numero_serie, inventarioid,
+                numero_motor, idcolor, estatus_comercial FROM wms_numeros_series
+                WHERE id_numeros_serie IN (?, ?) ORDER BY id_numeros_serie FOR UPDATE');
+            $bloq->execute($ids);
+            $vins = [];
+            foreach ($bloq->fetchAll(PDO::FETCH_ASSOC) as $v) $vins[(int)$v['id_numeros_serie']] = $v;
+            $anterior = $vins[$idAnterior] ?? null;
+            $nuevo = $vins[$idNuevoVin] ?? null;
+            if (!$anterior || (int)$anterior['estatus_comercial'] !== 4) {
+                throw new Exception('El VIN actual ya no está asignado o cambió de estado.');
+            }
+            if (!$nuevo || (int)$nuevo['estatus_comercial'] !== 1) {
+                throw new Exception('El VIN nuevo no está disponible comercialmente.');
+            }
+            if ((int)$nuevo['inventarioid'] !== (int)$asig['inventarioid']) {
+                throw new Exception('El VIN nuevo no corresponde al modelo del pedido.');
+            }
+            if (trim((string)($nuevo['numero_motor'] ?? '')) === '' || empty($nuevo['idcolor'])) {
+                throw new Exception('El nuevo VIN requiere número de motor y color.');
+            }
+            $color = $this->select('SELECT idcolor FROM wms_colores_unidad WHERE idcolor = ?', [(int)$nuevo['idcolor']]);
+            if (!$color) throw new Exception('El color del nuevo VIN no existe en WMS.');
+            $ocupado = $this->select("SELECT id FROM ped_pedidos_vins
+                WHERE id_numeros_serie = ? AND estatus = 'ACTIVA' LIMIT 1", [$idNuevoVin]);
+            if ($ocupado) throw new Exception('El VIN nuevo ya está asignado a un pedido.');
+            $ocupadoBo = $this->select("SELECT idasignacion FROM ped_backorder_asignaciones
+                WHERE id_numeros_serie = ? AND estatus = 'ACTIVA' LIMIT 1", [$idNuevoVin]);
+            if ($ocupadoBo) throw new Exception('El VIN nuevo ya está asignado a un Backorder.');
+            $envio = $this->select("SELECT e.folio FROM lgs_envios_vins ev
+                INNER JOIN lgs_envios e ON e.id_envio = ev.id_envio
+                INNER JOIN lgs_unidades_envios ue ON ue.id_unidad = ev.id_unidad
+                WHERE e.deleted_at IS NULL AND COALESCE(e.es_preenvio, 0) = 0
+                  AND e.id_estado NOT IN (0,8)
+                  AND (ev.id_numeros_serie = ? OR UPPER(TRIM(ue.vin)) = UPPER(TRIM(?)))
+                LIMIT 1", [$idAnterior, (string)$asig['vin_anterior']]);
+            if ($envio) throw new Exception('No se puede cambiar un VIN vinculado al envío oficial ' . $envio['folio']);
+
+            // Historial: liberar la asignación anterior e insertar una nueva; no sobrescribir el VIN histórico.
+            $db->prepare("UPDATE ped_pedidos_vins SET estatus = 'LIBERADA', liberado_por = ?,
+                fecha_liberacion = NOW(), motivo_liberacion = ? WHERE id = ? AND estatus = 'ACTIVA'")
+                ->execute([$idUsuario, 'Sustituido por ' . $nuevo['numero_serie'] . ': ' . trim($motivo), $idAsignacion]);
+            if (!empty($asig['idbackorder'])) {
+                $db->prepare("UPDATE ped_backorder_asignaciones SET estatus = 'LIBERADA', liberado_por = ?,
+                    fecha_liberacion = NOW(), motivo_liberacion = ?
+                    WHERE idbackorder = ? AND id_numeros_serie = ? AND estatus = 'ACTIVA'")
+                    ->execute([$idUsuario, trim($motivo), (int)$asig['idbackorder'], $idAnterior]);
+            }
+            $db->prepare("INSERT INTO ped_pedidos_vins
+                (idpedido, idpedido_detalle, idbackorder, id_numeros_serie, estatus, asignado_por)
+                VALUES (?, ?, ?, ?, 'ACTIVA', ?)")->execute([
+                (int)$asig['idpedido'], (int)$asig['idpedido_detalle'],
+                !empty($asig['idbackorder']) ? (int)$asig['idbackorder'] : null,
+                $idNuevoVin, $idUsuario
+            ]);
+            $nuevoId = (int)$db->lastInsertId();
+            if (!empty($asig['idbackorder'])) {
+                $db->prepare("INSERT INTO ped_backorder_asignaciones
+                    (idbackorder, id_numeros_serie, estatus, asignado_por)
+                    VALUES (?, ?, 'ACTIVA', ?)")
+                    ->execute([(int)$asig['idbackorder'], $idNuevoVin, $idUsuario]);
+                $this->recalcularBackorderPorId($db, (int)$asig['idbackorder']);
+            }
+            $db->prepare('UPDATE wms_numeros_series SET estatus_comercial = 1,
+                asoc_usuario_modifica = ?, asoc_fecha_modifica = NOW() WHERE id_numeros_serie = ?')
+                ->execute([$idUsuario, $idAnterior]);
+            $db->prepare('UPDATE wms_numeros_series SET estatus_comercial = 4,
+                asoc_usuario_modifica = ?, asoc_fecha_modifica = NOW() WHERE id_numeros_serie = ?')
+                ->execute([$idUsuario, $idNuevoVin]);
+            $db->prepare("UPDATE wms_vin_facturacion SET id_pedido = NULL,
+                id_pedido_detalle = NULL WHERE id_numeros_serie = ? AND id_pedido = ? AND estatus IN (1,2)")
+                ->execute([$idAnterior, (int)$asig['idpedido']]);
+            $db->prepare("UPDATE wms_vin_facturacion SET id_pedido = COALESCE(id_pedido, ?),
+                id_pedido_detalle = COALESCE(id_pedido_detalle, ?),
+                id_cliente = COALESCE(id_cliente, ?) WHERE id_numeros_serie = ? AND estatus IN (1,2)")
+                ->execute([(int)$asig['idpedido'], (int)$asig['idpedido_detalle'], (int)$asig['idcliente'], $idNuevoVin]);
+            $db->prepare("UPDATE lgs_unidades SET id_pedido = NULL, folio_pedido = NULL,
+                destino_pedido = NULL, updated_by = ? WHERE id_numeros_serie = ? AND id_pedido = ?")
+                ->execute([$idUsuario, $idAnterior, (int)$asig['idpedido']]);
+            $this->sincronizarLgsUnidadDesdePedido($db, $idNuevoVin, (string)$nuevo['numero_serie'],
+                (int)$asig['idpedido'], (string)$asig['folio_pedido'], (int)$asig['idcliente'],
+                !empty($asig['idsucursal_entrega']) ? (int)$asig['idsucursal_entrega'] : null,
+                (string)$asig['destino_txt'], $idUsuario);
+            $this->registrarBitacoraVin($db, (int)$asig['idpedido'], 'CAMBIO_VIN',
+                'VIN ' . $asig['vin_anterior'] . ' sustituido por ' . $nuevo['numero_serie'] .
+                    ' en partida #' . $asig['idpedido_detalle'] . '. Motivo: ' . trim($motivo),
+                'VIN ' . $asig['vin_anterior'], 'VIN ' . $nuevo['numero_serie'], $idUsuario);
+
+            $db->commit();
+            return ['id_asignacion' => $nuevoId, 'numero_serie' => $nuevo['numero_serie']];
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** Bitácora en la misma transacción PDO; origen es INT nullable en este esquema. */
+    private function registrarBitacoraVin(PDO $db, int $idPedido, string $tipo,
+        string $descripcion, string $antes, string $despues, int $usuario): void
+    {
+        $db->prepare("INSERT INTO ped_bitacora_eventos
+            (idpedido, tipo_evento, descripcion, estatus_anterior, estatus_nuevo,
+             usuario_registro, origen, fecha_creacion, fecha_actualizacion)
+            VALUES (?, ?, ?, ?, ?, ?, NULL, NOW(), NOW())")
+            ->execute([$idPedido, $tipo, $descripcion, $antes, $despues, $usuario]);
     }
 
     private function recalcularBackorderPorId(PDO $db, int $idBackorder): void
