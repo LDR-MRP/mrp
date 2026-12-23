@@ -57,6 +57,10 @@ Acciones sin cambio de estatus (validan estatus actual; si no aplica: 409):
 | Corregir un tramo | Cualquiera excepto `finalizada` y `cancelada` | `SRV_AGENDA` u |
 | Subir evidencias | Cualquiera excepto `finalizada` y `cancelada` | w |
 | Consultar | Todos | r |
+| Por surtir (vista inicial) | `autorizada`, `en_proceso` con pendiente | `SRV_ALMACEN` r |
+| Por surtir (filtro adicional por autorizar) | `adicional_por_autorizar`, pendiente del alcance ya autorizado | `SRV_ALMACEN` r |
+| Registrar salida OT desde Almacén | `autorizada`, `en_proceso`, `adicional_por_autorizar` | `SRV_ALMACEN` w |
+| Por devolver / registrar devolución OT | `autorizada`, `en_proceso`, `adicional_por_autorizar`, `en_calidad`, `liberada`, `cancelada` con salida pendiente de devolver | `SRV_ALMACEN` r / w |
 
 - En por_autorizar, la asignación técnica recalcula el estimado de actividad y OT. Autorizar conserva ese importe; la asignación posterior congela tarifa sin modificar el estimado.
 - Cancelar o no autorizar libera todas las programaciones vigentes. Al reemplazar el alcance se liberan las reservas anteriores, con historial y auditoría.
@@ -86,3 +90,5 @@ Mientras no se definan los roles, **las acciones se autorizan con los permisos d
 5. `acciones_permitidas` del detalle = acciones cuyo "Desde" incluye el estatus actual y que el usuario tiene permiso de ejecutar.
 
 D84: `POST /{id}/start` queda retirado del flujo del coordinador (409). La asignación se consulta en Ejecución y se gestiona en Alcance o Agenda. Una actividad ajena devuelve 404 y un inicio duplicado 409. Antes de autorizar, intentar iniciar una actividad propia devuelve 409 «La OT aún no está autorizada».
+
+D85: surtir y devolver requieren OT no histórica y alcance D81. Un adicional pendiente no modifica el saldo autorizado. Los vales no cambian el estatus de la OT (D84); la tabla de Ejecución es de consulta. Al finalizar no se admiten nuevos movimientos de OT.

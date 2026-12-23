@@ -88,6 +88,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D82 | Proveedores internos y externos del maestro MRP mediante un modelo propio de solo lectura, con onboarding aprobado, estatus operativo activo, sin baja lógica y asignados a la planta de la OT o almacén. Se retiran los catálogos propios de proveedores y tipos. Búsqueda de 2 a 100 caracteres, máximo 20 resultados y 10 frecuentes elegibles usados en actividades vigentes (`estado != 0`) o vales de la planta. El detalle muestra el contacto vigente (`deleted_at IS NULL`) de menor `id_contacto` y el domicilio principal vigente (`es_principal = 1`, `deleted_at IS NULL`) de menor `id_direccion`. Si falta alguno, devuelve nulo. El alcance original admite proveedor pendiente solo en inspeccionada; envío y autorización exigen proveedor elegible y cotización. Sin proveedor se rechaza la carga de cotización o factura (422). El adicional exige proveedor elegible al solicitar, y cotización y elegibilidad al autorizar. Se congelan razón social y RFC al autorizar; las actividades autorizadas pueden continuar si el proveedor pierde elegibilidad. La sustitución posterior se realiza mediante adicional o reproceso existente. Los vales de compra y devolución guardan ID MRP y razón social congelada. Las consultas requieren permisos y alcance propios de Servicios. Variante A: srv_008 y srv_010 actualizados para instalación limpia; reconstrucción exclusivamente local previa al despliegue. |
 | D83 | Alcance y adicionales calculan mano de obra del técnico en el servidor mediante D60. El importe externo se registra junto al archivo de cotización, mayor que cero, en costo_estimado de la actividad y se conserva al versionar con la misma cotización. Materiales de almacén se calculan con promedio de planta al guardar; sin existencias el costo es cero con aviso visual. Los costos automáticos enviados por el cliente devuelven 422. Materiales históricos conservan D77. |
 | D84 | La OT autorizada pasa a en proceso con el primer inicio efectivo de una actividad técnica en Bandeja o externa en Ejecución. La transición y el inicio comparten el bloqueo y transacción de OT, con historial y auditoría únicos. Se conserva la asignación de Alcance/Agenda y la tarifa D60; en el primer arranque se completa la tarifa faltante de técnicos históricos sin alterar el estimado autorizado (409 sin tarifa vigente). |
+| D85 | El alcance autorizado es la solicitud de materiales. Almacén opera salidas y devoluciones desde Por surtir (vista de OT autorizadas/en_proceso, vista de adicional por autorizar con alcance ya aprobado y Por devolver conforme a D74). Pendiente por OT e insumo = estimado autorizado − entregado + devuelto. El máximo acumulado es estimado × (1 + variación/100); usa porcentaje del insumo, subsidiariamente parámetro global SRV_ALMACEN_VARIACION_PCT, cero si falta ambos. Surtir más del pendiente exige comentario y superar el máximo devuelve 422. Operación con OT bloqueada, permisos D81, UUID y devolución al origen D78. La OT presenta consumo de lectura y enlace a Almacén con permiso de consulta. |
 
 ### MVP4 y D82 — ejecución externa y tarifas
 
@@ -112,14 +113,14 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | Permiso | Operación |
 | --- | --- |
 | `SRV_SERVICIOS r` | Menú Servicios |
-| `SRV_ALMACEN r` | Pantalla y consultas de almacén, catálogos, receptores, vales, existencias, kárdex y salidas por devolver |
+| `SRV_ALMACEN r` | Pantalla y consultas de almacén, catálogos, receptores, vales, existencias, kárdex y bandeja Por surtir/Por devolver |
 | `SRV_ALMACEN w` | Altas de catálogos y conversiones, registro de vales, salidas y devoluciones de OT |
 | `SRV_ALMACEN u` | Edición de catálogos que la admiten, niveles, conversiones, parámetro de variación y reversos permitidos |
 | `SRV_ALMACEN d` | Baja lógica y reactivación de catálogos y conversiones |
 | `SRV_ORDENES r` | Detalle, selector de insumos activos y consulta de consumo de la OT dentro de su alcance |
 | `SRV_ORDENES w/u/d` | Operación, autorización/cierre y cancelación según el flujo vigente |
 
-Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_autorizar`. Las devoluciones también en `en_calidad`, `liberada` y `cancelada`. El almacén es de la planta de la OT y el receptor de una salida es un usuario activo. El backend vuelve a validar estatus, permisos y pendiente al registrar el vale. La consulta de insumos del estimado funciona con `SRV_ORDENES r` sin acceso a almacén (D80).
+Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_autorizar`. Las devoluciones también en `en_calidad`, `liberada` y `cancelada`. El almacén es de la planta de la OT y el receptor de una salida es un usuario activo. El backend vuelve a validar estatus, permisos y saldo autorizado acumulado bajo el bloqueo de OT al registrar el vale (D85). La tolerancia es de insumo o global, no de planta. La consulta de insumos del estimado funciona con `SRV_ORDENES r` sin acceso a almacén (D80).
 
 ### Tablas y habilitación
 
@@ -140,7 +141,7 @@ Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_auto
 | `srv_tra_materiales` (ampliada) | `idinsumo` para el estimado de OT con almacén |
 | `srv_tra_ordenes` (ampliada) | `materiales_historicos`, `consumo_cero_por` y `consumo_cero_fecha` |
 
-`srv_011_modulo_almacen.sql` habilita el módulo 214 `SRV_ALMACEN` y los permisos iniciales del rol local. Las decisiones aplicables son D69–D81 de la tabla anterior. Ver [habilitación](habilitacion.md) para las migraciones y carga inicial, [contrato API](contrato-api.md) para rutas y respuestas, [guion de pruebas](guion-pruebas.md) para aceptación y [guía visual](guia-visual.md) para las pantallas.
+`srv_011_modulo_almacen.sql` habilita el módulo 214 `SRV_ALMACEN` y los permisos iniciales del rol local. Las decisiones de Almacén incluyen D69–D81 y D85 de la tabla anterior. Ver [habilitación](habilitacion.md) para las migraciones y carga inicial, [contrato API](contrato-api.md) para rutas y respuestas, [guion de pruebas](guion-pruebas.md) para aceptación y [guía visual](guia-visual.md) para las pantallas.
 
 ## Reglas de negocio clave para el código
 - No se inician trabajos sin autorización (RN-04): D84 inicia por la primera actividad efectiva desde `autorizada`.

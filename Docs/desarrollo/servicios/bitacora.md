@@ -8,6 +8,12 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-22 23:36 (America/Mexico_City) · A/B · D85 Surtido por Almacén
+- Nuevo GET protegido de pendientes y detalle, agregación por OT/insumo y tope acumulado con porcentaje de insumo o global, cero si falta. Comentario obligatorio al superar pendiente; validación después de bloquear OT, conserva D74/D78/D81 y UUID.
+- Pestaña Por surtir, filtros y modal de salida/devolución con existencia y conversiones. OT de solo lectura con enlace al folio y signo positivo. Contrato, estados, decisiones, guía y guion actualizados.
+- Verificación: 12 suites PHP (2953 comprobaciones/casos), 4 JS (185), E2E MVP4 11 casos más D85 de SQL y movimientos reales, rollback 39 tablas (8647=8647), lint 11 PHP/3 JS y git diff --check correctos. Prueba de espera del bloqueo con dobles.
+- Pendiente prueba visual y concurrencia con dos conexiones reales. Sin migraciones ni commit; Routes/api.php únicamente agrega el GET autorizado.
+
 ## 2026-12-22 22:52 (America/Mexico_City) · A/B · D84 Inicio efectivo de OT
 - Flujo centraliza transición automática e historial/auditoría al primer inicio técnico o externo bajo el bloqueo de OT; conserva asignaciones de Agenda, congela tarifa histórica faltante y revierte si falla la operación. Inicio manual responde 409.
 - Bandeja permite iniciar autorizadas y mantiene 404 ajena/409 duplicada. Ejecución muestra asignaciones de lectura y permite inicio externo desde autorizada. Estados, decisiones, contrato, guía y guion actualizados.
