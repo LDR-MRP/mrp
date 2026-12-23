@@ -137,7 +137,7 @@
                     </td>
                     <td>${vinsHtml}</td>
                     <td class="text-end">
-                        <button type="button" class="btn btn-sm btn-primary" ${completo ? 'disabled' : ''}
+                        <button type="button" class="btn btn-sm btn-primary d-none" ${completo ? 'disabled' : ''}
                             onclick="abrirModalAsignarVinPedido(${p.idpedido_detalle}, '${esc(p.nombre || p.modelo)}')">
                             <i class="ri-add-line me-1"></i> Asignar VIN
                         </button>
