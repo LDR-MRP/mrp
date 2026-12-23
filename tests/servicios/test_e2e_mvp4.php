@@ -66,7 +66,10 @@ final class E2eMvp4PDO extends PDO
         $this->requireOuter();
         $query = trim($query);
         // Las consultas de los modelos acotan sus fixtures; limita también las listas sin LIMIT.
-        if (preg_match('/^SELECT\b/i', $query)) {
+        $readOnlyBalance = preg_match('/^WITH orders_in_scope AS\s*\(/i', $query)
+            && !str_contains($query, ';')
+            && !preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|TRUNCATE|INTO)\b/i', $query);
+        if (preg_match('/^SELECT\b/i', $query) || $readOnlyBalance) {
             if (!preg_match('/\bLIMIT\s+\d+(?:\s+OFFSET\s+\d+)?(?:\s+FOR (?:UPDATE|SHARE))?\s*$/i', $query)) {
                 if (preg_match('/\s+FOR (UPDATE|SHARE)$/i', $query)) {
                     $query = preg_replace('/\s+FOR (UPDATE|SHARE)$/i', ' LIMIT 5000 FOR $1', $query);
@@ -507,6 +510,57 @@ chdir(dirname(__DIR__, 2));
 $real = null;
 $before = null;
 $connectionProperty = null;
+/** D85: las consultas y el surtido usan las tablas reales dentro del rollback exterior. */
+function runD85(PDO $db, array $context): void
+{
+    [$actor, $users, , , $orders, $scope] = $context;
+    $nonce = bin2hex(random_bytes(5));
+    $folio = 'E2E-D85-' . $nonce;
+    $uid = $actor['id'];
+    $unit = insertFixture($db, 'INSERT INTO srv_cat_unidades (clave,nombre,decimales) VALUES (?,?,?)', ['E85' . $nonce, 'Unidad fixture', 4]);
+    $supply = insertFixture($db, 'INSERT INTO srv_cat_insumos (clave,descripcion,idunidad,variacion_pct) VALUES (?,?,?,?)', ['E85' . $nonce, 'Insumo fixture', $unit, '10.00']);
+    $warehouse = insertFixture($db, 'INSERT INTO srv_cat_almacenes (plantaid,clave,nombre,responsableid) VALUES (?,?,?,?)', [$actor['plantaid'], 'E85' . $nonce, 'Almacén fixture', $uid]);
+    $id = (int)$orders->insert(['vin' => str_pad(strtoupper($nonce), 17, 'Z'), 'tipo_servicio' => 'mecanica',
+        'config_servicio' => json_encode(['version' => 2, 'clave' => 'mecanica', 'nombre' => 'E2E D85', 'campos' => [], 'checklist' => []]),
+        'estatus' => Srv_estatusEnum::AUTORIZADA, 'plantaid' => $actor['plantaid'], 'usuarioid' => $uid, 'created_by' => $uid]);
+    check($id > 0 && $orders->setFolio($id, $folio, $uid), 'D85 fixture OT');
+    foreach ([['original', null, '10'], ['adicional', 'autorizada', '2'], ['adicional', 'pendiente', '18']] as [$origin, $status, $quantity]) {
+        $act = $scope->insertActivity($id, ['origen' => $origin, 'estatus_autorizacion' => $status, 'descripcion' => 'Actividad fixture',
+            'tecnicoid' => $uid, 'horas_estimadas' => '1', 'costo_estimado' => '1.00'], $uid);
+        check($act > 0 && $scope->insertMaterial($id, ['idactividad' => $act, 'idinsumo' => $supply, 'descripcion' => 'Insumo fixture',
+            'unidad' => 'E85' . $nonce, 'cantidad_estimada' => $quantity, 'costo_unitario_estimado' => '1'], $uid) > 0, 'D85 fixture material');
+    }
+    $policy = new class extends Srv_permisosService {
+        public function can(array $user, string $permiso, ?int $modulo = null): bool
+        {
+            return $modulo === SRV_ALMACEN ? in_array($permiso, ['r', 'w'], true) : parent::can($user, $permiso, $modulo);
+        }
+    };
+    $service = new E2eMovements(null, $policy);
+    $query = fn(array $filter) => expect($service->pendingSupply($actor, new Requests\Srv_inventario\ConsultaMovimientoRequest('pending-supply', $filter)), 200, 'D85 consulta real');
+    $list = $query(['folio' => $folio]);
+    check(count($list['items']) === 1 && (int)$list['items'][0]['idorden'] === $id, 'D85 listado SQL por folio');
+    $initial = $query(['idorden' => $id])['items'][0];
+    check(bccomp($initial['cantidad_estimada'], '12', 4) === 0 && $initial['cantidad_pendiente'] === '12.0000', 'D85 SQL excluye adicional pendiente');
+    $store = function (string $type, string $qty, array $header = [], array $line = []) use ($service, $actor, $warehouse, $supply, $unit): ServiceResponse {
+        $hex = bin2hex(random_bytes(16));
+        $uuid = substr($hex, 0, 8) . '-' . substr($hex, 8, 4) . '-4' . substr($hex, 13, 3) . '-8' . substr($hex, 17, 3) . '-' . substr($hex, 20, 12);
+        return $service->store($actor, new Requests\Srv_inventario\MovimientoRequest($header + ['operacion_uuid' => $uuid, 'tipo' => $type,
+            'idalmacen' => $warehouse, 'lineas' => [$line + ['idinsumo' => $supply, 'idunidad_capturada' => $unit, 'cantidad_capturada' => $qty]]]));
+    };
+    expect($store('inventario_inicial', '30', [], ['costo_capturado' => '1']), 201, 'D85 inventario fixture');
+    $outHeader = ['idorden' => $id, 'idtecnico' => $uid];
+    $out = expect($store('salida_ot', '12', $outHeader), 201, 'D85 surtir autorizado');
+    expect($store('salida_ot', '1.2', $outHeader), 422, 'D85 excedente sin comentario');
+    expect($store('salida_ot', '1.2', $outHeader + ['motivo_texto' => 'Fixture de tolerancia']), 201, 'D85 excedente con comentario');
+    expect($store('salida_ot', '0.0001', $outHeader + ['motivo_texto' => 'Exceso acumulado']), 422, 'D85 excede máximo acumulado');
+    expect($store('devolucion_ot', '1', ['idorden' => $id], ['idlinea_origen' => $out['lineas'][0]['idlinea']]), 201, 'D85 devolución real');
+    $balance = $query(['idorden' => $id])['items'][0];
+    check($balance['cantidad_real'] === '12.2000' && $balance['cantidad_pendiente'] === '-0.2000' && $balance['cantidad_maxima'] === '1.0000', 'D85 SQL agrega movimientos sin duplicar presupuesto');
+    check($query(['folio' => $folio, 'modo' => 'devolver'])['items'][0]['idorden'] == $id, 'D85 devolución visible aun sin pendiente de surtir');
+    echo "OK D85: SQL de pendientes, surtido, tolerancia y devolución con rollback real.\n";
+}
+
 $instance = null;
 $wrapper = null;
 $failure = null;
@@ -540,6 +594,7 @@ try {
     class E2eFlow extends Srv_flujoService { use E2eNoFileLog; }
     class E2eBandeja extends Srv_bandejaService { use E2eNoFileLog; }
     class E2eOrders extends Srv_ordenesService { use E2eNoFileLog; }
+    class E2eMovements extends Srv_movimientosService { use E2eNoFileLog; }
     class E2eEvidence extends Srv_evidenciasService
     {
         use E2eNoFileLog;
@@ -569,9 +624,10 @@ try {
     $temp = sys_get_temp_dir() . '/srv-e2e-' . bin2hex(random_bytes(12));
     check(mkdir($temp, 0700), 'No se pudo crear el directorio temporal.');
     $completed3b = run3b($wrapper, $context, $temp);
+    runD85($wrapper, $context);
     check(!$wrapper->inTransaction() && $real->inTransaction(), 'Un servicio dejó la transacción en estado inesperado.');
     $during = counts($real);
-    foreach (['usuarios' => 3, 'rol' => 1, 'permisos' => 4, 'srv_tra_ordenes' => $completed3b ? 5 : 4, 'srv_cat_tarifas_tecnico' => 2,
+    foreach (['usuarios' => 3, 'rol' => 1, 'permisos' => 4, 'srv_tra_ordenes' => $completed3b ? 6 : 5, 'srv_cat_tarifas_tecnico' => 2,
         'prv_cat_proveedores' => 0, 'prv_rel_proveedores_plantas' => 0, 'prv_det_contactos' => 0, 'prv_det_direcciones' => 0] as $table => $added) {
         check($during[$table] === $before[$table] + $added, 'Conteo inesperado dentro de la transacción: ' . $table);
     }

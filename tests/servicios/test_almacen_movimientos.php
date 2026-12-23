@@ -57,6 +57,7 @@ class MovementPDO extends PDO
     public array $events = [];
     public int $starts = 0;
     public int $rollbacks = 0;
+    public ?Closure $beforeOrderLock = null;
     private ?array $snapshot = null;
 
     public function __construct() {}
@@ -76,6 +77,19 @@ class MovementPDO extends PDO
         $this->snapshot = null;
         return true;
     }
+
+    /** Emula una transacción ganadora que confirma mientras esta solicitud espera la fila de OT. */
+    public function waitForOrder(): void
+    {
+        if ($this->beforeOrderLock === null) return;
+        $winner = $this->beforeOrderLock;
+        $this->beforeOrderLock = null;
+        $events = $this->events;
+        $this->snapshot = null;
+        $winner();
+        $this->snapshot = [$this->stock, $this->documents, $this->lines, $this->counters, $this->audit];
+        $this->events = $events;
+    }
 }
 
 class MovementMemory extends Srv_movimientoModel
@@ -86,6 +100,55 @@ class MovementMemory extends Srv_movimientoModel
     public array $stockRows = [];
     public array $receivedFilters = [];
     public array $orders = [];
+    public array $estimated = [];
+    public ?string $globalVariation = '10.00';
+    public function supplyBalance(int $order): array
+    {
+        if ($this->db->inTransaction() && ($this->db->events[0] ?? '') !== "ot:$order") {
+            throw new LogicException('Pendiente consultado sin bloqueo previo de la OT.');
+        }
+        $rows = [];
+        $add = function (int $id, string $estimated, string $out, string $returned) use (&$rows): void {
+            $supply = $this->catalogs['insumo'][$id];
+            $rows[$id] ??= ['idinsumo' => $id, 'clave' => "I$id", 'descripcion' => "Insumo $id", 'idunidad' => $supply['idunidad'],
+                'unidad' => 'L', 'decimales_unidad' => 4, 'variacion_pct' => $supply['variacion_pct'], 'cantidad_estimada' => '0.0000', 'cantidad_entregada' => '0.0000', 'cantidad_devuelta' => '0.0000'];
+            foreach (['cantidad_estimada' => $estimated, 'cantidad_entregada' => $out, 'cantidad_devuelta' => $returned] as $key => $value) {
+                $rows[$id][$key] = bcadd($rows[$id][$key], $value, 4);
+            }
+        };
+        foreach ($this->estimated[$order] ?? [] as $material) {
+            if (($material['estado'] ?? 2) !== 0 && (($material['origen'] ?? 'original') === 'original' || ($material['estatus_autorizacion'] ?? null) === 'autorizada')) {
+                $add($material['idinsumo'], $material['cantidad_estimada'], '0', '0');
+            }
+        }
+        foreach ($this->orderOutputs($order) as $row) $add($row['idinsumo'], '0', $row['cantidad_salida'], $row['cantidad_devuelta']);
+        ksort($rows);
+        return array_values($rows);
+    }
+    public function pendingSupplyOrders(array $filters): array
+    {
+        $statuses = match ($filters['modo']) {
+            'surtir' => ['autorizada', 'en_proceso'], 'adicional' => ['adicional_por_autorizar'],
+            'devolver' => ['autorizada', 'en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada', 'cancelada'],
+        };
+        $rows = [];
+        foreach ($this->orders as $id => $order) {
+            $order += ['idorden' => $id, 'folio' => "OT-$id"];
+            if ($order['materiales_historicos'] || !in_array($order['estatus'], $statuses, true)
+                || array_diff_assoc($filters['plant_scope'], $order) || array_diff_assoc($filters['order_scope'], $order)
+                || (isset($filters['plantaid']) && (int)$filters['plantaid'] !== $order['plantaid'])
+                || (isset($filters['folio']) && $filters['folio'] !== $order['folio'])) continue;
+            foreach ($this->supplyBalance($id) as $item) {
+                $net = bcsub($item['cantidad_entregada'], $item['cantidad_devuelta'], 4);
+                if ($filters['modo'] === 'devolver' ? bccomp($net, '0', 4) > 0 : bccomp($item['cantidad_estimada'], $net, 4) > 0) {
+                    $rows[] = $order;
+                    break;
+                }
+            }
+        }
+        usort($rows, static fn($a, $b) => $b['idorden'] <=> $a['idorden']);
+        return $this->memoryPage($rows, 'idorden', count($rows), $filters);
+    }
     public array $catalogs = [
         'almacen' => [1 => ['plantaid' => 1], 2 => ['plantaid' => 1], 3 => ['plantaid' => 2], 4 => ['plantaid' => 1, 'estado' => 1]],
         'insumo' => [1 => ['idunidad' => 1, 'variacion_pct' => null], 2 => ['idunidad' => 2, 'variacion_pct' => '20.00'], 3 => ['idunidad' => 1, 'estado' => 1]],
@@ -124,6 +187,7 @@ class MovementMemory extends Srv_movimientoModel
     }
     public function lockOrder(int $id): array|false
     {
+        $this->db->waitForOrder();
         $this->writeEvent("ot:$id");
         return $this->orders[$id] ?? false;
     }
@@ -174,7 +238,7 @@ class MovementMemory extends Srv_movimientoModel
     {
         return $unit === 3 ? ['factor' => '3.785411', 'estado' => 2] : false;
     }
-    public function variationThreshold(): string { return '10.00'; }
+    public function variationThreshold(?string $fallback = null, bool $lock = true): string { return $this->globalVariation ?? $fallback ?? throw new RuntimeException('Falta parámetro'); }
     public function byUuid(string $uuid): array|false
     {
         if ($this->missUuidOnce) {
@@ -603,6 +667,7 @@ try {
     $order = ['plantaid' => 1, 'usuarioid' => 1, 'estatus' => Srv_estatusEnum::AUTORIZADA->value, 'materiales_historicos' => 0];
     $otModel->orders = [1 => $order, 2 => ['materiales_historicos' => 1] + $order,
         3 => ['plantaid' => 2] + $order, 4 => $order];
+    $otModel->estimated[1] = [['idinsumo' => 1, 'cantidad_estimada' => '30'], ['idinsumo' => 2, 'cantidad_estimada' => '10']];
     $otDb->stock['1:1'] = ['cantidad' => '3.0000', 'valor_total' => '1.00'];
     $outHeader = ['idorden' => 1, 'idtecnico' => 2];
     $otOut = $otStore(payload('salida_ot', [line(1, '3')], $outHeader));
@@ -892,6 +957,7 @@ try {
     check($scopePolicy->plantScopeFilters($plantX) === ['plantaid' => 1] && $scopePolicy->plantScopeFilters($own) === ['plantaid' => 1], 'Alcance planta y propio: planta del usuario');
     check(!$scopePolicy->canViewPlant($plantX, 2) && !$scopePolicy->canViewPlant(['rolid' => 999], 1), 'Planta ajena o contexto sin planta denegados');
     $scopeModel->orders = [1 => $order, 2 => ['plantaid' => 2] + $order, 3 => ['usuarioid' => 2] + $order];
+    foreach ([1, 2, 3] as $id) $scopeModel->estimated[$id] = [['idinsumo' => 1, 'cantidad_estimada' => '10']];
     $scopeStore = static fn(array $actor, array $data) => $scoped->store($actor, new MovimientoRequest($data));
     $scopeReverse = static fn(array $actor, int $id, ?string $uuid = null) => $scoped->reverse($actor, $id,
         new ReversoRequest(['operacion_uuid' => $uuid ?? uuid(), 'motivo_texto' => 'Corrección']));
@@ -1011,6 +1077,99 @@ try {
     check(str_contains($query, 'SELECT idorden, plantaid, usuarioid, estatus, materiales_historicos')
         && !str_contains($query, 'FOR UPDATE') && $params === [7], 'Consulta de OT incluye campos de canView sin bloqueo');
 
+    // D85: condiciones de surtido y consulta, independientes de los movimientos previos.
+    $fixtureD85 = static function () use ($order, $plantX): array {
+        $memory = new MovementPDO();
+        $fixture = new MovementMemory($memory);
+        $fixture->orders = [1 => $order, 2 => ['plantaid' => 2] + $order, 3 => ['estatus' => 'en_proceso'] + $order,
+            4 => ['estatus' => 'adicional_por_autorizar'] + $order, 5 => ['materiales_historicos' => 1] + $order,
+            6 => ['estatus' => 'finalizada'] + $order, 7 => ['estatus' => 'por_autorizar'] + $order];
+        foreach (array_keys($fixture->orders) as $id) $fixture->estimated[$id] = [['idinsumo' => 1, 'cantidad_estimada' => '10']];
+        $memory->stock['1:1'] = ['cantidad' => '100.0000', 'valor_total' => '100.00'];
+        $svc = new Srv_movimientosService($fixture, new InventoryPolicy(), new MovementProviderMemory($memory));
+        $issue = static fn(string $quantity, array $header = [], ?array $actor = null) => $svc->store($actor ?? $plantX,
+            new MovimientoRequest(payload('salida_ot', [line(1, $quantity)], $header + ['idorden' => 1, 'idtecnico' => 2])));
+        $query = static fn(array $filter = [], ?array $actor = null) => $svc->pendingSupply($actor ?? $plantX, new ConsultaMovimientoRequest('pending-supply', $filter));
+        return [$memory, $fixture, $svc, $issue, $query];
+    };
+    $d85Failures = [];
+    $d85Case = static function (string $label, Closure $test) use (&$d85Failures): void {
+        try { $test(); } catch (Throwable $e) { $d85Failures[] = $label . ': ' . $e->getMessage(); }
+    };
+    $d85Case('D85-1 y 2', static function () use ($fixtureD85, $plantX): void {
+        [$memory, $fixture, $svc, $issue, $query] = $fixtureD85();
+        $fixture->estimated[1][] = ['idinsumo' => 1, 'cantidad_estimada' => '2', 'origen' => 'adicional', 'estatus_autorizacion' => 'autorizada'];
+        $fixture->estimated[1][] = ['idinsumo' => 1, 'cantidad_estimada' => '18', 'origen' => 'adicional', 'estatus_autorizacion' => 'pendiente'];
+        check($issue('4')->code === 201, 'D85 salida parcial');
+        $origin = end($memory->lines)['idlinea'];
+        check($svc->store($plantX, new MovimientoRequest(payload('devolucion_ot', [line(1, '1') + ['idlinea_origen' => $origin]], ['idorden' => 1])))->code === 201, 'D85 devolución parcial');
+        $list = $query();
+        check($list->code === 200 && array_column($list->data['items'], 'idorden') === [3, 1], 'D85 lista solo autorizada/en_proceso propias, excluye históricas y ajenas');
+        check($query(['idorden' => 2])->code === 404 && $query(['idorden' => 5])->code === 404, 'D85 detalle ajeno e histórico 404');
+        $detail = $query(['idorden' => 1])->data['items'][0];
+        check($detail['cantidad_estimada'] === '12.0000' && $detail['cantidad_real'] === '3.0000' && $detail['cantidad_pendiente'] === '9.0000', 'D85 agregación autorizada menos consumo neto');
+        check(array_column($query(['modo' => 'adicional'])->data['items'], 'idorden') === [4] && $issue('1', ['idorden' => 4])->code === 201, 'D85 adicional pendiente permite surtir alcance autorizado');
+        check($query(['modo' => 'incorrecto'])->code === 422 && $query(['limit' => 501])->code === 422, 'D85 filtros inválidos');
+        check($query(['folio' => 'OT-1'])->data['items'][0]['idorden'] === 1, 'D85 búsqueda por folio');
+    });
+    $d85Case('D85-3', static function () use ($fixtureD85): void {
+        [$memory, $fixture, $svc, $issue] = $fixtureD85();
+        check($issue('10')->code === 201, 'D85 surtir exactamente lo pendiente');
+        $before = [$memory->stock, $memory->documents, $memory->counters];
+        $missing = $issue('0.5');
+        check($missing->code === 422 && isset($missing->data['motivo_texto']), 'D85 excedente exige comentario');
+        check($before === [$memory->stock, $memory->documents, $memory->counters], 'D85 rollback sin comentario');
+        check($issue('0.5', ['motivo_texto' => 'Consumo adicional'])->code === 201, 'D85 excedente dentro de tolerancia');
+        $excess = $issue('0.5001', ['motivo_texto' => 'Consumo adicional']);
+        check($excess->code === 422 && in_array('Excede lo autorizado; solicita un adicional', (array)$excess->data, true), 'D85 tolerancia acumulada máxima');
+        $fixture->catalogs['insumo'][1]['variacion_pct'] = '20.00';
+        check($issue('1.5', ['motivo_texto' => 'Umbral específico'])->code === 201, 'D85 porcentaje particular prevalece sobre global');
+        $fixture->catalogs['insumo'][1]['variacion_pct'] = null;
+        $fixture->globalVariation = null;
+        check($issue('0.1', ['motivo_texto' => 'Sin porcentaje'])->code === 422, 'D85 sin porcentaje, tolerancia cero');
+        check($issue('10.0001', ['idorden' => 3, 'motivo_texto' => 'Sin porcentaje'])->code === 422, 'D85 sin configuración rechaza incluso el mínimo excedente');
+        check($issue('1', ['idorden' => 3])->code === 201, 'D85 otra OT con pendiente conserva surtido');
+    });
+    $d85Case('D85-4 y 7', static function () use ($fixtureD85, $plantX): void {
+        [$memory, $fixture, $svc, $issue, $query] = $fixtureD85();
+        $out = $issue('3'); $origin = $out->data['lineas'][0]['idlinea'];
+        $fixture->orders[1]['estatus'] = 'cancelada';
+        $return = static fn(string $qty, array $header = [], ?array $actor = null) => $svc->store($actor ?? $plantX,
+            new MovimientoRequest(payload('devolucion_ot', [line(1, $qty) + ['idlinea_origen' => $origin]], $header + ['idorden' => 1])));
+        check($return('1')->code === 201, 'D85 devolución en cancelada');
+        check($return('2.0001')->code === 422 && $return('1', ['idalmacen' => 2])->code === 422, 'D85 no excede saldo del almacén de origen');
+        $before = [$memory->stock, $memory->documents, $memory->counters];
+        $reader = ['permissions' => ['r']] + $plantX;
+        check($return('1', [], $reader)->code === 403 && $issue('1', ['idorden' => 3], $reader)->code === 403, 'D85 sin w no opera');
+        check($before === [$memory->stock, $memory->documents, $memory->counters], 'D85 permiso denegado sin movimiento');
+        check(array_column($query(['modo' => 'devolver'])->data['items'], 'idorden') === [1], 'D85 cancelar conserva OT por devolver');
+        check($query([], ['permissions' => []] + $plantX)->code === 403, 'D85 consultar exige r');
+    });
+    $d85Case('D85-5 y 6', static function () use ($fixtureD85, $plantX): void {
+        [$memory, $fixture, $svc, $issue, $query] = $fixtureD85();
+        $fixture->globalVariation = null;
+        $a = payload('salida_ot', [line(1, '10')], ['idorden' => 1, 'idtecnico' => 2]);
+        $b = payload('salida_ot', [line(1, '10')], ['idorden' => 1, 'idtecnico' => 2]);
+        $submit = static fn(array $data) => $svc->store($plantX, new MovimientoRequest($data));
+        check($query(['idorden' => 1])->data['items'][0]['cantidad_pendiente'] === '10.0000', 'D85 dos solicitudes leen mismo saldo');
+        $memory->beforeOrderLock = static function () use ($submit, $a): void {
+            check($submit($a)->code === 201, 'D85 primer surtido bajo bloqueo');
+        };
+        check(in_array($submit($b)->code, [409, 422], true) && $memory->events[0] === 'ot:1', 'D85 segundo surtido tras bloqueo revalida pendiente');
+        check($submit($a)->code === 200, 'D85 reintento UUID conserva vale');
+        check(count($memory->documents) === 1 && $memory->stock['1:1']['cantidad'] === '90.0000', 'D85 no hay doble movimiento ni saldo negativo');
+    });
+    check(!$d85Failures, implode("\n", $d85Failures));
+    $sql->queries = [];
+    $sql->resultRows = [];
+    $sql->pendingSupplyOrders(['modo' => 'surtir', 'plant_scope' => ['plantaid' => 1], 'order_scope' => ['usuarioid' => 7], 'folio' => 'OT-123', 'limit' => 10]);
+    [$pendingQuery, $pendingParams] = $sql->queries[0];
+    check(str_contains($pendingQuery, 'm.estado != 0') && str_contains($pendingQuery, "a.estatus_autorizacion = 'autorizada'")
+        && str_contains($pendingQuery, 'o.materiales_historicos = 0') && str_contains($pendingQuery, 'SUM(m.cantidad_estimada)')
+        && str_contains($pendingQuery, 'UNION ALL') && str_contains($pendingQuery, 'l.tipo = d.tipo'), 'D85 SQL agrupa dos orígenes y filtra alcance autorizado');
+    check(str_contains($pendingQuery, 'o.plantaid = ?') && str_contains($pendingQuery, 'o.usuarioid = ?') && str_contains($pendingQuery, 'o.folio = ?')
+        && $pendingParams === ['autorizada', 'en_proceso', 1, 7, 'OT-123'] && str_contains($pendingQuery, 'LIMIT 11'), 'D85 alcance, estados, folio y paginación parametrizados');
+
     require_once "$root/Libraries/Core/Route.php";
     require "$root/Routes/api.php";
     $expectedRoutes = [
@@ -1023,6 +1182,7 @@ try {
         'stock' => ['GET', 'api/v1/service-inventory/stock'],
         'kardex' => ['GET', 'api/v1/service-inventory/kardex'],
         'orderOutputs' => ['GET', 'api/v1/service-inventory/orders/{id}/outputs'],
+        'pendingSupply' => ['GET', 'api/v1/service-inventory/orders/pending-supply'],
     ];
     $registered = [];
     foreach (Libraries\Core\Route::$routes as $route) {
@@ -1032,7 +1192,7 @@ try {
             check($route['middlewares'] === [Middlewares\AuthMiddleware::class] && is_callable([$controller, $method]), "Ruta protegida de $method");
         }
     }
-    check($registered === $expectedRoutes, 'Nueve rutas de movimientos y proveedores con verbos y URI correctos');
+    check($registered === $expectedRoutes, 'Diez rutas de movimientos, proveedores y surtido con verbos y URI correctos');
     echo "OK: almacén movimientos, $checks comprobaciones; sin BD.\n";
 } catch (Throwable $e) {
     fwrite(STDERR, 'ERROR: ' . $e->getMessage() . "\n");

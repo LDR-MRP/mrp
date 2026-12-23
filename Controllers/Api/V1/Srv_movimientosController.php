@@ -50,6 +50,11 @@ class Srv_movimientosController
         return $this->respond('r', fn($service, $user) => $service->orderOutputs($user, $this->positiveId($id, 'idorden')));
     }
 
+    public function pendingSupply()
+    {
+        return $this->respond('r', fn($service, $user) => $service->pendingSupply($user, new ConsultaMovimientoRequest('pending-supply', $_GET)));
+    }
+
     public function providers(int|string $id)
     {
         return $this->apiResponse(($this->proveedorMrpService ??= new \Srv_proveedorMrpService(null, $this->policy))
