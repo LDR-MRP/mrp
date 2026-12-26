@@ -1362,6 +1362,31 @@ class Ped_pedidos extends Controllers
         }
     }
 
+    /** Sustitución transaccional de VIN, con motivo obligatorio. */
+    public function cambiarVinPedido(): void
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        if (empty($_SESSION['login'])) {
+            http_response_code(401);
+            echo json_encode(['status' => false, 'msg' => 'Sesión no válida'], JSON_UNESCAPED_UNICODE);
+            return;
+        }
+        $input = json_decode(file_get_contents('php://input'), true);
+        if (!is_array($input)) $input = $_POST;
+        $idUsuario = intval($_SESSION['idUser'] ?? $_SESSION['userData']['idusuario'] ?? $_SESSION['userData']['id_usuario'] ?? 0);
+        try {
+            $res = $this->model->cambiarVinPedido(
+                intval($input['id_asignacion'] ?? 0),
+                intval($input['id_numeros_serie'] ?? 0),
+                $idUsuario, trim((string)($input['motivo'] ?? ''))
+            );
+            echo json_encode(['status' => true, 'msg' => 'VIN sustituido correctamente.', 'data' => $res], JSON_UNESCAPED_UNICODE);
+        } catch (Throwable $e) {
+            http_response_code(422);
+            echo json_encode(['status' => false, 'msg' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        }
+    }
+
     /** API: Liberar un VIN previamente asignado al pedido */
     public function liberarVinPedido(): void
     {
