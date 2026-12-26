@@ -8,6 +8,11 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-26 00:34 (America/Mexico_City) · A · D82 · Manejo de errores de proveedores MRP
+- Srv_proveedorMrpService.php separa validación 422, negocio 400–409 y errores técnicos 500 con registro. Consultas intactas.
+- test_proveedores_mrp.php cubre los tres caminos y la prioridad de errores técnicos con código 409.
+- Verificación: 138 comprobaciones, cero fallos, php -l de ambos PHP y git diff --check. Sin pendientes.
+
 ## 2026-12-23 10:36 (America/Mexico_City) · B · Presentación de Ejecución
 - Tarjetas de técnico con observaciones únicas, tarifa monetaria por hora, valores en curso y columnas de tramos condicionales. Tarjetas de proveedor con acciones al pie, jerarquía de botones y factura pendiente en encabezado únicamente al terminar. Botón global visible cuando existen campos editables.
 - Pruebas JS de presentación, permisos, estados y botones. 4 suites JS (214 comprobaciones), node --check, lint de la vista PHP y git diff --check correctos. Sin cambios de API, validaciones ni cálculos. Pendiente revisión visual manual; sin commit.

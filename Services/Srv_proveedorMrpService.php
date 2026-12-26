@@ -114,13 +114,23 @@ class Srv_proveedorMrpService
         } catch (InvalidArgumentException $e) {
             $errors = json_decode($e->getMessage(), true);
             return ServiceResponse::validation($errors['errors'] ?? $errors);
-        } catch (Throwable $e) {
-            $business = $e instanceof Exception && !$e instanceof PDOException && in_array($e->getCode(), [403, 404], true);
-            $code = $business ? (int)$e->getCode() : 500;
-            $context = $code === 500 ? ['excepcion' => get_class($e), 'archivo' => $e->getFile(), 'linea' => $e->getLine()] : [];
-            $this->logMessage(sprintf('Consulta de proveedores MRP, módulo %d, código %d.', $module, $code),
-                $business ? LogLevel::WARNING : LogLevel::ERROR, $context);
-            return ServiceResponse::error($business ? $e->getMessage() : 'No se pudo completar la consulta de proveedores.', $code);
+        } catch (PDOException | Error $e) {
+            return $this->technicalError($module, $e);
+        } catch (Exception $e) {
+            $code = $e->getCode();
+            if ($code < 400 || $code > 409) {
+                return $this->technicalError($module, $e);
+            }
+            $this->logMessage(sprintf('Consulta de proveedores MRP, módulo %d, código %d.', $module, $code), LogLevel::WARNING);
+            return ServiceResponse::error($e->getMessage(), $code);
         }
+    }
+
+    private function technicalError(int $module, Throwable $e): ServiceResponse
+    {
+        $this->logMessage(sprintf('Consulta de proveedores MRP, módulo %d, código 500.', $module), LogLevel::ERROR, [
+            'excepcion' => get_class($e), 'archivo' => $e->getFile(), 'linea' => $e->getLine(),
+        ]);
+        return ServiceResponse::error('No se pudo completar la consulta de proveedores.', 500);
     }
 }

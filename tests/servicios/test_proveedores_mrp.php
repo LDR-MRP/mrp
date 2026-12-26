@@ -34,7 +34,7 @@ class Mysql
     public array $calls = [];
     public array $rows = [];
     public array|false $row = false;
-    public bool $fail = false;
+    public ?Throwable $failure = null;
 
     public function select(string $sql, array $params = []): array|false
     {
@@ -54,8 +54,8 @@ class Mysql
             throw new LogicException('Consulta inválida o no parametrizada.');
         }
         $this->validateProviderColumns($sql);
-        if ($this->fail) {
-            throw new PDOException('Mensaje interno simulado');
+        if ($this->failure !== null) {
+            throw $this->failure;
         }
         $this->calls[] = [$sql, $params];
     }
@@ -300,11 +300,28 @@ try {
     check($service->forOrder(1, $orderUser, [], $id)->code === 404, 'Detalle inelegible no expone identidad.');
     $model->rows = [];
     check($service->forWarehouse(1, $warehouseUser, ['q' => 'zz'])->data === [], 'Búsqueda sin coincidencias.');
-    $model->fail = true;
-    $error = $service->forOrder(1, $orderUser, ['q' => 'dato ficticio']);
-    check($error->code === 500 && !str_contains($error->message, 'Mensaje interno'), 'Fallo SQL con respuesta genérica.');
+    $logCount = count($service->logs);
+    $validation = $service->forOrder(1, $orderUser, ['q' => 'a']);
+    check($validation->code === 422 && count($service->logs) === $logCount, 'Validación sin registro de error técnico.');
+    foreach ([400, 404, 409] as $code) {
+        $model->failure = new Exception('Error de negocio simulado', $code);
+        $error = $service->forOrder(1, $orderUser, ['q' => 'dato ficticio']);
+        check($error->code === $code && $error->message === $model->failure->getMessage(), "Negocio conserva código y mensaje $code.");
+        check(end($service->logs)[1] === LogLevel::WARNING, "Negocio registra advertencia $code.");
+    }
+    foreach ([
+        new PDOException('Mensaje interno simulado', 409),
+        new Error('Mensaje interno simulado', 409),
+        new Exception('Mensaje interno simulado', 410),
+    ] as $failure) {
+        $model->failure = $failure;
+        $error = $service->forOrder(1, $orderUser, ['q' => 'dato ficticio']);
+        check($error->code === 500 && $error->message === 'No se pudo completar la consulta de proveedores.', 'Fallo técnico con respuesta genérica.');
+        $log = end($service->logs);
+        check($log[1] === LogLevel::ERROR && $log[2]['excepcion'] === get_class($failure), 'Fallo técnico registrado con su clase.');
+    }
     check(!str_contains(json_encode($service->logs), 'dato ficticio') && !str_contains(json_encode($service->logs), 'Mensaje interno'), 'Logs sin consulta ni datos de proveedor.');
-    $model->fail = false;
+    $model->failure = null;
 
     $orderController = new class extends Controllers\Api\V1\Srv_ordenesController {
         public function apiResponse(ServiceResponse $response) { return $response; }
