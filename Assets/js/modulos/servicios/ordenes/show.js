@@ -1167,7 +1167,7 @@ const SrvOrdenShow = {
         });
         $('#form-asignaciones').toggleClass('d-none', this.data.estatus !== 'autorizada' || !technicians.length);
     },
-    /** Tarjeta de lectura; el bloque Capturar solo aparece en en_proceso, con los mismos campos de siempre. */
+    /** Tarjeta de ejecución del técnico, con observaciones editables según el estado. */
     renderExecution(activity, number) {
         if (this.external(activity)) return this.renderExternalExecution(activity, number);
         const eligible = activity.origen === 'original' || activity.estatus_autorizacion === 'autorizada';
@@ -1178,16 +1178,18 @@ const SrvOrdenShow = {
             $('<span>', {class: `srv-chip ${tone}`, text: state})));
         if ((activity.campos || []).length) $row.append($('<div>', {class: 'srv-chips'}).append(activity.campos.map(field => $('<span>', {class: 'srv-chip', text: `${field.etiqueta}: ${field.valor ?? '—'}`}))));
         const $read = $('<dl>', {class: 'srv-lectura srv-ejecucion-lectura'});
-        if (activity.tarifa_hora != null) $read.append($('<dt>').text('Tarifa por hora'), $('<dd>').text(activity.tarifa_hora));
+        if (activity.tarifa_hora != null) $read.append($('<dt>').text('Tarifa por hora'), $('<dd>').text(`${SrvInventarioUtils.money(activity.tarifa_hora)} / h`));
+        const open = (activity.tramos || []).some(segment => !segment.fin);
+        const editable = eligible && this.canWrite() && this.data.estatus === 'en_proceso' && activity.fecha_inicio
+            && !String(activity.observaciones || '').startsWith('Capturado manualmente por ');
         this.renderWorkshop($row, activity, $read);
         if (!activity.tramos?.length) $read.append($('<dt>').text('Inicio y fin'), $('<dd>').text(activity.fecha_inicio
             ? `${this.dateTime(activity.fecha_inicio)} a ${this.dateTime(activity.fecha_fin)}` : '—'));
-        $read.append($('<dt>').text('Costo real de mano de obra'), $('<dd>').append(this.moneyNode(activity.costo_real)),
-            $('<dt>').text('Observaciones'), $('<dd>').text(activity.observaciones || '—'));
+        $read.append($('<dt>').text('Costo real de mano de obra'), $('<dd>').append(open ? $('<span>').text('En curso') : this.moneyNode(activity.costo_real)));
+        if (!editable) $read.append($('<dt>').text('Observaciones'), $('<dd>').text(activity.observaciones || '—'));
         $row.append($read);
         this.manualCaptureButton($row, activity, eligible);
-        if (eligible && this.canWrite() && this.data.estatus === 'en_proceso' && activity.fecha_inicio
-            && !String(activity.observaciones || '').startsWith('Capturado manualmente por ')) {
+        if (editable) {
             $row.addClass('ejecucion-actividad');
             const legacyCost = activity.tarifa_hora == null && activity.costo_estimado != null;
             if (legacyCost) this.field($row, 'costo_real', 'Costo real de mano de obra', activity.costo_real, 'number');
@@ -1202,11 +1204,16 @@ const SrvOrdenShow = {
         const capture = eligible && this.canWrite() && ['autorizada', 'en_proceso'].includes(this.data.estatus);
         const invoice = eligible && this.canWrite() && ['en_calidad', 'liberada'].includes(this.data.estatus);
         const [state, tone] = this.activityState(activity, eligible);
+        const finished = !!activity.fecha_fin && activity.captura_tiempos_pendiente !== true;
+        const files = this.documents(activity, 'factura');
+        const $status = $('<div>', {class: 'd-flex flex-wrap justify-content-end gap-2'}).append($('<span>', {class: `srv-chip ${tone}`}).text(state));
+        if (eligible && files.length) $status.append($('<span>', {class: 'srv-chip srv-chip-hecho'}).text('Factura cargada'));
+        if (eligible && finished && !files.length) $status.append($('<span>', {class: 'srv-chip srv-chip-curso'}).text('Falta factura'));
         const $row = $('<div>', {class: 'srv-item'}).data('idactividad', activity.idactividad);
         $row.append($('<div>', {class: 'srv-item-cabeza'}).append(
             $('<div>').append($('<h6>', {class: 'srv-item-titulo'}).text(`${number}. ${activity.descripcion}`),
                 $('<p>', {class: 'mb-0 srv-tenue srv-ejecutor'}).text(this.activityMeta(activity))),
-            $('<span>', {class: `srv-chip ${tone}`}).text(state)));
+            $status));
         if ((activity.campos || []).length) $row.append($('<div>', {class: 'srv-chips'}).append(activity.campos.map(field => $('<span>', {class: 'srv-chip'}).text(`${field.etiqueta}: ${field.valor ?? '—'}`))));
         const $read = $('<dl>', {class: 'srv-lectura srv-ejecucion-lectura'});
         const pair = (label, value) => $read.append($('<dt>').text(label), $('<dd>').text(value || '—'));
@@ -1215,14 +1222,15 @@ const SrvOrdenShow = {
         pair('Observaciones', activity.observaciones);
         $read.append($('<dt>').text('Importe real de factura'), $('<dd>').append(this.moneyNode(activity.costo_real)));
         $row.append($read);
-        this.manualCaptureButton($row, activity, eligible);
+        const $actions = $('<div>', {class: 'srv-item-pie srv-ejecucion-acciones'});
         if (capture && !activity.fecha_inicio) {
-            $row.append($('<button>', {type: 'button', class: 'btn srv-btn mt-2 ms-2'}).text('Iniciar actividad').on('click', e => {
+            $actions.append($('<button>', {type: 'button', class: 'btn srv-btn srv-btn-primario'}).text('Iniciar actividad').on('click', e => {
                 this.save('execution', {actividades: [{idactividad: activity.idactividad, iniciar_proveedor: true}], materiales: []}, $(e.currentTarget), 'PUT');
             }));
         }
+        this.manualCaptureButton($actions, activity, eligible, activity.fecha_inicio ? 'btn srv-btn srv-btn-primario' : 'btn srv-btn');
         if ((capture && this.data.estatus === 'en_proceso' && activity.fecha_inicio) || invoice) {
-            $row.addClass('ejecucion-actividad');
+            $row.addClass('ejecucion-actividad ejecucion-proveedor');
             const $grid = $('<div>', {class: 'row g-2'});
             this.field($('<div>', {class: 'col-md-6'}).appendTo($grid), 'costo_real', 'Importe real de factura', activity.costo_real, 'number');
             if (capture && !String(activity.observaciones || '').startsWith('Capturado manualmente por ')) {
@@ -1232,17 +1240,24 @@ const SrvOrdenShow = {
             this.optionalRow($row, invoice ? ['costo_real'] : [], activity.costo_real != null || (capture && !!activity.observaciones));
         }
         if (!eligible) $row.append(this.documentBlock(activity, 'cotizacion', false));
-        else $row.append(this.documentBlock(activity, 'factura'));
+        else {
+            files.forEach(file => $actions.append(this.evidenceLink(file, true, files)));
+            if (finished && this.canUploadDocument(activity, 'factura')) {
+                $actions.append($('<button>', {type: 'button', class: `btn srv-btn${files.length ? '' : ' srv-btn-primario'}`, 'data-documento': 'factura'})
+                    .text('Cargar factura').data('activityId', activity.idactividad));
+            }
+            if ($actions.children().length) $row.append($actions);
+        }
         $('#ejecucion-actividades').append($row);
         (activity.materiales || []).forEach(material => this.executionMaterial(material, activity.descripcion, eligible));
     },
-    manualCaptureButton($row, activity, eligible) {
+    manualCaptureButton($row, activity, eligible, buttonClass = 'btn srv-btn mt-2') {
         const cycle = 1 + (this.data.historial || []).filter(entry => entry.accion === 'rechazar_calidad').length;
         const segments = activity.tramos || [];
         const previousCycle = cycle > 1 && (activity.captura_tiempos_pendiente === true || (segments.length && !segments.some(segment => Number(segment.ciclo) === cycle)));
         if (!eligible || !this.canWrite() || !['autorizada', 'en_proceso'].includes(this.data.estatus)
             || (activity.fecha_fin && !previousCycle) || activity.captura_tiempos_pendiente === false || segments.some(segment => !segment.fin)) return;
-        $row.append($('<button>', {type: 'button', class: 'btn srv-btn mt-2'}).text('Capturar tiempos').on('click', () => {
+        $row.append($('<button>', {type: 'button', class: buttonClass}).text('Capturar tiempos').on('click', () => {
             const $form = $('#form-captura-tiempos');
             $form[0].reset();
             $form.data('idactividad', activity.idactividad);
@@ -1330,22 +1345,29 @@ const SrvOrdenShow = {
         if (!segments.length) return;
         const types = {trabajo: 'Trabajo', pausa: 'Pausa', en_proceso: 'En proceso'};
         const reviews = {por_revisar: 'Por validar', revisado: 'Revisado', corregido: 'Corregido'};
+        const showReview = segments.some(item => reviews[item.revision]);
+        const showNotes = segments.some(item => String(item.observaciones || '').trim());
         const $body = $('<tbody>');
         segments.forEach(item => {
             const reason = [item.motivo, item.motivo_detalle].filter(Boolean).join(': ');
             const $line = $('<tr>');
-            [item.ciclo, `${types[item.tipo] ?? item.tipo}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.tipo === 'trabajo' ? (item.horas ?? '—') : 'No suma', reviews[item.revision] ?? '—', item.observaciones ?? '—']
-                .forEach(text => $line.append($('<td>', {text})));
+            const values = [item.ciclo, `${types[item.tipo] ?? item.tipo}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.tipo === 'trabajo' ? (item.horas ?? '—') : 'No suma'];
+            if (showReview) values.push(reviews[item.revision] ?? '—');
+            if (showNotes) values.push(item.observaciones || '—');
+            values.forEach(text => $line.append($('<td>').text(text)));
             $line.children().eq(1).addClass(item.tipo === 'trabajo' ? 'srv-tramo-trabajo' : item.tipo === 'en_proceso' ? 'srv-tramo-curso' : '');
             $body.append($line);
         });
-        const $head = $('<tr>').append(['Ciclo', 'Tipo', 'Técnico', 'Inicio', 'Fin', 'Horas', 'Revisión', 'Observaciones'].map(text => $('<th>', {text})));
-        $row.append($('<div>', {class: 'table-responsive srv-tabla-marco mt-3'}).append($('<table>', {class: 'table table-sm srv-tabla'}).append($('<thead>').append($head), $body)),
+        const columns = ['Ciclo', 'Tipo', 'Técnico', 'Inicio', 'Fin', 'Horas'];
+        if (showReview) columns.push('Revisión');
+        if (showNotes) columns.push('Observaciones');
+        const $head = $('<tr>').append(columns.map(text => $('<th>').text(text)));
+        $row.append($('<div>', {class: 'table-responsive srv-tabla-marco mt-3'}).append($('<table>', {class: 'table table-sm srv-tabla srv-tramos-tabla'}).append($('<thead>').append($head), $body)),
             $('<p>', {class: 'form-text mt-1 mb-0', text: 'Tiempos medidos en el taller. Para cambiarlos, corrige el tramo en la agenda.'}));
     },
     /** De Iniciar a Terminar, con pausas y esperas; cada ciclo se suma por separado. */
     elapsed(segments) {
-        if (segments.some(item => !item.fin)) return 'en curso';
+        if (segments.some(item => !item.fin)) return 'En curso';
         const time = value => new Date(value.replace(' ', 'T')).getTime();
         const cycles = {};
         segments.forEach(item => (cycles[item.ciclo] ??= []).push(item));
@@ -1472,11 +1494,17 @@ const SrvOrdenShow = {
         $('#inspeccion-ayuda, #inspeccion-progreso').toggleClass('d-none', initialRegistered);
         const documentOnly = this.data.estatus === 'adicional_por_autorizar' && this.canWrite();
         $('#form-ejecucion > fieldset').prop('disabled', !(execution || authorizedCapture || invoice || documentOnly));
-        $('#guardar-ejecucion').toggleClass('d-none', !(execution || invoice)).text(invoice ? 'Guardar importes de factura' : 'Guardar ejecución');
+        this.updateExecutionSave(invoice);
         $('#form-evidencias > fieldset').prop('disabled', !evidence);
         $('#subir-evidencias').toggleClass('d-none', !evidence);
         $('#form-inspeccion > fieldset').prop('disabled', !this.can('inspeccionar') || !this.checklists.inspeccion_inicial);
         this.updateQuality();
+    },
+    updateExecutionSave(invoice) {
+        const count = $('#ejecucion-actividades > .ejecucion-actividad :input[name]:enabled, #ejecucion-materiales > .ejecucion-material :input[name]:enabled').length;
+        const invoices = $('#ejecucion-actividades > .ejecucion-proveedor [name=costo_real]:enabled').length;
+        $('#guardar-ejecucion').toggleClass('d-none', !count)
+            .text(invoice || (count > 0 && invoices === count) ? 'Guardar importes de factura' : 'Guardar observaciones');
     },
     async openAction($button) {
         const action = $button.attr('data-ot-action');

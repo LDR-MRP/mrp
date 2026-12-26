@@ -103,6 +103,7 @@
 .srv-modulo .srv-item-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .srv-modulo .srv-item-titulo { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
 .srv-modulo .srv-item-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; border-top: 1px solid var(--srv-borde); margin-top: 12px; padding-top: 10px; }
+.srv-modulo .srv-ejecucion-acciones { justify-content: flex-end; align-items: center; gap: 8px; }
 .srv-modulo .srv-captura { background: var(--srv-encabezado); border-radius: 4px; padding: 12px 14px 4px; margin-top: 12px; }
 .srv-modulo .srv-captura-titulo { font-size: var(--srv-fs-xs); font-weight: 600; text-transform: uppercase; color: var(--srv-secundario); margin: 0 0 8px; }
 .srv-modulo .srv-lectura { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 10px 0 0; }
@@ -125,6 +126,10 @@
 .srv-modulo .srv-consumo-tabla tbody td:nth-child(5), .srv-modulo .srv-consumo-tabla thead tr:nth-child(2) th:nth-child(4) { border-left: 1px solid var(--srv-borde); }
 .srv-modulo .srv-consumo-tabla .srv-consumo-exceso { color: var(--srv-peligro); }
 .srv-modulo .srv-consumo-tabla .srv-consumo-ahorro { color: #0a6b5d; }
+.srv-modulo .srv-tramos-tabla { width: auto; }
+.srv-modulo .srv-tramos-tabla td, .srv-modulo .srv-tramos-tabla th { padding: 5px 9px; }
+.srv-modulo .srv-tramos-tabla td:nth-child(4), .srv-modulo .srv-tramos-tabla td:nth-child(5) { white-space: nowrap; }
+.srv-modulo .srv-tramos-tabla td:nth-child(6), .srv-modulo .srv-tramos-tabla th:nth-child(6) { text-align: right; }
 .srv-modulo .srv-tramo-trabajo { color: var(--srv-primario); font-weight: 600; }
 .srv-modulo .srv-tramo-curso { color: #8a5300; font-weight: 600; }
 

@@ -8,6 +8,10 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-23 10:36 (America/Mexico_City) · B · Presentación de Ejecución
+- Tarjetas de técnico con observaciones únicas, tarifa monetaria por hora, valores en curso y columnas de tramos condicionales. Tarjetas de proveedor con acciones al pie, jerarquía de botones y factura pendiente en encabezado únicamente al terminar. Botón global visible cuando existen campos editables.
+- Pruebas JS de presentación, permisos, estados y botones. 4 suites JS (214 comprobaciones), node --check, lint de la vista PHP y git diff --check correctos. Sin cambios de API, validaciones ni cálculos. Pendiente revisión visual manual; sin commit.
+
 ## 2026-12-23 10:19 (America/Mexico_City) · A/B · Ajustes D87
 - La captura de técnico bloquea exclusivamente la tarifa vigente mediante el servicio de Tarifas antes de los tramos; conserva la tarifa congelada y devuelve 409 si falta una vigente. Prueba E2E verifica el orden de locks y ausencia de FOR UPDATE sobre usuarios.
 - Motivo obligatorio para técnico y opcional para proveedor, máximo 400 caracteres; modal, Request, servicio, contrato y guion alineados. Se verifica auditoría con motivo cuando se proporciona.

@@ -12,7 +12,7 @@
         <tbody id="ejecucion-materiales"></tbody>
         <tfoot><tr><th scope="row" colspan="5">Total materiales</th><th class="text-end" id="ejecucion-total-estimado">—</th><th class="text-end" id="ejecucion-total-real">—</th></tr></tfoot>
     </table></div></div>
-    <button type="submit" id="guardar-ejecucion" class="btn srv-btn srv-btn-primario d-none" data-permiso="SRV_ORDENES|w">Guardar ejecución</button>
+    <button type="submit" id="guardar-ejecucion" class="btn srv-btn srv-btn-primario d-none" data-permiso="SRV_ORDENES|w">Guardar observaciones</button>
 </fieldset></form>
 <section id="ot-almacen" class="d-none mt-3" aria-labelledby="ot-almacen-titulo">
     <h6 id="ot-almacen-titulo">Materiales de almacén</h6>

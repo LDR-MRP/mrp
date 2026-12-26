@@ -44,7 +44,11 @@ class Element {
     on(event, callback) { this.events[event] = callback; return this; }
     toArray() { return this.childrenList; }
     get() { return this.childrenList; }
-    children() { return this; }
+    children(selector) {
+        if (selector) return this;
+        return {length: this.childrenList.length, eq: i => this.childrenList[i], toArray: () => this.childrenList};
+    }
+    appendTo(target) { target.append(this); return this; }
     map(callback) { return {get: () => this.childrenList.map((child, index) => callback(index, child))}; }
 }
 
@@ -165,7 +169,7 @@ const order = {idorden: 42, folio: 'OT-2026-000042', materiales_historicos: 0, p
     screen.renderExecution(executionActivity, 1);
     const technicalRead = executionList.childrenList[0].childrenList.find(child => child.attrs.class?.includes('srv-ejecucion-lectura'));
     check(technicalRead.childrenList.map(cell => cell.text() ?? cell.childrenList[0]?.text()).join('|') ===
-        'Tarifa por hora|156.2500|Horas hombre|0 h de 5 h estimadas|Tiempo de la actividad|Sin tramos registrados|Inicio y fin|—|Costo real de mano de obra|—|Observaciones|—', 'Actividad técnica alinea etiquetas y valores en una cuadrícula de lectura');
+        'Tarifa por hora|$156.25 / h|Horas hombre|0 h de 5 h estimadas|Tiempo de la actividad|Sin tramos registrados|Inicio y fin|—|Costo real de mano de obra|—|Observaciones|—', 'Actividad técnica alinea etiquetas y valores en una cuadrícula de lectura');
     screen.renderExecution({...executionActivity, tipo_ejecutor: 'proveedor', idproveedor_mrp: '7', proveedor_razon_social: 'Proveedor'}, 2);
     const externalRead = executionList.childrenList[1].childrenList.find(child => child.attrs.class?.includes('srv-ejecucion-lectura'));
     check(externalRead.childrenList.map(cell => cell.text() ?? cell.childrenList[0]?.text()).join('|') ===
@@ -200,6 +204,82 @@ const order = {idorden: 42, folio: 'OT-2026-000042', materiales_historicos: 0, p
     screen.manualCaptureButton(forbiddenRow, executionActivity, true);
     check(!forbiddenRow.childrenList.length, 'D87 permiso de escritura');
     screen.modal = originalModal;
+    // Presentación de Ejecución: campos únicos, tabla y jerarquía de acciones.
+    const descendants = node => [node, ...node.childrenList.filter(child => child instanceof Element).flatMap(descendants)];
+    const labels = node => descendants(node).map(child => child.text()).filter(value => value != null);
+    const renderCard = activity => {
+        executionList.empty();
+        screen.renderExecution(activity, 1);
+        return executionList.childrenList[0];
+    };
+    const optionalRow = screen.optionalRow;
+    screen.optionalRow = () => {}; // Solo comprobamos la presentación; la lógica de captura permanece igual.
+    permissions.add('1:w');
+    screen.data = {...order, estatus: 'en_proceso', evidencias: []};
+    const started = {...executionActivity, fecha_inicio: '2026-12-23 09:00:00', observaciones: '<Nota de taller>', costo_real: 0};
+    const openSegment = {ciclo: 1, tipo: 'trabajo', tecnico: 'Técnico', inicio: started.fecha_inicio, fin: null, revision: 'no_requiere'};
+    let card = renderCard({...started, tramos: [openSegment]});
+    check(labels(card).filter(text => text === 'Observaciones').length === 1
+        && descendants(card).filter(node => node.attrs.name === 'observaciones').length === 1
+        && descendants(card).find(node => node.attrs.name === 'observaciones').val() === '<Nota de taller>', 'Observaciones editables se muestran una sola vez');
+    const runningRead = card.childrenList.find(node => node.attrs.class?.includes('srv-ejecucion-lectura'));
+    const pairs = Object.fromEntries(runningRead.childrenList.filter((_, i) => i % 2 === 0).map((node, i) =>
+        [node.text(), runningRead.childrenList[2 * i + 1].text() ?? runningRead.childrenList[2 * i + 1].childrenList[0]?.text()]));
+    check(pairs['Costo real de mano de obra'] === 'En curso' && pairs['Tiempo de la actividad'] === 'En curso', 'Tramo abierto muestra tiempo y costo en curso');
+    const tableColumns = node => descendants(node).find(child => child.attrs.class?.includes('srv-tramos-tabla')).childrenList[0].childrenList[0].childrenList.map(cell => cell.text());
+    check(tableColumns(card).join('|') === 'Ciclo|Tipo|Técnico|Inicio|Fin|Horas', 'Oculta columnas de revisión y observaciones vacías');
+    permissions.delete('1:w');
+    card = renderCard({...started, costo_real: null, tramos: [{...openSegment, revision: 'por_revisar', observaciones: '<Nota del tramo>'}]});
+    const readOnly = card.childrenList.find(node => node.attrs.class?.includes('srv-ejecucion-lectura'));
+    check(labels(readOnly).filter(text => text === 'Observaciones').length === 1 && labels(readOnly).includes('<Nota de taller>') && !descendants(card).some(node => node.attrs.name === 'observaciones'), 'Observaciones de lectura únicas y texto literal');
+    check(tableColumns(card).slice(-2).join('|') === 'Revisión|Observaciones' && labels(card).includes('<Nota del tramo>'), 'Conserva columnas con contenido');
+    card = renderCard({...started, costo_real: null, tramos: [{...openSegment, revision: 'revisado'}]});
+    check(tableColumns(card).at(-1) === 'Revisión' && !tableColumns(card).includes('Observaciones'), 'Revisión visible aunque no haya notas');
+    card = renderCard({...started, costo_real: null, tramos: [{...openSegment, observaciones: 'Nota'}]});
+    check(tableColumns(card).at(-1) === 'Observaciones' && !tableColumns(card).includes('Revisión'), 'Notas visibles aunque no haya revisión');
+    permissions.add('1:w');
+
+    const supplier = {...executionActivity, tipo_ejecutor: 'proveedor', idproveedor_mrp: '7', proveedor_razon_social: 'Proveedor'};
+    const footer = node => node.childrenList.find(child => child.attrs.class?.includes('srv-ejecucion-acciones'));
+    const buttons = node => (footer(node)?.childrenList || []).filter(child => child.attrs.type === 'button');
+    const primary = node => node.attrs.class?.includes('srv-btn-primario');
+    screen.data = {...order, estatus: 'autorizada', actividades: [supplier], evidencias: []};
+    card = renderCard(supplier);
+    check(buttons(card).map(node => node.text()).join('|') === 'Iniciar actividad|Capturar tiempos'
+        && primary(buttons(card)[0]) && !primary(buttons(card)[1]) && !labels(card).includes('Falta factura'), 'Proveedor sin iniciar: inicio primario y captura secundaria');
+    screen.data = {...screen.data, estatus: 'en_proceso'};
+    const supplierStarted = {...supplier, fecha_inicio: started.fecha_inicio};
+    screen.data.actividades = [supplierStarted];
+    card = renderCard(supplierStarted);
+    check(buttons(card).map(node => node.text()).join('|') === 'Capturar tiempos' && primary(buttons(card)[0])
+        && !labels(card).includes('Falta factura'), 'Proveedor iniciado: captura primaria, sin aviso de factura');
+    const supplierFinished = {...supplierStarted, fecha_fin: '2026-12-23 10:00:00'};
+    screen.data.actividades = [supplierFinished];
+    card = renderCard(supplierFinished);
+    check(buttons(card).map(node => node.text()).join('|') === 'Cargar factura' && primary(buttons(card)[0])
+        && labels(card.childrenList[0]).includes('Falta factura') && !labels(footer(card)).includes('Falta factura'), 'Proveedor terminado: factura primaria y chip en encabezado');
+    screen.data.evidencias = [{idevidencia: 20, idactividad: 5, tipo_documento: 'factura', mime: 'application/pdf', nombre_original: 'Factura.pdf'}];
+    card = renderCard(supplierFinished);
+    check(buttons(card).length === 1 && !primary(buttons(card)[0]) && labels(card.childrenList[0]).includes('Factura cargada')
+        && !labels(card).includes('Falta factura'), 'Proveedor con factura conserva acceso secundario');
+    permissions.delete('1:w');
+    card = renderCard(supplierFinished);
+    check(!buttons(card).length, 'Proveedor sin permiso no tiene acciones de escritura');
+    screen.optionalRow = optionalRow;
+    const editableFields = $('#ejecucion-actividades > .ejecucion-actividad :input[name]:enabled, #ejecucion-materiales > .ejecucion-material :input[name]:enabled');
+    const invoiceFields = $('#ejecucion-actividades > .ejecucion-proveedor [name=costo_real]:enabled');
+    editableFields.length = 0;
+    invoiceFields.length = 0;
+    screen.updateExecutionSave(false);
+    check($('#guardar-ejecucion').hasClass('d-none'), 'Sin campos editables se oculta guardar');
+    editableFields.length = 2;
+    screen.updateExecutionSave(false);
+    check(!$('#guardar-ejecucion').hasClass('d-none') && $('#guardar-ejecucion').text() === 'Guardar observaciones', 'Campos editables muestran guardar observaciones');
+    editableFields.length = invoiceFields.length = 1;
+    screen.updateExecutionSave(true);
+    check($('#guardar-ejecucion').text() === 'Guardar importes de factura', 'Conserva etiqueta de guardar factura');
+    screen.updateExecutionSave(false);
+    check($('#guardar-ejecucion').text() === 'Guardar importes de factura', 'Solo importe editable conserva etiqueta de factura en ejecución');
     screen.data = {...order, materiales_historicos: 1};
     const row = new Element().data('idmaterial', 9);
     const container = new Element().append(row);
