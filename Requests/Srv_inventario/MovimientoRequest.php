@@ -10,7 +10,7 @@ class MovimientoRequest extends ReversoRequest
     ];
 
     protected array $fields = ['operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino',
-        'idorden', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto',
+        'idorden', 'idcentro', 'idtecnico', 'idproveedor_mrp', 'referencia', 'idmotivo', 'motivo_texto',
         'confirmar_variacion', 'lineas'];
 
     public function rules(): void
@@ -35,7 +35,16 @@ class MovimientoRequest extends ReversoRequest
         if (in_array($type, ['salida_centro_consumo', 'salida_ot'], true) && $this->input('idtecnico') === null) {
             $this->addError('idtecnico', 'Selecciona el técnico que recibe.');
         }
-        $this->optionalText('proveedor', 255);
+        if (in_array($type, ['compra', 'devolucion_proveedor'], true)) {
+            $providerId = \Srv_proveedorMrpModel::normalizeId($this->input('idproveedor_mrp'));
+            if ($providerId === null) {
+                $this->addError('idproveedor_mrp', 'Selecciona un proveedor válido.');
+            } else {
+                $this->data['idproveedor_mrp'] = $providerId;
+            }
+        } elseif (array_key_exists('idproveedor_mrp', $this->data)) {
+            $this->addError('idproveedor_mrp', 'El proveedor corresponde únicamente a compras y devoluciones a proveedor.');
+        }
         $this->optionalText('referencia', 255);
         if ($this->input('confirmar_variacion') !== null) {
             $this->flag('confirmar_variacion');
@@ -61,8 +70,12 @@ class MovimientoRequest extends ReversoRequest
             }
             $id = $line[$uniqueField] ?? null;
             if (is_scalar($id) && isset($seen[(int)$id])) {
-                $this->addError("lineas.$i.$uniqueField", $type === 'devolucion_ot'
-                    ? 'La línea de origen está repetida en el vale.' : 'El insumo está repetido en el vale.');
+                if ($type === 'salida_ot') {
+                    $this->addError('lineas', 'Cada insumo puede aparecer una sola vez en la salida');
+                } else {
+                    $this->addError("lineas.$i.$uniqueField", $type === 'devolucion_ot'
+                        ? 'La línea de origen está repetida en el vale.' : 'El insumo está repetido en el vale.');
+                }
             }
             if (is_scalar($id)) {
                 $seen[(int)$id] = true;

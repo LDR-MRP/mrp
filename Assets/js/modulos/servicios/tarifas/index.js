@@ -175,7 +175,7 @@ const SrvTarifas = {
             $body.empty();
             const actions = {alta: 'Alta', cambio_salario: 'Cambio de salario', baja: 'Baja', reactivacion: 'Reactivación', recalculo_periodo: 'Recálculo de periodo'};
             (res.data || []).forEach(version => {
-                const $row = this.row([version.created_at, actions[version.accion] ?? version.accion,
+                const $row = this.row([SrvFechas.utc(version.created_at), actions[version.accion] ?? version.accion,
                     this.periodName(version.idperiodo), version.salario_neto, version.horas_periodo, version.tarifa_hora]);
                 $body.append($row.append($('<td>').append(this.chip(version.estado_tarifa)),
                     $('<td>').text(version.motivo ?? '—'), $('<td>').text(version.created_by ?? '—')));

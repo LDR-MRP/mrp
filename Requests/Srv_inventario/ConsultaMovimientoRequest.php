@@ -12,6 +12,28 @@ class ConsultaMovimientoRequest extends BaseInventarioRequest
 
     public function rules(): void
     {
+        if ($this->query === 'pending-supply') {
+            $this->fields = ['idorden', 'plantaid', 'folio', 'modo', 'limit', 'cursor'];
+            foreach (['idorden', 'plantaid', 'cursor'] as $field) {
+                if ($this->input($field) !== null) $this->integer($this->input($field), $field);
+            }
+            $this->text($this->data, 'folio', 'folio');
+            if (is_string($this->input('folio'))) {
+                $this->data['folio'] = trim($this->data['folio']);
+                if (mb_strlen($this->data['folio']) > 60) $this->addError('folio', 'Máximo 60 caracteres.');
+                if ($this->data['folio'] === '') unset($this->data['folio']);
+            }
+            $this->data['modo'] = $this->input('modo', 'surtir');
+            if (!in_array($this->data['modo'], ['surtir', 'adicional', 'devolver'], true)) {
+                $this->addError('modo', 'Modo de surtido no válido.');
+            }
+            $this->data['limit'] = $this->input('limit', 50);
+            $this->integer($this->data['limit'], 'limit');
+            if (is_scalar($this->data['limit']) && (int)$this->data['limit'] > 500) {
+                $this->addError('limit', 'Máximo 500 registros por página.');
+            }
+            return;
+        }
         if ($this->query !== 'movements' || $this->input('idalmacen') !== null) {
             $this->integer($this->input('idalmacen'), 'idalmacen');
         }

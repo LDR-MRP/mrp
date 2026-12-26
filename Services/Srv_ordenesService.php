@@ -29,7 +29,10 @@ class Srv_ordenesService
         ?Srv_camposService $camposService = null,
         ?Srv_agendaModel $agendaModel = null,
         ?Srv_tramoModel $tramoModel = null,
-        private ?Srv_proveedorModel $proveedorModel = null
+        private ?Srv_proveedorMrpModel $proveedorModel = null,
+        private ?Srv_tarifasService $tarifas = null,
+        private ?Srv_flujoService $flujo = null,
+        private ?Srv_relojService $reloj = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -61,32 +64,49 @@ class Srv_ordenesService
         });
     }
 
-    public function catalogs(array $user): ServiceResponse
+    public function catalogs(array $user, mixed $orderId = null): ServiceResponse
     {
-        return $this->run(function () use ($user): array {
+        return $this->run(function () use ($user, $orderId): array {
             $this->permission($user, 'r');
+            $order = null;
+            if ($orderId !== null) {
+                if (filter_var($orderId, FILTER_VALIDATE_INT) === false || (int)$orderId < 1) {
+                    $this->invalid(['idorden' => 'Selecciona una orden válida.']);
+                }
+                $order = $this->order((int)$orderId, $user);
+            }
             $users = $this->pages(fn(int $offset): array =>
                 $this->ordenModel->users((int)$user['plantaid'], 500, $offset));
-            return [
+            $data = [
                 'tipos_servicio' => $this->catalogosService->typeOptions(),
                 'estatus' => array_map(static fn($e): array =>
                     ['valor' => $e->value, 'etiqueta' => $e->label()], Srv_estatusEnum::cases()),
-                'proveedores' => $this->pages(fn(int $offset): array =>
-                    ($this->proveedorModel ??= new Srv_proveedorModel())->activeOptions(500, $offset)),
                 'usuarios' => array_map(static fn(array $u): array =>
                     ['idusuario' => (int)$u['idusuario'], 'nombre' => $u['nombre']], $users),
             ];
+            if ($order !== null) {
+                $canReadRates = defined('SRV_TARIFAS') && $this->policy->can($user, 'r', SRV_TARIFAS);
+                $data['tecnicos_alcance'] = ($this->tarifas ??= new Srv_tarifasService())->estimateOptions((int)$order['plantaid'], $canReadRates);
+                $data['puede_ver_tarifas'] = $canReadRates;
+            }
+            return $data;
         });
     }
 
-    public function supplies(string $query, array $user): ServiceResponse
+    public function supplies(string $query, array $user, ?int $orderId = null): ServiceResponse
     {
-        return $this->run(function () use ($query, $user): array {
+        return $this->run(function () use ($query, $user, $orderId): array {
             $this->permission($user, 'r');
-            return array_map(static fn(array $row): array => [
-                'idinsumo' => (int)$row['idinsumo'], 'clave' => $row['clave'],
-                'descripcion' => $row['descripcion'], 'unidad' => $row['unidad'],
-            ], $this->ordenModel->supplies($query));
+            $order = $orderId === null ? null : $this->order($orderId, $user);
+            return array_map(function (array $row) use ($order): array {
+                $item = ['idinsumo' => (int)$row['idinsumo'], 'clave' => $row['clave'],
+                    'descripcion' => $row['descripcion'], 'unidad' => $row['unidad']];
+                if ($order !== null) {
+                    $estimate = $this->alcanceModel->inventoryEstimate((int)$row['idinsumo'], (int)$order['plantaid']);
+                    if ($estimate) $item += $this->costService->plantEstimate($estimate);
+                }
+                return $item;
+            }, $this->ordenModel->supplies($query));
         });
     }
 
@@ -230,24 +250,32 @@ class Srv_ordenesService
             $config = $this->camposService->configOf($order);
             foreach ($payload['actividades'] as $index => $activity) {
                 $this->validateEstimate($activity, false);
-                $executor = Srv_proveedoresService::executorFields($activity, $this->proveedorModel);
+                $executor = Srv_proveedorMrpService::executorFields($activity, (int)$order['plantaid'], false, $this->proveedorModel);
                 $priorId = (int)($activity['idactividad'] ?? 0);
                 if ($priorId && (!isset($previous[$priorId]) || isset($referenced[$priorId]))) {
                     $this->invalid(['idactividad' => 'La versión anterior debe ser una actividad original única de esta OT.']);
                 }
                 $referenced[$priorId] = true;
                 $values = $this->camposService->rows($config, $activity['campos'] ?? null, "actividades.{$index}.");
+                $estimate = $executor['tipo_ejecutor'] === 'tecnico' && isset($activity['tecnicoid'])
+                    ? ($this->tarifas ??= new Srv_tarifasService())->estimateAssignment($activity, $order, (new Srv_relojService())->now())
+                    : ['costo_estimado' => '0.00'];
                 $id = $this->alcanceModel->insertActivity($idorden,
-                    $executor + $this->fields($activity, 'descripcion horas_estimadas costo_estimado') + ['origen' => 'original'], $uid);
+                    $executor + $estimate + $this->fields($activity, 'descripcion horas_estimadas') + ['origen' => 'original'], $uid);
                 $this->persisted($id);
                 if ($priorId && $executor['tipo_ejecutor'] === 'proveedor'
                     && ($previous[$priorId]['tipo_ejecutor'] ?? 'tecnico') === 'proveedor'
-                    && (int)$previous[$priorId]['idproveedor'] === $executor['idproveedor']) {
+                    && $executor['idproveedor_mrp'] !== null
+                    && (string)($previous[$priorId]['idproveedor_mrp'] ?? '') === $executor['idproveedor_mrp']) {
                     foreach ($this->pages(fn(int $offset): array => $this->evidenciaModel->list($idorden,
                         ['idactividad' => $priorId, 'limit' => 500, 'offset' => $offset])) as $document) {
                         if (in_array($document['tipo_documento'] ?? null, ['cotizacion', 'factura'], true)
                             && (int)($document['estado'] ?? 2) === 2) {
                             $this->persisted($this->evidenciaModel->create($idorden, ['idactividad' => $id] + $document, $uid));
+                            if ($document['tipo_documento'] === 'cotizacion') {
+                                $this->persisted($this->alcanceModel->updateActivity($idorden, $id,
+                                    ['costo_estimado' => $previous[$priorId]['costo_estimado']], $uid));
+                            }
                         }
                     }
                 }
@@ -276,13 +304,17 @@ class Srv_ordenesService
     public function saveExecution(int $idorden, array $payload, array $user): ServiceResponse
     {
         return $this->run(function () use ($idorden, $payload, $user): array {
-            $order = $this->editable($idorden, $user, [Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA]);
-            $invoiceOnly = $order['estatus'] !== Srv_estatusEnum::EN_PROCESO->value;
+            $order = $this->editable($idorden, $user, [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA]);
+            $starting = $order['estatus'] === Srv_estatusEnum::AUTORIZADA->value;
+            $invoiceOnly = !$starting && $order['estatus'] !== Srv_estatusEnum::EN_PROCESO->value;
             if (!is_array($payload['actividades'] ?? null) || !is_array($payload['materiales'] ?? null)) {
                 $this->invalid(['ejecucion' => 'Se requieren actividades y materiales como arreglos.']);
             }
             if ($invoiceOnly && $payload['materiales']) {
                 throw new Exception('En Calidad o Liberada solo se permite capturar la factura de proveedor.', 409);
+            }
+            if ($starting && (!$payload['actividades'] || $payload['materiales'])) {
+                throw new Exception('Registra el inicio de una actividad de proveedor para iniciar la OT.', 409);
             }
             if (!$this->costService->isHistorical($order) && $payload['materiales']) {
                 $this->invalid(['materiales' => 'El consumo real se registra mediante vales de almacén.']);
@@ -300,6 +332,38 @@ class Srv_ordenesService
                     $this->invalid(['idactividad' => 'La actividad no pertenece al alcance autorizado de la OT.']);
                 }
                 $external = ($activities[$id]['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
+                foreach (['captura_manual', 'iniciar_proveedor'] as $action) {
+                    if (array_key_exists($action, $activity) && $activity[$action] !== true) {
+                        $this->invalid([$action => 'Debe ser verdadero.']);
+                    }
+                }
+                if (array_key_exists('captura_manual', $activity) || array_key_exists('motivo_captura', $activity)) {
+                    if ($invoiceOnly) throw new Exception('La captura manual requiere una OT autorizada o en proceso.', 409);
+                    $this->captureManual($order, $activities[$id], $activity, $user);
+                    $order['estatus'] = Srv_estatusEnum::EN_PROCESO->value;
+                    $starting = false;
+                    $activities[$id] = $this->alcanceModel->getActivity($idorden, $id);
+                    continue;
+                }
+                if (!empty($activity['iniciar_proveedor'])) {
+                    if ($invoiceOnly || !$external || !empty($activities[$id]['fecha_inicio'])) {
+                        throw new Exception('La actividad de proveedor no puede iniciarse en su estado actual.', 409);
+                    }
+                    $activity = ['idactividad' => $id, 'fecha_inicio' => ($this->reloj ??= new Srv_relojService())->now()];
+                } elseif (!$invoiceOnly && !in_array($id, $measured, true)) {
+                    foreach (['fecha_inicio', 'fecha_fin', 'horas_reales'] as $key) {
+                        $old = $activities[$id][$key] ?? null;
+                        $same = $key === 'horas_reales' && isset($activity[$key], $old)
+                            ? (float)$activity[$key] === (float)$old : ($activity[$key] ?? null) === $old;
+                        if (array_key_exists($key, $activity) && !$same) {
+                            $this->invalid(['motivo_captura' => $external ? 'Usa Capturar tiempos con inicio y fin.'
+                                : 'Usa Capturar tiempos con inicio, fin y motivo.']);
+                        }
+                    }
+                }
+                if ($starting && (!$external || empty($activity['fecha_inicio']))) {
+                    throw new Exception('Registra el inicio de una actividad de proveedor para iniciar la OT.', 409);
+                }
                 if ($invoiceOnly && (!$external || !isset($activity['costo_real'])
                     || array_diff(array_keys($activity), ['idactividad', 'costo_real']))) {
                     throw new Exception('En Calidad o Liberada solo se permite capturar la factura de proveedor.', 409);
@@ -339,7 +403,15 @@ class Srv_ordenesService
                         $this->invalid(['fecha_inicio' => 'Se requiere inicio y el fin no puede ser anterior.']);
                     }
                 }
+                if ($order['estatus'] === Srv_estatusEnum::AUTORIZADA->value) {
+                    ($this->flujo ??= new Srv_flujoService($this->ordenModel, $this->alcanceModel, $this->inspeccionModel,
+                        $this->evidenciaModel, $this->policy, $this->costService, $this->camposService,
+                        $this->agendaModel, $this->tramoModel, tarifas: $this->tarifas))->startActivity($order, $id, $user);
+                    $order['estatus'] = Srv_estatusEnum::EN_PROCESO->value;
+                    $starting = false;
+                }
                 $this->persisted($this->alcanceModel->updateActivity($idorden, $id, $values, $uid));
+                $activities[$id] = $merged;
             }
             foreach ($payload['materiales'] as $material) {
                 if (!is_array($material)) {
@@ -360,6 +432,99 @@ class Srv_ordenesService
             $this->audit($idorden, $uid, AuditAction::UPDATED, $invoiceOnly ? 'Registro de importe de factura de proveedor.' : 'Registro de ejecución.');
             return ['costos' => $this->visibleCosts($this->costs($order), $this->policy->can($user, 'r'))];
         }, true);
+    }
+
+    /** D87: el servicio de ejecución ya bloqueó la OT. */
+    private function captureManual(array $order, array $activity, array $payload, array $user): void
+    {
+        $id = (int)$activity['idactividad'];
+        $orderId = (int)$order['idorden'];
+        $uid = (int)$user['id'];
+        $start = $payload['fecha_inicio'] ?? null;
+        $end = $payload['fecha_fin'] ?? null;
+        $reason = $payload['motivo_captura'] ?? '';
+        $external = ($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
+        $this->dateValue($start, 'Y-m-d H:i:s', 'fecha_inicio');
+        $this->dateValue($end, 'Y-m-d H:i:s', 'fecha_fin');
+        $now = ($this->reloj ??= new Srv_relojService())->now();
+        if ($start >= $end || $end > $now) {
+            $this->invalid(['fecha_fin' => 'El fin debe ser posterior al inicio y no posterior a ahora.']);
+        }
+        if (!is_string($reason) || mb_strlen($reason) > 400 || (!$external && trim($reason) === '')) {
+            $this->invalid(['motivo_captura' => $external ? 'El motivo debe ser texto de máximo 400 caracteres.'
+                : 'Indica el motivo de la captura (máximo 400 caracteres).']);
+        }
+        $reason = trim($reason);
+        $history = $this->pages(fn(int $offset): array => $this->ordenModel->getHistory($orderId, 500, $offset));
+        $authorized = null;
+        $cycle = 1;
+        $rejected = null;
+        foreach ($history as $entry) {
+            if ($entry['accion'] === Srv_accionEnum::AUTORIZAR->value) $authorized = $entry['created_at'];
+            if ($entry['accion'] === Srv_accionEnum::RECHAZAR_CALIDAD->value) {
+                ++$cycle;
+                $rejected = $entry['created_at'];
+            }
+        }
+        $local = static fn(string $date): string => (new DateTimeImmutable($date, new DateTimeZone('UTC')))
+            ->setTimezone(new DateTimeZone('America/Mexico_City'))->format('Y-m-d H:i:s');
+        if ($activity['origen'] === 'adicional' && !empty($activity['fecha_resolucion'])
+            && $start < $local($activity['fecha_resolucion'])) {
+            $this->invalid(['fecha_inicio' => 'El inicio no puede ser anterior a la autorización del adicional.']);
+        }
+        if ($authorized === null || $start < $local($authorized) || ($rejected !== null && $start < $local($rejected))) {
+            $this->invalid(['fecha_inicio' => 'El inicio no puede ser anterior a la autorización o al reproceso vigente.']);
+        }
+        if ($external && (isset($payload['horas_reales']) || isset($payload['tecnicoid']) || isset($payload['tarifa_hora']))) {
+            $this->invalid(['horas_reales' => 'El proveedor no registra horas hombre.']);
+        }
+        $totals = $external ? ['tramos' => 0, 'abiertos' => 0] : $this->tramos()->totals($id);
+        $current = $external ? 0 : (int)$this->tramos()->totals($id, $cycle)['tramos'];
+        $previousCycle = $cycle > 1 && ($current < (int)$totals['tramos']
+            || ($rejected !== null && !empty($activity['fecha_fin']) && $activity['fecha_fin'] <= $local($rejected)));
+        if ((int)$totals['abiertos'] > 0 || (!empty($activity['fecha_fin']) && (!$previousCycle || $current > 0))) {
+            throw new Exception('La actividad tiene un tramo abierto o ya está terminada.', 409);
+        }
+        if ($order['estatus'] === Srv_estatusEnum::AUTORIZADA->value) {
+            ($this->flujo ??= new Srv_flujoService($this->ordenModel, $this->alcanceModel, $this->inspeccionModel,
+                $this->evidenciaModel, $this->policy, $this->costService, $this->camposService,
+                $this->agendaModel, $this->tramoModel, tarifas: $this->tarifas))->startActivity($order, $id, $user, true);
+            $activity = $this->alcanceModel->getActivity($orderId, $id);
+        }
+        $author = $this->ordenModel->captureAuthor($uid);
+        $reasonNote = $reason === '' ? '' : ". Motivo: {$reason}";
+        $note = "Capturado manualmente por {$author}" . $reasonNote;
+        if (!empty($activity['observaciones'])) $note .= "\n" . $activity['observaciones'];
+        if ($external) {
+            $this->persisted($this->alcanceModel->updateActivity($orderId, $id,
+                ['fecha_inicio' => $start, 'fecha_fin' => $end, 'observaciones' => $note], $uid));
+        } else {
+            $tech = (int)($activity['tecnicoid'] ?? 0);
+            if (!$tech) throw new Exception('Asigna un técnico antes de capturar tiempos.', 409);
+            // La tarifa vigente serializa capturas del mismo técnico, incluso si ya tiene tarifa congelada.
+            try {
+                $rate = ($this->tarifas ??= new Srv_tarifasService())->lockActiveRate($tech);
+            } catch (Exception $e) {
+                if ($e instanceof PDOException && in_array((int)($e->errorInfo[1] ?? 0), [1205, 1213], true)) {
+                    throw new Exception('Otro registro de tiempo está en curso. Vuelve a intentar.', 409, $e);
+                }
+                if ($e->getCode() !== 422) throw $e;
+                throw new Exception('El técnico no tiene tarifa vigente; solicita al coordinador que la registre en Tarifas', 409, $e);
+            }
+            if (!isset($activity['tarifa_hora'])) {
+                $this->persisted($this->alcanceModel->updateActivity($orderId, $id, $rate + ['tarifa_asignada_at' => $now], $uid));
+            }
+            try {
+                (new Srv_tiemposService($this->tramos(), $this->alcanceModel))->captureClosed(
+                    $orderId, $id, $cycle, $tech, $start, $end, $reason, $now, $uid);
+            } catch (PDOException $e) {
+                if (!in_array((int)($e->errorInfo[1] ?? 0), [1205, 1213], true)) throw $e;
+                throw new Exception('Otro registro de tiempo está en curso. Vuelve a intentar.', 409, $e);
+            }
+            $this->persisted($this->alcanceModel->updateActivity($orderId, $id, ['observaciones' => $note], $uid));
+        }
+        $this->audit($orderId, $uid, AuditAction::UPDATED,
+            "Actividad {$id}: captura manual por {$author} ({$uid}). Inicio: {$start}. Fin: {$end}" . $reasonNote . '.');
     }
 
     private function visibleCosts(array $costs, bool $canRead): array
@@ -433,6 +598,14 @@ class Srv_ordenesService
             if (!$historical) {
                 $item['idinsumo'] = isset($material['idinsumo']) ? (int)$material['idinsumo'] : null;
                 $item['cantidad_consumida'] = $item['costo_unitario_real'] = null;
+                if ($canReadCosts && $order['estatus'] === 'inspeccionada' && $item['idinsumo'] !== null) {
+                    $estimate = $this->alcanceModel->inventoryEstimate($item['idinsumo'], (int)$order['plantaid']);
+                    if ($estimate) {
+                        $plant = $this->costService->plantEstimate($estimate);
+                        $item['costo_en_planta'] = $plant['costo_en_planta'];
+                        $item['costo_unitario_planta'] = $plant['costo_unitario_estimado'];
+                    }
+                }
             }
             if (!$canReadCosts) {
                 $item['costo_unitario_estimado'] = $item['costo_unitario_real'] = null;
@@ -448,8 +621,17 @@ class Srv_ordenesService
             $values[(int)$value['idactividad']][] = $this->numbers(
                 $this->fields($value, 'clave etiqueta tipo_dato valor idopcion'), ['idopcion']);
         }
+        $pendingProviderIds = [];
         foreach ($activities as $activity) {
-            $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion tipo_ejecutor idproveedor proveedor_razon_social proveedor_rfc');
+            if (($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor' && isset($activity['idproveedor_mrp'])
+                && !$this->providerFrozen($activity)) {
+                $pendingProviderIds[] = (string)$activity['idproveedor_mrp'];
+            }
+        }
+        $providers = $pendingProviderIds === [] ? [] : array_column(
+            ($this->proveedorModel ??= new Srv_proveedorMrpModel())->identities($pendingProviderIds, (int)$order['plantaid']), null, 'id');
+        foreach ($activities as $activity) {
+            $item = $this->fields($activity, 'idactividad origen descripcion horas_estimadas costo_estimado tecnicoid tecnico fecha_inicio fecha_fin horas_reales costo_real observaciones estatus_autorizacion tipo_ejecutor idproveedor_mrp proveedor_razon_social proveedor_rfc');
             $item = $this->numbers($item, ['idactividad', 'tecnicoid'], ['horas_estimadas', 'costo_estimado', 'horas_reales', 'costo_real']);
             $item['tipo_ejecutor'] ??= 'tecnico';
             if (!$canReadCosts || ($item['tipo_ejecutor'] === 'tecnico' && isset($activity['tarifa_hora']) && !$canReadRates)) {
@@ -460,7 +642,14 @@ class Srv_ordenesService
                 $item['idhistorial_tarifa'] = isset($activity['idhistorial_tarifa']) ? (int)$activity['idhistorial_tarifa'] : null;
                 $item['tarifa_asignada_at'] = $activity['tarifa_asignada_at'] ?? null;
             }
-            $item['idproveedor'] = isset($item['idproveedor']) ? (int)$item['idproveedor'] : null;
+            $item['idproveedor_mrp'] = isset($item['idproveedor_mrp']) ? (string)$item['idproveedor_mrp'] : null;
+            $item['proveedor_elegible'] = null;
+            if ($item['tipo_ejecutor'] === 'proveedor' && !$this->providerFrozen($activity)) {
+                $provider = $providers[$item['idproveedor_mrp']] ?? [];
+                $item['proveedor_razon_social'] = $provider['razon_social'] ?? null;
+                $item['proveedor_rfc'] = $provider['rfc'] ?? null;
+                $item['proveedor_elegible'] = (int)($provider['elegible'] ?? 0) === 1;
+            }
             $item['campos'] = $values[(int)$activity['idactividad']] ?? [];
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
             $data['actividades'][] = $item;
@@ -488,6 +677,23 @@ class Srv_ordenesService
         $data['historial'] = array_map(fn(array $h): array => $this->fields($h,
             'accion estatus_anterior estatus_nuevo comentario usuario created_at'),
             $this->pages(fn(int $offset): array => $this->ordenModel->getHistory($id, 500, $offset)));
+        $lastRejection = null;
+        $cycle = 1;
+        foreach ($data['historial'] as $entry) {
+            if ($entry['accion'] === Srv_accionEnum::RECHAZAR_CALIDAD->value) {
+                $lastRejection = $entry['created_at'];
+                ++$cycle;
+            }
+        }
+        $rejectionLocal = $lastRejection === null ? null : (new DateTimeImmutable($lastRejection, new DateTimeZone('UTC')))
+            ->setTimezone(new DateTimeZone('America/Mexico_City'))->format('Y-m-d H:i:s');
+        foreach ($data['actividades'] as &$item) {
+            $segments = $item['tramos'] ?? [];
+            $currentSegments = array_filter($segments, fn(array $segment): bool => (int)$segment['ciclo'] === $cycle);
+            $item['captura_tiempos_pendiente'] = empty($item['fecha_fin']) || ($cycle > 1 && !$currentSegments
+                && ($segments || ($rejectionLocal !== null && $item['fecha_fin'] <= $rejectionLocal)));
+        }
+        unset($item);
         $data['costos'] = $this->visibleCosts($costs, $canReadCosts);
         return $data;
     }
@@ -612,7 +818,10 @@ class Srv_ordenesService
             $this->invalid(['unidad' => 'La unidad es obligatoria.']);
         }
         $provider = !$material && ($row['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
-        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado']) as $key) {
+        if (!$material && array_key_exists('costo_estimado', $row)) {
+            $this->invalid(['costo_estimado' => 'El importe se calcula con la tarifa o se registra al cargar la cotización.']);
+        }
+        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? [] : ['horas_estimadas']) as $key) {
             $this->nonnegative($row[$key] ?? null, $key);
         }
     }
@@ -645,6 +854,11 @@ class Srv_ordenesService
         if (!$date || $date->format($format) !== $value) {
             $this->invalid([$field => 'Fecha no válida.']);
         }
+    }
+
+    private function providerFrozen(array $activity): bool
+    {
+        return isset($activity['proveedor_razon_social'], $activity['proveedor_rfc']);
     }
 
     private function executable(array $activity): bool

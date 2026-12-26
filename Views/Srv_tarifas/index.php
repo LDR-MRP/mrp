@@ -63,4 +63,5 @@
         <div class="modal-footer"><button type="button" class="btn srv-btn" data-bs-dismiss="modal">Cerrar</button></div>
     </div></div></div>
 </div></div></div>
+<script defer src="<?= media(); ?>/js/modulos/servicios/fechas.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>

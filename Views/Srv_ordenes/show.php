@@ -85,6 +85,7 @@
                     <thead><tr><th scope="col" class="srv-tenue fw-semibold">Concepto</th><th scope="col" class="srv-tenue fw-semibold text-end">Estimado / real</th></tr></thead>
                     <tbody id="ot-costos-resumen"></tbody>
                 </table>
+                <p id="ot-sin-costo" class="srv-aviso-curso d-none px-3" role="status"></p>
             </div>
             <div class="srv-card">
                 <h3 class="srv-card-titulo">Actividad reciente</h3>
@@ -96,5 +97,8 @@
     <?php require __DIR__ . '/partials/modales.php'; ?>
 </section>
 </div></div></div>
+<script defer src="<?= media(); ?>/js/modulos/servicios/fechas.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/utils.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/proveedores.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/visor.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>

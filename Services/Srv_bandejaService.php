@@ -2,7 +2,7 @@
 
 /**
  * Bandeja del técnico: solo sus actividades, sin costos. El técnico es siempre el usuario de la
- * sesión. Registrar avance no cambia el estatus de la OT.
+ * sesión. El primer inicio de actividad arranca la OT (D84).
  */
 class Srv_bandejaService extends Srv_tallerService
 {
@@ -22,7 +22,8 @@ class Srv_bandejaService extends Srv_tallerService
         ?Srv_ordenModel $ordenModel = null,
         ?Srv_tiemposService $tiempos = null,
         ?Srv_permisosService $policy = null,
-        ?Srv_relojService $reloj = null
+        ?Srv_relojService $reloj = null,
+        private ?Srv_flujoService $flujo = null
     ) {
         $this->bandejaModel = $bandejaModel ?? new Srv_bandejaModel();
         $this->db = $this->bandejaModel->getConexion();
@@ -90,7 +91,8 @@ class Srv_bandejaService extends Srv_tallerService
             $this->permission($user, 'u', SRV_BANDEJA);
             $orderId = (int)$this->mine($activityId, $user)['idorden'];
             return $this->transaction(function () use ($orderId, $activityId, $user, $action, $next, $payload): array {
-                $this->persisted($this->ordenModel->getForUpdate($orderId));
+                $order = $this->ordenModel->getForUpdate($orderId);
+                $this->persisted($order);
                 $row = $this->mine($activityId, $user);
                 if (!in_array($action, $this->actions($row), true)) {
                     throw new Exception($this->reason($row), 409);
@@ -101,6 +103,10 @@ class Srv_bandejaService extends Srv_tallerService
                         . 'Páusalo, ponlo en proceso o termínalo antes de continuar.', 409);
                 }
                 $now = $this->reloj->now();
+                if ($action === 'iniciar' && $order['estatus'] === Srv_estatusEnum::AUTORIZADA->value) {
+                    ($this->flujo ??= new Srv_flujoService(ordenModel: $this->ordenModel))->startActivity($order, $activityId, $user);
+                    $this->mine($activityId, $user);
+                }
                 $segmentId = (int)$row['idtramo'];
                 if ($segmentId > 0) {
                     $this->tiempos->close($row, $now, $payload['observaciones'] ?? null, $userId);
@@ -134,7 +140,7 @@ class Srv_bandejaService extends Srv_tallerService
     {
         return match (true) {
             $row['idtramo'] !== null => $row['tipo'],
-            (int)$row['tramos_ciclo'] > 0 => self::TERMINADA,
+            (int)$row['tramos_ciclo'] > 0 && !Srv_bandejaModel::currentReprocess($row) => self::TERMINADA,
             (int)$row['tramos_total'] > 0 => self::SIN_INICIAR,
             $row['fecha_fin'] !== null => self::TERMINADA,
             $row['fecha_inicio'] !== null || $row['horas_reales'] !== null => self::MANUAL,
@@ -145,6 +151,9 @@ class Srv_bandejaService extends Srv_tallerService
     /** Con un adicional por autorizar no se puede trabajar más, pero sí detener lo que está abierto. */
     private function actions(array $row): array
     {
+        if ($row['estatus'] === Srv_estatusEnum::AUTORIZADA->value) {
+            return $this->state($row) === self::SIN_INICIAR ? ['iniciar'] : [];
+        }
         $working = $row['estatus'] === Srv_estatusEnum::EN_PROCESO->value;
         if (!$working && $row['estatus'] !== Srv_estatusEnum::ADICIONAL_POR_AUTORIZAR->value) {
             return [];
@@ -160,7 +169,7 @@ class Srv_bandejaService extends Srv_tallerService
     private function reason(array $row): string
     {
         return match (true) {
-            $row['estatus'] === Srv_estatusEnum::AUTORIZADA->value => 'La OT todavía no está en proceso. Pide al coordinador que la inicie.',
+            in_array($row['estatus'], ['registrada', 'inspeccionada', 'por_autorizar'], true) => 'La OT aún no está autorizada',
             $this->state($row) === self::MANUAL => 'Esta actividad ya tiene tiempos capturados a mano. Continúa su registro en Ejecución.',
             $this->state($row) === self::TERMINADA => 'La actividad ya está terminada.',
             default => 'La acción no está disponible en el estado actual de la actividad. Recarga tu bandeja.',
@@ -195,7 +204,7 @@ class Srv_bandejaService extends Srv_tallerService
             $work += Srv_tiemposService::seconds($row['inicio'], $now);
         }
         $end = $measured && (int)$totals['abiertos'] === 0 ? $totals['fin'] : $now;
-        return [
+        $item = [
             'idactividad' => (int)$row['idactividad'], 'actividad' => $row['actividad'], 'origen' => $row['origen'],
             'folio' => $row['folio'], 'vin' => $row['vin'], 'vin_modelo' => $row['vin_modelo'], 'estatus' => $row['estatus'],
             'ciclo' => (int)$row['ciclo'], 'reproceso' => (int)$row['ciclo'] > 1 && (int)$row['tramos_total'] > (int)$row['tramos_ciclo'],
@@ -208,5 +217,21 @@ class Srv_bandejaService extends Srv_tallerService
             'horas_actividad' => $measured ? round(Srv_tiemposService::seconds($totals['inicio'], $end) / 3600, 2) : 0.0,
             'acciones' => $this->actions($row),
         ];
+        if (Srv_bandejaModel::currentReprocess($row)) {
+            $rejection = $this->bandejaModel->latestQualityRejection((int)$row['idorden']);
+            if ($rejection) {
+                $points = json_decode((string)$rejection['respuestas'], true);
+                $failed = [];
+                foreach (is_array($points) ? $points : [] as $point) {
+                    if (!is_array($point) || ($point['valor'] ?? null) !== 'rechazado' || !is_string($point['etiqueta'] ?? null)) continue;
+                    $failed[] = ['etiqueta' => $point['etiqueta'], 'valor' => 'rechazado',
+                        'comentario' => is_string($point['comentario'] ?? null) ? $point['comentario'] : null];
+                }
+                $item['rechazo_calidad'] = ['intento' => (int)$rejection['intento'], 'puntos' => $failed,
+                    'observaciones' => $rejection['observaciones'], 'usuario' => $rejection['usuario'], 'created_at' => $rejection['created_at'],
+                    'evidencias' => $this->bandejaModel->rejectionEvidence((int)$row['idorden'], (int)$rejection['idinspeccion'])];
+            }
+        }
+        return $item;
     }
 }

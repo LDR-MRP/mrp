@@ -248,6 +248,8 @@ Route::get('api/v1/service-orders/evidences/{evId}/file', [Srv_ordenesController
 Route::post('api/v1/service-orders', [Srv_ordenesController::class, 'store'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/{id}', [Srv_ordenesController::class, 'show'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/{id}/consumption', [Srv_ordenesController::class, 'consumption'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/{id}/providers', [Srv_ordenesController::class, 'providers'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-orders/{id}/providers/{providerId}', [Srv_ordenesController::class, 'providerDetail'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-orders/{id}', [Srv_ordenesController::class, 'update'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-orders/{id}/inspection', [Srv_ordenesController::class, 'inspect'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-orders/{id}/scope', [Srv_ordenesController::class, 'saveScope'])->middleware([AuthMiddleware::class]);
@@ -277,17 +279,6 @@ Route::post('api/v1/service-catalogs/fields/{id}/status', [Srv_catalogosControll
 Route::post('api/v1/service-catalogs/types/{id}/checklist', [Srv_catalogosController::class, 'storeChecklistItem'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-catalogs/checklist/{id}', [Srv_catalogosController::class, 'updateChecklistItem'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-catalogs/checklist/{id}/status', [Srv_catalogosController::class, 'checklistStatus'])->middleware([AuthMiddleware::class]);
-// Servicios: proveedores
-Route::get('api/v1/service-catalogs/provider-types', [Srv_catalogosController::class, 'providerTypes'])->middleware([AuthMiddleware::class]);
-Route::get('api/v1/service-catalogs/provider-types/{id}', [Srv_catalogosController::class, 'showProviderType'])->middleware([AuthMiddleware::class]);
-Route::post('api/v1/service-catalogs/provider-types', [Srv_catalogosController::class, 'storeProviderType'])->middleware([AuthMiddleware::class]);
-Route::put('api/v1/service-catalogs/provider-types/{id}', [Srv_catalogosController::class, 'updateProviderType'])->middleware([AuthMiddleware::class]);
-Route::post('api/v1/service-catalogs/provider-types/{id}/status', [Srv_catalogosController::class, 'providerTypeStatus'])->middleware([AuthMiddleware::class]);
-Route::get('api/v1/service-catalogs/providers', [Srv_catalogosController::class, 'providers'])->middleware([AuthMiddleware::class]);
-Route::get('api/v1/service-catalogs/providers/{id}', [Srv_catalogosController::class, 'showProvider'])->middleware([AuthMiddleware::class]);
-Route::post('api/v1/service-catalogs/providers', [Srv_catalogosController::class, 'storeProvider'])->middleware([AuthMiddleware::class]);
-Route::put('api/v1/service-catalogs/providers/{id}', [Srv_catalogosController::class, 'updateProvider'])->middleware([AuthMiddleware::class]);
-Route::post('api/v1/service-catalogs/providers/{id}/status', [Srv_catalogosController::class, 'providerStatus'])->middleware([AuthMiddleware::class]);
 // Servicios: tarifas
 Route::get('api/v1/service-rates/technicians', [Srv_tarifasController::class, 'index'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-rates/technicians/{id}/history', [Srv_tarifasController::class, 'history'])->middleware([AuthMiddleware::class]);
@@ -302,6 +293,8 @@ Route::get('api/v1/service-inventory/users', [Srv_inventarioController::class, '
 Route::get('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'warehouses'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'storeWarehouse'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/warehouses/{id}', [Srv_inventarioController::class, 'showWarehouse'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/warehouses/{id}/providers', [Srv_movimientosController::class, 'providers'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/warehouses/{id}/providers/{providerId}', [Srv_movimientosController::class, 'providerDetail'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-inventory/warehouses/{id}', [Srv_inventarioController::class, 'updateWarehouse'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-inventory/warehouses/{id}/status', [Srv_inventarioController::class, 'warehouseStatus'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/warehouses/{id}/levels', [Srv_inventarioController::class, 'levels'])->middleware([AuthMiddleware::class]);
@@ -341,6 +334,7 @@ Route::post('api/v1/service-inventory/movements/{id}/reverse', [Srv_movimientosC
 Route::get('api/v1/service-inventory/stock', [Srv_movimientosController::class, 'stock'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/kardex', [Srv_movimientosController::class, 'kardex'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/orders/{id}/outputs', [Srv_movimientosController::class, 'orderOutputs'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-inventory/orders/pending-supply', [Srv_movimientosController::class, 'pendingSupply'])->middleware([AuthMiddleware::class]);
 
 // Servicios: agenda del taller
 Route::get('api/v1/service-schedule', [Srv_agendaController::class, 'index'])->middleware([AuthMiddleware::class]);

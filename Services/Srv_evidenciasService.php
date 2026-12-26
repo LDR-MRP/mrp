@@ -26,7 +26,8 @@ class Srv_evidenciasService
         ?Srv_inspeccionModel $inspeccionModel = null,
         ?Srv_permisosService $policy = null,
         ?Srv_flujoService $workflow = null,
-        private ?Srv_alcanceModel $alcanceModel = null
+        private ?Srv_alcanceModel $alcanceModel = null,
+        private ?Srv_bandejaModel $bandejaModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -39,7 +40,8 @@ class Srv_evidenciasService
     /** #24. Las rutas devueltas son internas; nunca enviarlas al cliente. */
     public function store(
         int $idorden, string $etapa, array $files, array $user,
-        ?int $idinspeccion = null, string $tipoArchivo = 'foto', ?int $idactividad = null, ?string $tipoDocumento = null
+        ?int $idinspeccion = null, string $tipoArchivo = 'foto', ?int $idactividad = null, ?string $tipoDocumento = null,
+        mixed $importeCotizacion = null
     ): array {
         $rutas = [];
         if ($this->db->inTransaction()) {
@@ -51,10 +53,22 @@ class Srv_evidenciasService
             if ($idactividad !== null || $tipoDocumento !== null) {
                 $this->validateDocument($order, $idactividad, $tipoDocumento, $tipoArchivo, $idinspeccion);
             }
+            if ($tipoDocumento === 'cotizacion'
+                && (!is_numeric($importeCotizacion) || !is_finite((float)$importeCotizacion) || (float)$importeCotizacion <= 0
+                    || !preg_match('/^\d{1,12}(?:\.\d{1,2})?$/D', (string)$importeCotizacion))) {
+                $this->invalid(['importe_cotizacion' => 'Captura un importe de cotización mayor que cero, con hasta dos decimales.']);
+            }
             $this->validateContext($idorden, $etapa, $tipoArchivo, $idinspeccion);
             $entries = $this->entries($files, $tipoArchivo, 'archivos');
             $validated = $this->validateFiles($entries);
             $result = $this->writeFiles($idorden, $etapa, $validated, $user, $idinspeccion, $rutas, $idactividad, $tipoDocumento);
+            if ($tipoDocumento === 'cotizacion') {
+                $this->persisted($this->alcanceModel->updateActivity($idorden, $idactividad,
+                    ['costo_estimado' => (string)$importeCotizacion], (int)$user['id']));
+                $total = (new Srv_costosService())->estimatedOrder($idorden, $this->alcanceModel);
+                $this->persisted($this->ordenModel->updateTotals($idorden, $total,
+                    isset($order['total_real']) ? (float)$order['total_real'] : null, (int)$user['id']));
+            }
             if ($tipoDocumento !== null) {
                 $this->persisted($this->ordenModel->logAudit($idorden, AuditAction::UPDATED,
                     'Documento de proveedor: ' . $tipoDocumento . ', actividad ' . $idactividad, (int)$user['id']));
@@ -154,8 +168,11 @@ class Srv_evidenciasService
         if (!$row) {
             throw new Exception('Evidencia no encontrada.', 404);
         }
-        $this->visibleOrder((int)$row['idorden'], $user);
-        $this->permission($user, 'r');
+        $order = $this->ordenModel->get((int)$row['idorden']);
+        if (!$order || (!($this->policy->can($user, 'r') && $this->policy->canView($user, $order))
+            && !$this->canDownloadRejection($row, $user))) {
+            throw new Exception('Evidencia no encontrada.', 404);
+        }
         $root = realpath($this->projectRoot() . '/storage/srv_evidencias');
         $path = realpath($this->projectRoot() . '/' . $row['ruta']);
         if ($root === false || $path === false || !str_starts_with($path, $root . DIRECTORY_SEPARATOR)
@@ -189,6 +206,21 @@ class Srv_evidenciasService
         } finally {
             fclose($stream);
         }
+    }
+
+    private function canDownloadRejection(array $row, array $user): bool
+    {
+        if (!defined('SRV_BANDEJA') || !$this->policy->can($user, 'r', SRV_BANDEJA)
+            || ($row['etapa'] ?? null) !== 'calidad' || empty($row['idinspeccion'])
+            || isset($row['idactividad']) || isset($row['tipo_documento'])) return false;
+        $model = $this->bandejaModel ??= new Srv_bandejaModel();
+        $orderId = (int)$row['idorden'];
+        foreach ($model->activities((int)$user['id'], null, $orderId) as $activity) {
+            if (!Srv_bandejaModel::currentReprocess($activity)) continue;
+            $latest = $model->latestQualityRejection($orderId);
+            return $latest && (int)$latest['idinspeccion'] === (int)$row['idinspeccion'];
+        }
+        return false;
     }
 
     private function entries(mixed $files, string $tipo, string $field): array
@@ -350,6 +382,9 @@ class Srv_evidenciasService
         $activity = ($this->alcanceModel ??= new Srv_alcanceModel())->getActivity((int)$order['idorden'], $activityId);
         if (!$activity || ($activity['tipo_ejecutor'] ?? 'tecnico') !== 'proveedor') {
             $this->invalid(['idactividad' => 'Selecciona una actividad vigente de proveedor de esta OT.']);
+        }
+        if (!isset($activity['idproveedor_mrp'])) {
+            $this->invalid(['idproveedor_mrp' => 'Selecciona el proveedor antes de cargar la cotización']);
         }
         $pending = $activity['origen'] === 'original'
             ? in_array($order['estatus'], [Srv_estatusEnum::INSPECCIONADA->value, Srv_estatusEnum::POR_AUTORIZAR->value], true)

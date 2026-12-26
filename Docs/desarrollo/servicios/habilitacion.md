@@ -1,8 +1,8 @@
 # Procedimiento de habilitación por ambiente
 
-Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller, bandeja del técnico, tarifas y almacén) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`), proveedores y tarifas de MVP4 (`srv_008` y `srv_009`) y almacén de MVP6 (`srv_010` y `srv_011`).
+Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller, bandeja del técnico, tarifas y almacén) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`), tarifas de MVP4 e integración de proveedores MRP (D82) (`srv_008` y `srv_009`) y almacén de MVP6 (`srv_010` y `srv_011`).
 
-**Importa el orden:** la base y las constantes van **antes** de publicar el código. Por eso los pasos 1 a 3 se hacen antes de integrar el PR. El código anterior sigue funcionando con la base ya migrada.
+**Importa el orden:** la base y las constantes van **antes** de publicar el código. Por eso los pasos 1 a 3 se hacen antes de integrar el PR. D82 requiere publicar conjuntamente el código nuevo y el esquema final de Servicios. La variante A se aplica porque pruebasmrp carece de tablas srv_ y no existe otro ambiente con el esquema legado. En local se descartan los datos de prueba de Servicios y se reconstruye desde srv_001.
 
 Para MVP6, coordina la ventana de publicación para que no se abran OT entre `srv_010` y la publicación del código. El script identifica las OT existentes como históricas y cambia el valor por omisión de las nuevas a 0. Las OT creadas desde ese punto deben operar sus materiales con el código de almacén.
 
@@ -27,16 +27,43 @@ Corre los scripts de `migrations/` en este orden usando `mysql --default-charact
 | 5 | `srv_005_agenda.sql` | 4 tablas del taller: lugares, programación, tramos y correcciones | Sin errores |
 | 6 | `srv_006_modulos_taller.sql` | Módulos Agenda del taller y Bandeja del técnico | Imprime los cinco `idmodulo`; ninguno sale `NULL` |
 | 7 | `srv_007_checklist_inicial.sql` | Columna `checklist` en `srv_cat_checklist` (`inicial` o `calidad`) y llaves únicas por checklist. No carga reactivos | Muestra la columna y las dos llaves con `checklist` |
-| 8 | `srv_008_proveedores_tarifas.sql` | Cinco tablas de proveedores, periodos, tarifas e historial; columnas de actividades y evidencias | Sin errores, periodos iniciales 48/96/208 horas |
+| 8 | `srv_008_proveedores_tarifas.sql` | Tres tablas de periodos, tarifas e historial; actividades con ID lógico MRP, identidad fiscal congelada y columnas de evidencias | Sin errores, periodos iniciales 48/96/208 horas |
 | 9 | `srv_009_modulo_tarifas.sql` | Módulo Tarifas y permisos del rol local | Imprime SRV_TARIFAS y sus permisos |
-| 10 | `srv_010_almacen_servicio.sql` | 12 tablas de catálogos e inventario, motivos iniciales y parámetro de variación; amplía órdenes y materiales | Sin errores, motivos y umbral inicial de 10 % disponibles; OT existentes marcadas históricas, valor por omisión 0 en nuevas |
+| 10 | `srv_010_almacen_servicio.sql` | 12 tablas de catálogos e inventario, motivos iniciales y parámetro de variación; amplía órdenes y materiales; vales con ID lógico MRP y razón social congelada | Sin errores, motivos y umbral inicial de 10 % disponibles; OT existentes marcadas históricas, valor por omisión 0 en nuevas |
 | 11 | `srv_011_modulo_almacen.sql` | Módulo Almacén con ID reservado 214 y permisos del rol 81 si existe | Imprime `SRV_ALMACEN = 214`; conserva permisos previamente asignados |
 
-- Si el ambiente ya tiene los primeros, basta con los que falten, en orden hasta `srv_011`. Con MVP4 ya habilitado (`srv_009` aplicado), solo faltan `srv_010` y `srv_011`.
+- D82 reescribe `srv_008` y `srv_010` para instalación desde cero. En pruebasmrp se ejecuta la serie completa 001–011; en local legado se usa la reconstrucción descrita abajo. En un esquema final D82 se pueden repetir los scripts. No hay srv_012.
 - Si `srv_011` devuelve `NULL` para SRV_ALMACEN, revisar la colisión del ID 214 o del título antes de publicar. El script no crea permisos si no identifica el módulo reservado.
 - `srv_010` conserva la clasificación histórica al volver a ejecutarse. Los materiales anteriores quedan con `idinsumo` nullable y se conservan sus cantidades y costos manuales; las OT nuevas se crean con `materiales_historicos=0`. El script no convierte inventarios existentes en vales iniciales.
 - Si un script falla, corrige la causa y vuelve a correrlo completo.
-- Los archivos `*_rollback_local.sql` son solo para equipos locales. No se usan en staging ni en producción.
+- Los archivos `*_rollback_local.sql` anteriores corresponden a sus esquemas de origen. Para la reconstrucción local D82 se usa el archivo indicado abajo.
+
+### Reconstrucción local D82 (variante A)
+
+Cristian ejecuta desde la raíz del repositorio con la aplicación sin operaciones de Servicios en curso. Se descartan las tablas de prueba de Servicios. El script ignorado `migrations/srv_reconstruir_servicios_local.sql` elimina exclusivamente tablas de Servicios en orden de dependencias. Los módulos, permisos y constantes existentes se conservan. Se verificó estáticamente que `srv_002`, `srv_004`, `srv_006`, `srv_009` y `srv_011` usan `NOT EXISTS` para evitar duplicados de módulos (por título, y también ID reservado en Almacén) y de permisos (por rol y módulo).
+
+```bash
+(
+  set -e
+  MYSQL_PWD="$(printenv DBPASS || true)"
+  if [ -z "$MYSQL_PWD" ]; then
+    read -r -s -p 'Contraseña MySQL local: ' MYSQL_PWD
+    printf '\n'
+  fi
+  export MYSQL_PWD
+  docker exec -i -e MYSQL_PWD mrp-db mysql -uroot --default-character-set=utf8mb4 db_mrp < migrations/srv_reconstruir_servicios_local.sql
+  restantes="$(docker exec -i -e MYSQL_PWD mrp-db mysql -uroot --default-character-set=utf8mb4 --batch --skip-column-names db_mrp -e "SHOW TABLES LIKE 'srv\_%'")"
+  if [ -n "$restantes" ]; then
+    printf 'Todavía existen tablas srv_:\n%s\n' "$restantes"
+    exit 1
+  fi
+  for script in srv_001_ddl.sql srv_002_modulos_permisos.sql srv_003_catalogos.sql srv_004_modulo_catalogos.sql srv_005_agenda.sql srv_006_modulos_taller.sql srv_007_checklist_inicial.sql srv_008_proveedores_tarifas.sql srv_009_modulo_tarifas.sql srv_010_almacen_servicio.sql srv_011_modulo_almacen.sql; do
+    docker exec -i -e MYSQL_PWD mrp-db mysql -uroot --default-character-set=utf8mb4 db_mrp < "migrations/$script"
+  done
+)
+```
+
+El bloque se detiene ante el primer error y exige que `SHOW TABLES LIKE 'srv\_%'` devuelva vacío después del script local, antes de recrear las tablas. La reconstrucción local conserva los IDs y las asignaciones existentes; los pasos de respaldo general y configuración de constantes corresponden a una habilitación nueva. Tras reconstruir, ejecutar la suite completa `docker exec mrp-app php tests/servicios/test_tarifas.php` y `docker exec -e SRV_E2E=1 mrp-app php tests/servicios/test_e2e_mvp4.php`. E2E selecciona únicamente el ID de un proveedor elegible existente para su planta; si no hay, omite el caso 3b.
 
 ## 3. Constantes
 Define en la configuración del ambiente los `idmodulo` que imprimieron `srv_006`, `srv_009` y `srv_011`:
@@ -133,7 +160,7 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 8. Verificar, con los casos MVP6 del `guion-pruebas.md`, los datos iniciales, un vale de entrada y su saldo/kárdex, el selector de insumos de una OT nueva, la salida y devolución permitidas y los cierres con y sin consumo. Comparar una OT histórica con la captura manual previa al cambio.
 
 ## Si hay que regresar el código
-Regresa solo el código y deja la base como está. El código del MVP1 solo reconoce `pintura` y `mecanica`: no uses las OT de otros tipos hasta volver a publicar el MVP2. Al publicarlo, repite el paso 5.
+D82 requiere su esquema final y su código conjuntamente. El código anterior a D82 es incompatible con las columnas reescritas; para regresiones de versiones anteriores aplica el procedimiento de su versión. El código del MVP1 solo reconoce `pintura` y `mecanica`: no uses las OT de otros tipos hasta volver a publicar el MVP2. Al publicarlo, repite el paso 5.
 
 Si regresas del MVP3 al MVP2, los tiempos medidos se conservan en la base, pero el código anterior permite cambiar a mano las horas y no cierra los tramos. Antes de regresar, pide a los técnicos terminar o pausar lo que tengan abierto.
 

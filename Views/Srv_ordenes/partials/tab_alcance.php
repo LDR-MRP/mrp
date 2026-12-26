@@ -9,6 +9,8 @@
     <div id="alcance-actividades"></div>
     <button type="button" id="agregar-actividad" class="btn srv-btn mb-3" data-permiso="SRV_ORDENES|w">Agregar actividad</button>
     <div id="alcance-generales"></div>
+    <p id="alcance-sin-costo" class="srv-aviso-curso d-none" role="status"></p>
+    <p id="alcance-costo-restringido" class="srv-tenue d-none" role="status"></p>
     <p class="fw-semibold">Total estimado de la OT: <span id="alcance-total">—</span></p>
     <div><button type="submit" id="guardar-alcance" class="btn srv-btn srv-btn-primario d-none" data-permiso="SRV_ORDENES|w">Guardar alcance</button></div>
 </fieldset></form>

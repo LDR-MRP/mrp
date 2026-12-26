@@ -12,6 +12,7 @@ final class E2eFailure extends RuntimeException {}
 final class E2eMvp4PDO extends PDO
 {
     private bool $active = false;
+    public array $lockingQueries = [];
 
     public function __construct(private PDO $real) {}
 
@@ -65,17 +66,23 @@ final class E2eMvp4PDO extends PDO
     {
         $this->requireOuter();
         $query = trim($query);
+        if (preg_match('/\bFOR UPDATE\b/i', $query)) $this->lockingQueries[] = $query;
         // Las consultas de los modelos acotan sus fixtures; limita también las listas sin LIMIT.
-        if (preg_match('/^SELECT\b/i', $query)) {
-            if (!preg_match('/\bLIMIT\s+\d+(?:\s+OFFSET\s+\d+)?(?:\s+FOR UPDATE)?\s*$/i', $query)) {
-                if (preg_match('/\s+FOR UPDATE$/i', $query)) {
-                    $query = preg_replace('/\s+FOR UPDATE$/i', ' LIMIT 5000 FOR UPDATE', $query);
+        $readOnlyBalance = preg_match('/^WITH orders_in_scope AS\s*\(/i', $query)
+            && !str_contains($query, ';')
+            && !preg_match('/\b(?:INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|TRUNCATE|INTO)\b/i', $query);
+        if (preg_match('/^SELECT\b/i', $query) || $readOnlyBalance) {
+            if (!preg_match('/\bLIMIT\s+\d+(?:\s+OFFSET\s+\d+)?(?:\s+FOR (?:UPDATE|SHARE))?\s*$/i', $query)) {
+                if (preg_match('/\s+FOR (UPDATE|SHARE)$/i', $query)) {
+                    $query = preg_replace('/\s+FOR (UPDATE|SHARE)$/i', ' LIMIT 5000 FOR $1', $query);
                 } else {
                     $query .= ' LIMIT 5000';
                 }
             }
         } elseif (!preg_match('/^(INSERT|UPDATE)\b/i', $query)) {
             throw new E2eFailure('Sentencia no admitida dentro del fixture.');
+        } elseif (preg_match('/\bprv_\w+\b/i', $query)) {
+            throw new E2eFailure('El maestro de proveedores es de solo lectura.');
         }
         return $this->real->prepare($query, $options);
     }
@@ -132,7 +139,8 @@ function counts(PDO $db): array
     $statement = $db->prepare(
         "SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
-           AND (LEFT(TABLE_NAME, 4) = 'srv_' OR TABLE_NAME IN ('log_audit', 'usuarios', 'rol', 'permisos', 'modulo'))
+           AND (LEFT(TABLE_NAME, 4) = 'srv_' OR TABLE_NAME IN ('log_audit', 'usuarios', 'rol', 'permisos', 'modulo',
+               'prv_cat_proveedores', 'prv_rel_proveedores_plantas', 'prv_det_contactos', 'prv_det_direcciones'))
          ORDER BY TABLE_NAME LIMIT 1000"
     );
     $statement->execute();
@@ -163,7 +171,7 @@ function run3a(PDO $db): array
     $rates = new E2eRates($ratesModel, $policy);
     $agenda = new E2eAgenda($agendaModel, $orders, $scope, null, null, $policy, $clock, $rates);
     $flow = new E2eFlow($orders, $scope, null, null, $policy, null, null, $agendaModel, null, $clock, $rates);
-    $work = new E2eBandeja(null, null, $orders, null, $policy, $clock);
+    $work = new E2eBandeja(null, null, $orders, null, $policy, $clock, $flow);
 
     $nonce = bin2hex(random_bytes(6));
     $plant = one($db, 'SELECT plantaid FROM usuarios WHERE status = 1 AND plantaid > 0 LIMIT 1');
@@ -251,11 +259,12 @@ function run3a(PDO $db): array
     expect($flow->approve($id, $actor), 200, 'Autorizar OT');
     $reservation = expect($agenda->update($reservation, $slot($activity, $a), $actor), 200, '3a-03')['programacion']['idprogramacion'];
     $assertEstimate($id, $activity, '250.00', '100.0000');
-    expect($flow->start($id, $actor), 200, 'Iniciar OT con programación');
+    check($orders->get($id)['estatus'] === 'autorizada', 'La programación no inicia la OT');
     echo "OK 3a-03: estimado autorizado conservado.\n";
 
     $clock->time = '2099-01-01 08:00:00';
     expect($work->start($activity, $actor), 200, 'Iniciar tramo real');
+    check($orders->get($id)['estatus'] === 'en_proceso', 'Primer tramo inicia la OT');
     $clock->time = '2099-01-01 09:00:00';
     expect($work->pause($activity, [], $actor), 200, 'Cerrar tramo de trabajo');
     check($scope->getActivity($id, $activity)['costo_real'] === '100.00', 'Costo real por tramo incorrecto.');
@@ -289,11 +298,46 @@ function run3a(PDO $db): array
     expect($agenda->store($slot($act3, $a), $actor), 201, 'Reutilizar horario rechazado');
     [$id4, $act4] = $makeOrder();
     expect($flow->approve($id4, $actor), 200, 'Autorizar OT sin agenda');
-    $missing = $flow->start($id4, $actor, ['asignaciones' => [['idactividad' => $act4, 'tecnicoid' => $c]]]);
-    expect($missing, 422, '3a-06 inicio');
-    check(str_contains($missing->message, 'salario') && $scope->getActivity($id4, $act4)['tecnicoid'] === null
-        && $orders->get($id4)['estatus'] === 'autorizada', 'El inicio sin salario dejó cambios.');
-    echo "OK 3a-06: técnico sin salario devuelve 422 en agenda e inicio.\n";
+    check($scope->updateActivity($id4, $act4, ['tecnicoid' => $c], $actor['id']), 'Fixture histórico sin tarifa');
+    $missing = $work->start($act4, $users['C']);
+    expect($missing, 409, '3a-06 inicio');
+    check(str_contains($missing->message, 'tarifa vigente') && $scope->getActivity($id4, $act4)['tarifa_hora'] === null
+        && $orders->get($id4)['estatus'] === 'autorizada', 'El inicio sin tarifa dejó cambios.');
+    echo "OK 3a-06: técnico sin tarifa devuelve 409 al iniciar.\n";
+    // D87: la OT histórica sigue autorizada tras el 409 anterior; el técnico B sí tiene tarifa.
+    check($scope->updateActivity($id4, $act4, ['tecnicoid' => $b], $actor['id']), 'Asignar técnico elegible al fixture D87.');
+    $clock->time = '2099-01-01 12:00:00';
+    $capture = new E2eOrders($orders, $scope, policy: $policy, agendaModel: $agendaModel,
+        tarifas: $rates, flujo: $flow, reloj: $clock);
+    $estimate = $scope->getActivity($id4, $act4)['costo_estimado'];
+    $payload = ['actividades' => [['idactividad' => $act4, 'captura_manual' => true,
+        'fecha_inicio' => '2099-01-01 10:00:00', 'fecha_fin' => '2099-01-01 11:00:00',
+        'motivo_captura' => 'Captura manual E2E']], 'materiales' => []];
+    $lockOffset = count($db->lockingQueries);
+    expect($capture->saveExecution($id4, $payload, $actor), 200, 'D87 captura manual real');
+    $locks = array_slice($db->lockingQueries, $lockOffset);
+    $findLock = static function (string $table) use ($locks): int {
+        foreach ($locks as $index => $query) {
+            if (preg_match('/\bFROM\s+' . preg_quote($table, '/') . '\b/i', $query)) return $index;
+        }
+        return -1;
+    };
+    $orderLock = $findLock('srv_tra_ordenes');
+    $rateLock = $findLock('srv_cat_tarifas_tecnico');
+    $segmentLock = $findLock('srv_tra_tramos');
+    check($orderLock >= 0 && $rateLock > $orderLock && $segmentLock > $rateLock
+        && !preg_match('/\busuarios\b/i', implode("\n", $locks)),
+        'D87 SQL debe bloquear OT, tarifa y tramos en ese orden, sin bloquear usuarios.');
+    $saved = $scope->getActivity($id4, $act4);
+    $segments = (new Srv_tramoModel())->byOrder($id4);
+    check(count($segments) === 1 && $segments[0]['fin'] === '2099-01-01 11:00:00'
+        && (int)$segments[0]['tecnicoid'] === $b && (int)$segments[0]['created_by'] === $actor['id']
+        && $saved['costo_real'] === '125.00' && $saved['costo_estimado'] === $estimate
+        && $orders->get($id4)['estatus'] === 'en_proceso', 'D87 datos de tramo, tarifa y transición.');
+    $groups = expect($work->index($users['B']), 200, 'D87 bandeja real');
+    check(!in_array($act4, array_column(array_merge(...array_values($groups)), 'idactividad')), 'D87 actividad terminada en Bandeja.');
+    expect($capture->saveExecution($id4, $payload, $actor), 409, 'D87 segunda captura');
+    echo "OK D87: tramo cerrado, tarifa histórica, transición y Bandeja con SQL real.\n";
     return [$actor, $users, $clock, $policy, $orders, $scope, $agenda, $flow, $act3];
 }
 
@@ -311,20 +355,26 @@ function expectDocumentError(Closure $operation, int $code, string $case): void
 }
 
 /** Los archivos ficticios se guardan fuera del storage productivo y se eliminan incluso si falla el escenario. */
-function run3b(PDO $db, array $context, string $temp): void
+function run3b(PDO $db, array $context, string $temp): bool
 {
     [$actor, $users, $clock, $policy, $orders, $scope, $agenda, $flow, $foreignActivity] = $context;
-    $providers = new Srv_proveedorModel();
+    $selected = one($db, "SELECT CAST(p.id_proveedor AS CHAR) AS id FROM prv_cat_proveedores p
+        WHERE p.estatus_onboarding = 'Aprobado' AND p.estatus_operativo = 1 AND p.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM prv_rel_proveedores_plantas rp
+                      WHERE rp.id_proveedor = p.id_proveedor AND rp.id_planta = ?)
+        ORDER BY p.id_proveedor LIMIT 1", [$actor['plantaid']]);
+    if (!$selected) {
+        echo "OMITIDO 3b: no hay proveedor elegible para la planta de prueba.\n";
+        return false;
+    }
+    $provider = (string)$selected['id'];
+    $providers = new Srv_proveedorMrpModel();
     $documents = new Srv_evidenciaModel();
     $tramos = new Srv_tramoModel();
-    $service = new E2eOrders($orders, $scope, null, $documents, $policy, null, null, null, null, null, $tramos, $providers);
+    $service = new E2eOrders($orders, $scope, null, $documents, $policy, null, null, null, null, null, $tramos, $providers, new E2eRates(new Srv_tarifaModel(), $policy), reloj: $clock);
     $evidence = new E2eEvidence($orders, $documents, null, $policy, $flow, $scope);
     $evidence->root = $temp;
     $nonce = bin2hex(random_bytes(6));
-    $type = $providers->save(Srv_proveedorModel::TIPO, 0,
-        ['clave' => 'e2e_' . $nonce, 'nombre' => 'E2E externo ' . $nonce, 'orden' => 900], $actor['id']);
-    $provider = $providers->save(Srv_proveedorModel::PROVEEDOR, 0,
-        ['idtipo_proveedor' => $type, 'razon_social' => 'Proveedor ficticio ' . $nonce, 'rfc' => 'XAXX010101000'], $actor['id']);
     $id = (int)$orders->insert([
         'vin' => str_pad(strtoupper($nonce), 17, 'Y'),
         'tipo_servicio' => 'mecanica',
@@ -336,9 +386,9 @@ function run3b(PDO $db, array $context, string $temp): void
         'created_by' => $actor['id'], 'fecha_compromiso' => '2099-01-02',
     ]);
     check($id > 0 && $orders->setFolio($id, 'E2E-B-' . $nonce, $actor['id']), 'No se creó la OT mixta.');
-    $external = ['tipo_ejecutor' => 'proveedor', 'idproveedor' => $provider, 'descripcion' => 'Actividad externa',
-        'costo_estimado' => '500.00', 'materiales' => [], 'campos' => []];
-    $internal = ['descripcion' => 'Actividad interna', 'horas_estimadas' => '1.00', 'costo_estimado' => '100.00',
+    $external = ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => $provider, 'descripcion' => 'Actividad externa',
+        'materiales' => [], 'campos' => []];
+    $internal = ['descripcion' => 'Actividad interna', 'horas_estimadas' => '1.00', 'tecnicoid' => $users['B']['id'],
         'materiales' => [], 'campos' => []];
     $save = fn(array $activities) => $service->saveScope($id,
         ['fecha_compromiso' => '2099-01-02', 'actividades' => $activities, 'materiales_generales' => []], $actor);
@@ -350,11 +400,16 @@ function run3b(PDO $db, array $context, string $temp): void
         check(file_put_contents($path, $bytes) !== false, 'No se escribió el archivo ficticio.');
         return ['name' => 'e2e.' . $mime, 'tmp_name' => $path, 'error' => UPLOAD_ERR_OK, 'size' => strlen($bytes), 'type' => ''];
     };
-    $upload = fn(int $activity, string $kind) => $evidence->store($id, 'avance', [$file()], $actor, null, 'documento', $activity, $kind);
+    $upload = fn(int $activity, string $kind) => $evidence->store($id, 'avance', [$file()], $actor, null, 'documento', $activity, $kind, $kind === 'cotizacion' ? '500.00' : null);
     $getDoc = fn(int $activity, string $kind): array => $documents->list($id,
         ['idactividad' => $activity, 'tipo_documento' => $kind, 'estado' => 2, 'limit' => 10]);
     expect($save([['horas_estimadas' => '1.00'] + $external]), 422, 'Proveedor no registra horas');
-    expect($save([$external, $internal]), 200, 'Crear alcance mixto');
+    expect($save([['idproveedor_mrp' => null] + $external, $internal]), 200, 'Crear alcance con proveedor pendiente');
+    [$pending, $techPending] = $scope->getActivities($id, 10);
+    expectDocumentError(fn() => $upload((int)$pending['idactividad'], 'cotizacion'), 422, 'Cotización con proveedor pendiente');
+    expect($flow->submit($id, $actor), 422, 'Enviar con proveedor pendiente');
+    expect($save([['idactividad' => (int)$pending['idactividad']] + $external,
+        ['idactividad' => (int)$techPending['idactividad']] + $internal]), 200, 'Seleccionar proveedor del maestro');
     [$old, $techOld] = $scope->getActivities($id, 10);
     $oldId = (int)$old['idactividad'];
     expectDocumentError(fn() => $upload((int)$techOld['idactividad'], 'cotizacion'), 422, 'Documento en técnico');
@@ -373,6 +428,8 @@ function run3b(PDO $db, array $context, string $temp): void
         'Se perdió el historial o vínculo de documento al versionar.');
     echo "OK 3b-01: alcance mixto, validación de documentos y versionado con historial.\n";
 
+    expect($flow->submit($id, $actor), 422, 'Enviar sin cotización de segunda actividad');
+    $upload($secondId, 'cotizacion');
     expect($flow->submit($id, $actor), 200, 'Enviar OT mixta a autorizar');
     expect($agenda->store(['idactividad' => $act, 'tecnicoid' => $users['B']['id'],
         'inicio' => '2099-01-02 08:00:00', 'fin' => '2099-01-02 09:00:00'], $actor), 409, 'Agenda excluye proveedor');
@@ -380,17 +437,28 @@ function run3b(PDO $db, array $context, string $temp): void
     $pendingIds = array_column($pending['actividades'], 'idactividad');
     check(!in_array($act, $pendingIds) && !in_array($secondId, $pendingIds) && in_array($internalId, $pendingIds),
         'La agenda no excluyó correctamente los ejecutores externos.');
-    expect($flow->approve($id, $actor), 422, 'Autorizar sin cotización de segunda actividad');
+    $secondQuote = $getDoc($secondId, 'cotizacion')[0];
+    $statement = $db->prepare('UPDATE srv_tra_evidencias SET estado = 0 WHERE idevidencia = ? AND idorden = ? AND idactividad = ?');
+    $statement->execute([(int)$secondQuote['idevidencia'], $id, $secondId]);
+    check($statement->rowCount() === 1, 'No se pudo inactivar la cotización ficticia.');
+    expect($flow->approve($id, $actor), 422, 'Autorizar sin cotización vigente de segunda actividad');
     check($scope->getActivity($id, $act)['proveedor_rfc'] === null, 'La autorización fallida congeló parcialmente la identidad.');
     $upload($secondId, 'cotizacion');
+    $current = expect($service->show($id, $actor), 200, 'Identidad fiscal antes de autorizar');
+    $currentActivity = array_column($current['actividades'], null, 'idactividad')[$act];
     expect($flow->approve($id, $actor), 200, 'Autorizar proveedores con cotización');
     $snapshot = $scope->getActivity($id, $act);
-    check($snapshot['proveedor_rfc'] === 'XAXX010101000' && $snapshot['proveedor_razon_social'] === 'Proveedor ficticio ' . $nonce,
+    check((string)$snapshot['idproveedor_mrp'] === $provider && $currentActivity['proveedor_elegible'] === true
+        && $snapshot['proveedor_rfc'] === $currentActivity['proveedor_rfc']
+        && $snapshot['proveedor_razon_social'] === $currentActivity['proveedor_razon_social']
+        && isset($snapshot['proveedor_rfc'], $snapshot['proveedor_razon_social']),
         'No se congeló identidad de proveedor.');
-    $providers->save(Srv_proveedorModel::PROVEEDOR, $provider, ['razon_social' => 'Proveedor actualizado ficticio', 'rfc' => 'XEXX010101000'], $actor['id']);
-    check($scope->getActivity($id, $act)['proveedor_rfc'] === $snapshot['proveedor_rfc'], 'Cambió el RFC histórico.');
-    expect($flow->start($id, $actor, ['asignaciones' => [['idactividad' => $act, 'tecnicoid' => $users['B']['id']]]]), 422, 'Asignar técnico a proveedor');
-    expect($flow->start($id, $actor, ['asignaciones' => [['idactividad' => $internalId, 'tecnicoid' => $users['B']['id']]]]), 200, 'Iniciar OT mixta');
+    $authorized = expect($service->show($id, $actor), 200, 'Identidad fiscal autorizada');
+    $authorizedActivity = array_column($authorized['actividades'], null, 'idactividad')[$act];
+    check($authorizedActivity['proveedor_rfc'] === $snapshot['proveedor_rfc']
+        && $authorizedActivity['proveedor_razon_social'] === $snapshot['proveedor_razon_social']
+        && $authorizedActivity['proveedor_elegible'] === null, 'El detalle autorizado no presenta la identidad congelada.');
+    expect($flow->start($id, $actor), 409, 'Inicio manual retirado');
     check($scope->getActivity($id, $act)['tecnicoid'] === null && $scope->getActivity($id, $act)['tarifa_hora'] === null,
         'Proveedor recibió técnico o tarifa.');
     $own = (new Srv_bandejaModel())->activities($users['B']['id']);
@@ -406,17 +474,20 @@ function run3b(PDO $db, array $context, string $temp): void
     echo "OK 3b-02: cotización exigida, identidad congelada y arranque sin asignar proveedor.\n";
 
     $execute = fn(array $activities) => $service->saveExecution($id, ['actividades' => $activities, 'materiales' => []], $actor);
-    $dates = ['fecha_inicio' => '2099-01-01 08:00:00', 'fecha_fin' => '2099-01-01 09:00:00'];
+    $dates = ['captura_manual' => true, 'motivo_captura' => 'Captura E2E', 'fecha_inicio' => '2099-01-01 08:00:00', 'fecha_fin' => '2099-01-01 09:00:00'];
     expect($execute([['idactividad' => $act, 'horas_reales' => 1] + $dates]), 422, 'Proveedor no admite horas reales');
+    expect($execute([['idactividad' => $act] + array_diff_key($dates, ['motivo_captura' => true])]), 200, 'Inicio externo de OT mixta sin motivo');
+    check($orders->get($id)['estatus'] === 'en_proceso', 'El inicio externo cambia la OT');
     expect($flow->sendToQuality($id, $actor), 422, 'Calidad sin terminar');
-    $missingStart = expect($execute([['idactividad' => $internalId, 'fecha_fin' => $dates['fecha_fin'], 'horas_reales' => 1]]),
+    $missingStart = expect($execute([['idactividad' => $internalId, 'captura_manual' => true, 'motivo_captura' => 'Captura E2E', 'fecha_fin' => $dates['fecha_fin'], 'horas_reales' => 1]]),
         422, 'Técnico sin inicio');
     check(isset($missingStart->fecha_inicio) && $scope->getActivity($id, $internalId)['fecha_fin'] === null,
         'El fin sin inicio debe responder 422 sin guardar cambios.');
-    expect($execute([['idactividad' => $internalId, 'fecha_inicio' => $dates['fecha_inicio']]]), 200, 'Registrar inicio técnico');
-    expect($execute([['idactividad' => $act] + $dates, ['idactividad' => $secondId] + $dates,
-        ['idactividad' => $internalId, 'fecha_fin' => $dates['fecha_fin'], 'horas_reales' => 1]]), 200, 'Ejecutar actividades mixtas');
-    check($scope->getActivity($id, $act)['horas_reales'] === null && !$tramos->byOrder($id), 'Proveedor registró horas o tramos.');
+    expect($execute([['idactividad' => $internalId, 'fecha_inicio' => $dates['fecha_inicio']]]), 422, 'Inicio técnico manual sin motivo');
+    expect($execute([['idactividad' => $secondId] + $dates, ['idactividad' => $internalId] + $dates]), 200, 'Ejecutar actividades mixtas');
+    $mixedSegments = $tramos->byOrder($id);
+    check($scope->getActivity($id, $act)['horas_reales'] === null && count($mixedSegments) === 1
+        && (int)$mixedSegments[0]['idactividad'] === $internalId, 'Proveedor registró horas o tramos.');
     expect($flow->sendToQuality($id, $actor), 200, 'Calidad sin factura');
     echo "OK 3b-03: ejecución externa sin horas y envío a Calidad sin factura.\n";
 
@@ -458,6 +529,7 @@ function run3b(PDO $db, array $context, string $temp): void
     expect($flow->close($id, $actor, ['confirmar_consumo_cero' => true]), 200, 'Cierre con facturas');
     check($orders->get($id)['estatus'] === 'finalizada', 'La OT no se cerró.');
     echo "OK 3b-05: factura tardía, restricciones de edición y cierre con facturas.\n";
+    return true;
 }
 
 function removeFixtureDirectory(string $path): void
@@ -475,10 +547,62 @@ chdir(dirname(__DIR__, 2));
 $real = null;
 $before = null;
 $connectionProperty = null;
+/** D85: las consultas y el surtido usan las tablas reales dentro del rollback exterior. */
+function runD85(PDO $db, array $context): void
+{
+    [$actor, $users, , , $orders, $scope] = $context;
+    $nonce = bin2hex(random_bytes(5));
+    $folio = 'E2E-D85-' . $nonce;
+    $uid = $actor['id'];
+    $unit = insertFixture($db, 'INSERT INTO srv_cat_unidades (clave,nombre,decimales) VALUES (?,?,?)', ['E85' . $nonce, 'Unidad fixture', 4]);
+    $supply = insertFixture($db, 'INSERT INTO srv_cat_insumos (clave,descripcion,idunidad,variacion_pct) VALUES (?,?,?,?)', ['E85' . $nonce, 'Insumo fixture', $unit, '10.00']);
+    $warehouse = insertFixture($db, 'INSERT INTO srv_cat_almacenes (plantaid,clave,nombre,responsableid) VALUES (?,?,?,?)', [$actor['plantaid'], 'E85' . $nonce, 'Almacén fixture', $uid]);
+    $id = (int)$orders->insert(['vin' => str_pad(strtoupper($nonce), 17, 'Z'), 'tipo_servicio' => 'mecanica',
+        'config_servicio' => json_encode(['version' => 2, 'clave' => 'mecanica', 'nombre' => 'E2E D85', 'campos' => [], 'checklist' => []]),
+        'estatus' => Srv_estatusEnum::AUTORIZADA, 'plantaid' => $actor['plantaid'], 'usuarioid' => $uid, 'created_by' => $uid]);
+    check($id > 0 && $orders->setFolio($id, $folio, $uid), 'D85 fixture OT');
+    foreach ([['original', null, '10'], ['adicional', 'autorizada', '2'], ['adicional', 'pendiente', '18']] as [$origin, $status, $quantity]) {
+        $act = $scope->insertActivity($id, ['origen' => $origin, 'estatus_autorizacion' => $status, 'descripcion' => 'Actividad fixture',
+            'tecnicoid' => $uid, 'horas_estimadas' => '1', 'costo_estimado' => '1.00'], $uid);
+        check($act > 0 && $scope->insertMaterial($id, ['idactividad' => $act, 'idinsumo' => $supply, 'descripcion' => 'Insumo fixture',
+            'unidad' => 'E85' . $nonce, 'cantidad_estimada' => $quantity, 'costo_unitario_estimado' => '1'], $uid) > 0, 'D85 fixture material');
+    }
+    $policy = new class extends Srv_permisosService {
+        public function can(array $user, string $permiso, ?int $modulo = null): bool
+        {
+            return $modulo === SRV_ALMACEN ? in_array($permiso, ['r', 'w'], true) : parent::can($user, $permiso, $modulo);
+        }
+    };
+    $service = new E2eMovements(null, $policy);
+    $query = fn(array $filter) => expect($service->pendingSupply($actor, new Requests\Srv_inventario\ConsultaMovimientoRequest('pending-supply', $filter)), 200, 'D85 consulta real');
+    $list = $query(['folio' => $folio]);
+    check(count($list['items']) === 1 && (int)$list['items'][0]['idorden'] === $id, 'D85 listado SQL por folio');
+    $initial = $query(['idorden' => $id])['items'][0];
+    check(bccomp($initial['cantidad_estimada'], '12', 4) === 0 && $initial['cantidad_pendiente'] === '12.0000', 'D85 SQL excluye adicional pendiente');
+    $store = function (string $type, string $qty, array $header = [], array $line = []) use ($service, $actor, $warehouse, $supply, $unit): ServiceResponse {
+        $hex = bin2hex(random_bytes(16));
+        $uuid = substr($hex, 0, 8) . '-' . substr($hex, 8, 4) . '-4' . substr($hex, 13, 3) . '-8' . substr($hex, 17, 3) . '-' . substr($hex, 20, 12);
+        return $service->store($actor, new Requests\Srv_inventario\MovimientoRequest($header + ['operacion_uuid' => $uuid, 'tipo' => $type,
+            'idalmacen' => $warehouse, 'lineas' => [$line + ['idinsumo' => $supply, 'idunidad_capturada' => $unit, 'cantidad_capturada' => $qty]]]));
+    };
+    expect($store('inventario_inicial', '30', [], ['costo_capturado' => '1']), 201, 'D85 inventario fixture');
+    $outHeader = ['idorden' => $id, 'idtecnico' => $uid];
+    $out = expect($store('salida_ot', '12', $outHeader), 201, 'D85 surtir autorizado');
+    expect($store('salida_ot', '1.2', $outHeader), 422, 'D85 excedente sin comentario');
+    expect($store('salida_ot', '1.2', $outHeader + ['motivo_texto' => 'Fixture de tolerancia']), 201, 'D85 excedente con comentario');
+    expect($store('salida_ot', '0.0001', $outHeader + ['motivo_texto' => 'Exceso acumulado']), 422, 'D85 excede máximo acumulado');
+    expect($store('devolucion_ot', '1', ['idorden' => $id], ['idlinea_origen' => $out['lineas'][0]['idlinea']]), 201, 'D85 devolución real');
+    $balance = $query(['idorden' => $id])['items'][0];
+    check($balance['cantidad_real'] === '12.2000' && $balance['cantidad_pendiente'] === '-0.2000' && $balance['cantidad_maxima'] === '1.0000', 'D85 SQL agrega movimientos sin duplicar presupuesto');
+    check($query(['folio' => $folio, 'modo' => 'devolver'])['items'][0]['idorden'] == $id, 'D85 devolución visible aun sin pendiente de surtir');
+    echo "OK D85: SQL de pendientes, surtido, tolerancia y devolución con rollback real.\n";
+}
+
 $instance = null;
 $wrapper = null;
 $failure = null;
 $temp = null;
+$completed3b = false;
 ob_start();
 try {
     define('ENV_TYPE', 'local');
@@ -507,6 +631,7 @@ try {
     class E2eFlow extends Srv_flujoService { use E2eNoFileLog; }
     class E2eBandeja extends Srv_bandejaService { use E2eNoFileLog; }
     class E2eOrders extends Srv_ordenesService { use E2eNoFileLog; }
+    class E2eMovements extends Srv_movimientosService { use E2eNoFileLog; }
     class E2eEvidence extends Srv_evidenciasService
     {
         use E2eNoFileLog;
@@ -535,10 +660,12 @@ try {
     check($after3a['log_audit'] > $before['log_audit'], 'No se registró auditoría real en 3a.');
     $temp = sys_get_temp_dir() . '/srv-e2e-' . bin2hex(random_bytes(12));
     check(mkdir($temp, 0700), 'No se pudo crear el directorio temporal.');
-    run3b($wrapper, $context, $temp);
+    $completed3b = run3b($wrapper, $context, $temp);
+    runD85($wrapper, $context);
     check(!$wrapper->inTransaction() && $real->inTransaction(), 'Un servicio dejó la transacción en estado inesperado.');
     $during = counts($real);
-    foreach (['usuarios' => 3, 'rol' => 1, 'permisos' => 4, 'srv_tra_ordenes' => 5, 'srv_cat_tarifas_tecnico' => 2, 'srv_cat_proveedores' => 1, 'srv_cat_tipos_proveedor' => 1] as $table => $added) {
+    foreach (['usuarios' => 3, 'rol' => 1, 'permisos' => 4, 'srv_tra_ordenes' => $completed3b ? 6 : 5, 'srv_cat_tarifas_tecnico' => 2,
+        'prv_cat_proveedores' => 0, 'prv_rel_proveedores_plantas' => 0, 'prv_det_contactos' => 0, 'prv_det_direcciones' => 0] as $table => $added) {
         check($during[$table] === $before[$table] + $added, 'Conteo inesperado dentro de la transacción: ' . $table);
     }
     check($during['log_audit'] > $before['log_audit'], 'No se registró auditoría real dentro de la transacción.');
@@ -588,7 +715,7 @@ try {
 // No se vuelcan salidas del arranque ni detalles de errores de conexión.
 $output = ob_get_clean();
 foreach (explode("\n", $output) as $line) {
-    if (str_starts_with($line, 'OK ') || str_starts_with($line, 'OK:')) {
+    if (str_starts_with($line, 'OK ') || str_starts_with($line, 'OK:') || str_starts_with($line, 'OMITIDO ')) {
         echo $line, PHP_EOL;
     }
 }
@@ -596,4 +723,4 @@ if ($failure !== null) {
     fwrite(STDERR, 'ERROR E2E MVP4: ' . $failure . PHP_EOL);
     exit(1);
 }
-echo "OK: E2E MVP4 bloques 3a y 3b con MySQL real.\n";
+echo $completed3b ? "OK: E2E MVP4 bloques 3a y 3b con MySQL real.\n" : "OK: E2E MVP4 bloque 3a con MySQL real; 3b omitido.\n";

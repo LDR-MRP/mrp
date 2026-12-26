@@ -103,11 +103,13 @@
 .srv-modulo .srv-item-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .srv-modulo .srv-item-titulo { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
 .srv-modulo .srv-item-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; border-top: 1px solid var(--srv-borde); margin-top: 12px; padding-top: 10px; }
+.srv-modulo .srv-ejecucion-acciones { justify-content: flex-end; align-items: center; gap: 8px; }
 .srv-modulo .srv-captura { background: var(--srv-encabezado); border-radius: 4px; padding: 12px 14px 4px; margin-top: 12px; }
 .srv-modulo .srv-captura-titulo { font-size: var(--srv-fs-xs); font-weight: 600; text-transform: uppercase; color: var(--srv-secundario); margin: 0 0 8px; }
 .srv-modulo .srv-lectura { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 10px 0 0; }
 .srv-modulo .srv-lectura dt { font-weight: 400; color: var(--srv-tenue); }
 .srv-modulo .srv-lectura dd { margin: 0; overflow-wrap: anywhere; }
+.srv-modulo .srv-ejecucion-lectura { grid-template-columns: minmax(0, min(45%, 14rem)) minmax(0, 1fr); align-items: start; gap: 6px 16px; border-top: 1px solid var(--srv-borde); padding-top: 12px; margin-top: 12px; }
 
 /* Tablas */
 .srv-modulo .srv-tabla { margin-bottom: 0; font-size: var(--srv-fs-base); }
@@ -116,6 +118,18 @@
 .srv-modulo .srv-tabla tfoot th { background: var(--srv-encabezado); }
 .srv-modulo .srv-tabla .form-control { min-width: 90px; }
 .srv-modulo .srv-tabla-marco { border: 1px solid var(--srv-borde); border-radius: 4px; }
+.srv-modulo .srv-consumo-tabla { table-layout: fixed; min-width: 900px; }
+.srv-modulo .srv-consumo-tabla .srv-consumo-numero { width: 12%; }
+.srv-modulo .srv-consumo-tabla .text-end { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.srv-modulo .srv-consumo-tabla td:first-child { overflow-wrap: anywhere; }
+.srv-modulo .srv-consumo-tabla thead tr:first-child th[scope="colgroup"] { border-left: 1px solid var(--srv-borde); }
+.srv-modulo .srv-consumo-tabla tbody td:nth-child(5), .srv-modulo .srv-consumo-tabla thead tr:nth-child(2) th:nth-child(4) { border-left: 1px solid var(--srv-borde); }
+.srv-modulo .srv-consumo-tabla .srv-consumo-exceso { color: var(--srv-peligro); }
+.srv-modulo .srv-consumo-tabla .srv-consumo-ahorro { color: #0a6b5d; }
+.srv-modulo .srv-tramos-tabla { width: auto; }
+.srv-modulo .srv-tramos-tabla td, .srv-modulo .srv-tramos-tabla th { padding: 5px 9px; }
+.srv-modulo .srv-tramos-tabla td:nth-child(4), .srv-modulo .srv-tramos-tabla td:nth-child(5) { white-space: nowrap; }
+.srv-modulo .srv-tramos-tabla td:nth-child(6), .srv-modulo .srv-tramos-tabla th:nth-child(6) { text-align: right; }
 .srv-modulo .srv-tramo-trabajo { color: var(--srv-primario); font-weight: 600; }
 .srv-modulo .srv-tramo-curso { color: #8a5300; font-weight: 600; }
 
@@ -124,6 +138,10 @@
 .srv-modulo .srv-datos dt { font-weight: 400; color: var(--srv-tenue); }
 .srv-modulo .srv-datos dd { margin: 0; overflow-wrap: anywhere; }
 /* 13px: a 1366px la columna lateral parte los montos con 14px (D43). */
+/* Datos y totales del detalle del vale */
+.srv-modulo .srv-vale-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 20px; margin: 0 0 18px; }
+.srv-modulo .srv-vale-datos dt { color: var(--srv-tenue); font-size: var(--srv-fs-sm); font-weight: 400; }
+.srv-modulo .srv-vale-datos dd { display: block; margin: 0; overflow-wrap: anywhere; font-weight: 500; }
 .srv-modulo .srv-costos { width: 100%; font-size: var(--srv-fs-sm); }
 .srv-modulo .srv-costos th, .srv-modulo .srv-costos td { padding: 6px 18px; }
 .srv-modulo .srv-costos td { text-align: right; }
@@ -203,7 +221,20 @@
 }
 
 /* Resultado de inspecciones y alcance en tablas */
+/* Captura de inspección inicial */
+.srv-modulo .srv-checklist-fila { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--srv-borde); }
+.srv-modulo .srv-checklist-fila:first-child { padding-top: 0; }
+.srv-modulo .srv-checklist-fila:last-child { border-bottom: 0; padding-bottom: 0; }
+.srv-modulo .srv-checklist-fila > label { align-self: center; }
+.srv-modulo .srv-checklist-fotos { grid-column: 1 / -1; }
+.srv-modulo .srv-inspeccion-miniatura { width: 112px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.srv-modulo .srv-inspeccion-miniatura .srv-miniatura { width: 96px; height: 72px; }
+@media (max-width: 991.98px) {
+    .srv-modulo .srv-checklist-fila { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 .srv-modulo .srv-miniaturas { display: flex; flex-wrap: wrap; gap: 6px; }
 .srv-modulo .srv-miniatura { width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--srv-borde); border-radius: 4px; background: var(--srv-encabezado); }
+.srv-modulo .srv-visor-imagen { min-height: 100px; display: flex; justify-content: center; align-items: center; }
+.srv-modulo .srv-visor-imagen img { max-width: 100%; max-height: 65vh; object-fit: contain; }
 .srv-modulo .srv-actividad-total { text-align: right; font-weight: 600; margin: 8px 0 0; }
 .srv-modulo .srv-tabla-marco { position: relative; } /* contiene el texto oculto de las columnas sin título */

@@ -65,6 +65,31 @@ class Srv_costosService
         return (int)($order['materiales_historicos'] ?? 1) === 1;
     }
 
+    public function plantEstimate(array $row): array
+    {
+        $quantity = (string)$row['cantidad_planta'];
+        $hasStock = bccomp($quantity, '0', 4) > 0;
+        return [
+            'costo_en_planta' => $hasStock,
+            'costo_unitario_estimado' => $hasStock
+                ? bcadd(bcdiv((string)$row['valor_planta'], $quantity, 5), '0.00005', 4) : '0.0000',
+        ];
+    }
+
+    public function estimatedOrder(int $id, Srv_alcanceModel $model): float
+    {
+        $rows = [];
+        foreach (['getActivities', 'getMaterials'] as $method) {
+            $rows[$method] = [];
+            for ($offset = 0; ; $offset += 500) {
+                $page = $model->$method($id, 500, $offset);
+                $rows[$method] = array_merge($rows[$method], $page);
+                if (count($page) < 500) break;
+            }
+        }
+        return $this->calculate($rows['getActivities'], $rows['getMaterials'])['estimado']['total'];
+    }
+
     /** Completa el estimado de una OT vinculada a almacén con su unidad base y promedio de planta. */
     public function inventoryMaterial(array $order, mixed $material, Srv_alcanceModel $model): array
     {
@@ -79,12 +104,10 @@ class Srv_costosService
         $material['idinsumo'] = (int)$id;
         $material['unidad'] = $row['unidad'];
         $material['descripcion'] ??= $row['descripcion'];
-        if (!isset($material['costo_unitario_estimado'])) {
-            $quantity = (string)$row['cantidad_planta'];
-            $material['costo_unitario_estimado'] = bccomp($quantity, '0', 4) === 0 ? '0.0000'
-                : bcadd(bcdiv((string)$row['valor_planta'], $quantity, 5), '0.00005', 4);
+        if (array_key_exists('costo_unitario_estimado', $material)) {
+            throw new InvalidArgumentException(json_encode(['costo_unitario_estimado' => 'El costo del insumo se calcula con el promedio de la planta.']));
         }
-        return $material;
+        return $material + $this->plantEstimate($row);
     }
 
     /** Estimado vigente y consumo neto de kárdex, agrupados por insumo. */

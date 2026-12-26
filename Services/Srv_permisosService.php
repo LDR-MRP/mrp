@@ -64,7 +64,7 @@ class Srv_permisosService
         }
         $actions = [];
         foreach (Srv_accionEnum::allowedFor($status) as $action) {
-            if ($this->can($user, $action->permission())) {
+            if ($action !== Srv_accionEnum::INICIAR && $this->can($user, $action->permission())) {
                 $actions[] = $action->value;
             }
         }

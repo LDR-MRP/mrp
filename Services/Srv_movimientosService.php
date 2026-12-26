@@ -12,8 +12,11 @@ class Srv_movimientosService
     private Srv_movimientoModel $model;
     private Srv_permisosService $policy;
 
-    public function __construct(?Srv_movimientoModel $model = null, ?Srv_permisosService $policy = null)
-    {
+    public function __construct(
+        ?Srv_movimientoModel $model = null,
+        ?Srv_permisosService $policy = null,
+        private ?Srv_proveedorMrpModel $proveedorModel = null
+    ) {
         $this->model = $model ?? new Srv_movimientoModel();
         $this->policy = $policy ?? new Srv_permisosService();
         $this->db = $this->model->getConexion();
@@ -24,9 +27,14 @@ class Srv_movimientosService
         return $this->write($user, 'w', __FUNCTION__, $request, function (array $data, int $actor) use ($user): array {
             $warehouse = (int)$data['idalmacen'];
             $type = $data['tipo'];
+            $balance = [];
             if (in_array($type, ['salida_ot', 'devolucion_ot'], true)) {
                 // Primer bloqueo de la transacción, también al devolver una salida.
                 $plant = $this->validateOrder((int)$data['idorden'], $type, $user);
+                if ($type === 'salida_ot') {
+                    // Primera lectura consistente después del bloqueo exclusivo de la OT.
+                    $balance = array_column($this->model->supplyBalance((int)$data['idorden']), null, 'idinsumo');
+                }
             } else {
                 $origin = $this->model->catalog('almacen', $warehouse);
                 if (!$origin) {
@@ -52,6 +60,12 @@ class Srv_movimientosService
             // Bloqueos compartidos impiden la baja de catálogos durante el movimiento.
             [$warehouses, $supplies] = $this->lockReferences($pairs);
             $this->validateHeader($header, $warehouses);
+            if (in_array($type, ['compra', 'devolucion_proveedor'], true)) {
+                $provider = Srv_proveedorMrpService::requireEligible($header['idproveedor_mrp'],
+                    (int)$warehouses[$warehouse]['plantaid'], $this->proveedorModel);
+                $header['idproveedor_mrp'] = (string)$provider['id'];
+                $header['proveedor'] = $provider['razon_social'];
+            }
             $prepared = [];
             foreach ($data['lineas'] as $line) {
                 $supplyId = (int)$line['idinsumo'];
@@ -60,7 +74,11 @@ class Srv_movimientosService
                 if (in_array($type, ['inventario_inicial', 'compra', 'ajuste_positivo'], true) && $supply['variacion_pct'] === null) {
                     $supplies[$supplyId]['variacion_pct'] = $this->model->variationThreshold();
                 }
-                $prepared[] = $this->prepareLine($line, $supply);
+                $preparedLine = $this->prepareLine($line, $supply);
+                if ($type === 'salida_ot') {
+                    $this->validateSupply($header, $preparedLine, $supply, $balance[$supplyId] ?? null);
+                }
+                $prepared[] = $preparedLine;
             }
             $stocks = $this->lockStocks($pairs, $actor);
             $lines = [];
@@ -159,6 +177,57 @@ class Srv_movimientosService
         });
     }
 
+    public function pendingSupply(array $user, ConsultaMovimientoRequest $request): ServiceResponse
+    {
+        return $this->read($user, __FUNCTION__, 0, function () use ($request, $user): array {
+            $request->validate();
+            $filters = $request->all();
+            if (isset($filters['idorden'])) {
+                $id = (int)$filters['idorden'];
+                $order = $this->model->order($id);
+                if (!$this->canViewOrder($user, $order) || (int)$order['materiales_historicos'] === 1) {
+                    throw new Exception('OT no encontrada.', 404);
+                }
+                $items = $this->model->supplyBalance($id);
+                $global = $this->model->variationThreshold('0', false);
+                foreach ($items as &$item) {
+                    $item += $this->supplyAmounts($item, $item['variacion_pct'] ?? $global);
+                    $item['variacion_pct'] = $item['variacion_pct'] ?? $global;
+                }
+                unset($item);
+                return ['order' => $order, 'items' => $items];
+            }
+            return $this->model->pendingSupplyOrders($filters + $this->scope($user));
+        });
+    }
+
+    /** La tolerancia es acumulada sobre el estimado autorizado de toda la OT e insumo. */
+    private function supplyAmounts(array $balance, string $variation): array
+    {
+        $estimated = bcadd((string)$balance['cantidad_estimada'], '0', 4);
+        $net = bcsub((string)$balance['cantidad_entregada'], (string)$balance['cantidad_devuelta'], 4);
+        $pending = bcsub($estimated, $net, 4);
+        $margin = bcdiv(bcmul($estimated, $variation, 8), '100', 4);
+        $maximum = bcadd($pending, $margin, 4);
+        return ['cantidad_real' => $net, 'cantidad_pendiente' => $pending,
+            'cantidad_maxima' => bccomp($maximum, '0', 4) > 0 ? $maximum : '0.0000'];
+    }
+
+    private function validateSupply(array $header, array $line, array $supply, ?array $balance): void
+    {
+        if (!$balance || bccomp((string)$balance['cantidad_estimada'], '0', 4) <= 0) {
+            $this->invalid('cantidad_capturada', 'Excede lo autorizado; solicita un adicional');
+        }
+        $variation = $supply['variacion_pct'] ?? $this->model->variationThreshold('0');
+        $amounts = $this->supplyAmounts($balance, (string)$variation);
+        if (bccomp($line['cantidad_base'], $amounts['cantidad_maxima'], 4) > 0) {
+            $this->invalid('cantidad_capturada', 'Excede lo autorizado; solicita un adicional');
+        }
+        if (bccomp($line['cantidad_base'], $amounts['cantidad_pendiente'], 4) > 0 && trim($header['motivo_texto'] ?? '') === '') {
+            $this->invalid('motivo_texto', 'Captura un comentario para surtir más de lo pendiente.');
+        }
+    }
+
     public function index(array $user, ConsultaMovimientoRequest $request): ServiceResponse
     {
         return $this->read($user, __FUNCTION__, 0, function () use ($request, $user): array {
@@ -177,7 +246,9 @@ class Srv_movimientosService
                 }
                 $filters['cursor_fecha'] = $anchor['created_at'];
             }
-            return $this->model->listDocuments($filters + $this->scope($user));
+            $page = $this->model->listDocuments($filters + $this->scope($user));
+            $page['items'] = array_map([$this, 'presentDocument'], $page['items']);
+            return $page;
         });
     }
 
@@ -477,9 +548,6 @@ class Srv_movimientosService
             && !$this->model->activeReceiver((int)($header['idtecnico'] ?? 0))) {
             $this->invalid('idtecnico', 'El usuario que recibe debe estar activo.');
         }
-        if (in_array($type, ['compra', 'devolucion_proveedor'], true) && empty($header['proveedor'])) {
-            $this->invalid('proveedor', 'Captura el proveedor.');
-        }
         if (in_array($type, ['ajuste_positivo', 'ajuste_negativo', 'devolucion_proveedor'], true) || isset($header['idmotivo'])) {
             $reason = $this->model->catalog('motivo', (int)($header['idmotivo'] ?? 0), true);
             $this->active($reason, 'idmotivo');
@@ -649,6 +717,13 @@ class Srv_movimientosService
     private function detail(array $document): array
     {
         $document['lineas'] = $this->model->lines((int)$document['iddocumento']);
+        return $this->presentDocument($document);
+    }
+
+    private function presentDocument(array $document): array
+    {
+        $document['idproveedor_mrp'] = isset($document['idproveedor_mrp']) ? (string)$document['idproveedor_mrp'] : null;
+        $document['proveedor'] ??= null;
         return $document;
     }
 

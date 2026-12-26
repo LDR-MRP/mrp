@@ -19,7 +19,7 @@ trait Loggable
 /** Conexión con transacciones sobre arreglos; prepare() solo registra el SQL de los modelos reales. */
 class IntegracionPDO extends PDO
 {
-    public array $t = ['ordenes' => [], 'actividades' => [], 'materiales' => [], 'valores' => [], 'inspecciones' => [], 'programacion' => []];
+    public array $t = ['ordenes' => [], 'actividades' => [], 'materiales' => [], 'valores' => [], 'inspecciones' => [], 'programacion' => [], 'historial' => []];
     private ?array $snapshot = null;
     public function __construct() {}
     public function beginTransaction(): bool
@@ -83,10 +83,10 @@ class Srv_vinService
     public function lookup(string $vin): ?array { return ['vin' => $vin, 'marca' => null, 'modelo' => 'Demo', 'anio' => null, 'color' => null]; }
 }
 
-foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel', 'Srv_proveedorModel', 'Srv_tramoModel'] as $model) {
+foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel', 'Srv_proveedorMrpModel', 'Srv_tramoModel', 'Srv_tarifaModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedoresService'] as $file) {
+foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedorMrpService', 'Srv_tarifasService'] as $file) {
     require_once $project . '/Services/' . $file . '.php';
 }
 foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest', 'StoreExecutionRequest', 'UploadEvidenceRequest', 'ChangeStatusRequest', 'SupplySearchRequest'] as $file) {
@@ -147,7 +147,7 @@ class OrdenFake extends Srv_ordenModel
             array_filter($this->pdo->t['ordenes'], fn(array $o): bool => $o['idorden'] === ($filters['idorden'] ?? $o['idorden']))
         ));
     }
-    public function addHistory(int $id, Srv_accionEnum $action, ?Srv_estatusEnum $previous, Srv_estatusEnum $next, ?string $comment, int $userId): int { return 1; }
+    public function addHistory(int $id, Srv_accionEnum $action, ?Srv_estatusEnum $previous, Srv_estatusEnum $next, ?string $comment, int $userId): int { return $this->add('historial', 'idhistorial', ['idorden' => $id, 'accion' => $action->value, 'comentario' => $comment]); }
     public function getHistory(int $id, int $limit = 100, int $offset = 0): array { return []; }
     public function logAudit(int $resourceId, AuditAction $action, ?string $comment = '', ?int $userId = null): bool { return true; }
 }
@@ -160,10 +160,27 @@ class AgendaFake extends Srv_agendaModel
     { $this->pdo->t['programacion'][$id]['estado'] = 1; return true; }
     public function logAudit(int $resourceId, AuditAction $action, ?string $comment = '', ?int $userId = null): bool { return true; }
 }
-class ProveedorScopeFake extends Srv_proveedorModel
+class ProveedorScopeFake extends Srv_proveedorMrpModel
 {
     use EnMemoria;
-    public function activeOptions(int $limit = 500, int $offset = 0): array { return []; }
+    public function identities(array $ids, int $plantId): array { return []; }
+}
+class EstimateTarifaFake extends Srv_tarifasService
+{
+    public function __construct() {}
+    public function estimateAssignment(array $activity, array $order, string $now): array
+    {
+        $id = (int)($activity['tecnicoid'] ?? 0);
+        $rate = [7 => '50.0000', 8 => '100.0000', 9 => '75.0000'][$id] ?? null;
+        if (!$rate || (int)$order['plantaid'] !== 1) throw new InvalidArgumentException(json_encode(['tecnicoid' => 'El técnico no tiene salario activo configurado.']), 422);
+        return ['tecnicoid' => $id, 'tarifa_hora' => $rate, 'idhistorial_tarifa' => $id,
+            'tarifa_asignada_at' => $now, 'costo_estimado' => self::calculateActivityCost((string)$activity['horas_estimadas'], $rate)];
+    }
+    public function estimateOptions(int $plant, bool $canReadRates): array
+    {
+        return $plant === 1 ? [['tecnicoid' => 7, 'nombre' => 'Técnico', 'tarifa_vigente' => true,
+            'tarifa_hora' => $canReadRates ? '50.0000' : null]] : [];
+    }
 }
 class AlcanceFake extends Srv_alcanceModel
 {
@@ -182,7 +199,6 @@ class AlcanceFake extends Srv_alcanceModel
     public function getMaterials(int $orderId, int $limit = 100, int $offset = 0): array { return $this->of('materiales', $orderId, $offset); }
     public function inventoryEstimate(int $supply, int $plant): array|false
     {
-        if (!$this->pdo->inTransaction()) { throw new LogicException('Estimado fuera de transacción.'); }
         return $this->pdo->t['inventory_estimates'][$plant][$supply] ?? false;
     }
     public function getConsumption(int $orderId, int $limit = 100, int $offset = 0, bool $lock = false): array
@@ -284,8 +300,8 @@ try {
     $inspeccion = new InspeccionFake($pdo);
     $evidencia = new EvidenciaFake($pdo);
     $service = new Srv_ordenesService($orden, $alcance, $inspeccion, $evidencia, $policy, null, new Srv_vinService(),
-        new Srv_catalogosService($catalogo, $policy), null, new AgendaFake($pdo), null, new ProveedorScopeFake($pdo));
-    $flow = new Srv_flujoService($orden, $alcance, $inspeccion, $evidencia, $policy);
+        new Srv_catalogosService($catalogo, $policy), null, new AgendaFake($pdo), null, new ProveedorScopeFake($pdo), new EstimateTarifaFake());
+    $flow = new Srv_flujoService($orden, $alcance, $inspeccion, $evidencia, $policy, tarifas: new EstimateTarifaFake());
     $user = ['id' => 7, 'plantaid' => 1];
     $supplies = $service->supplies('pintura', $user);
     verify($supplies->code === 200 && $supplies->data === [['idinsumo' => 5, 'clave' => 'P01', 'descripcion' => 'Pintura', 'unidad' => 'L']], 'Selector de insumos con permiso OT y solo cuatro campos');
@@ -351,7 +367,7 @@ try {
     $catalogo->hijos['reactivo'][1] = [];
 
     $scope = fn(?array $campos): array => ['fecha_compromiso' => '2026-12-20', 'materiales_generales' => [], 'actividades' => [
-        ['descripcion' => 'Revisar', 'horas_estimadas' => 1, 'costo_estimado' => 100, 'materiales' => []] + ($campos === null ? [] : ['campos' => $campos]),
+        ['descripcion' => 'Revisar', 'horas_estimadas' => 1, 'tecnicoid' => 8, 'materiales' => []] + ($campos === null ? [] : ['campos' => $campos]),
     ]];
     $c = fn(string $clave, mixed $valor): array => ['clave' => $clave, 'valor' => $valor];
 
@@ -390,7 +406,7 @@ try {
 
     // Trabajo adicional: mismas reglas.
     $pdo->t['ordenes'][$id]['estatus'] = 'en_proceso';
-    $extra = ['descripcion' => 'Extra', 'horas_estimadas' => 1, 'costo_estimado' => 50, 'materiales' => []];
+    $extra = ['descripcion' => 'Extra', 'horas_estimadas' => 1, 'tecnicoid' => 7, 'materiales' => []];
     $expect(422, fn() => $flow->requestExtra($id, $user, $extra), 'CAT-09 adicional', 'campos.sistema');
     $expect(200, fn() => $flow->requestExtra($id, $user, $extra + ['campos' => [$c('sistema', 7)]]), 'Adicional');
     verify($service->show($id, $user)->data['actividades'][1]['campos'][0]['valor'] === 'Motor', 'El adicional no muestra sus campos.');
@@ -508,6 +524,18 @@ try {
     verify(Mysql::$lastParams === ['%a!%!_!!%', '%a!%!_!!%'] && str_contains($supplySql, "ESCAPE '!'")
         && str_contains($supplySql, 's.estado = 2') && str_contains($supplySql, 'LIMIT 20')
         && str_contains($supplySql, 'u.clave AS unidad') && !str_contains($supplySql, 'existencias'), 'SQL de insumos activos, escape literal, unidad base y límite');
+
+    $activityModel = new Srv_alcanceModel();
+    $providerId = '18446744073709551615';
+    $activityModel->insertActivity(1, ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => $providerId], 7);
+    verify(str_contains(end(Mysql::$queries), '(tipo_ejecutor, idproveedor_mrp, idorden, created_by)')
+        && Mysql::$lastParams === ['proveedor', $providerId, 1, 7], 'SQL persiste el ID unsigned como texto en la columna MRP.');
+    $activityModel->insertActivity(1, ['tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => null], 7);
+    verify(str_contains(end(Mysql::$queries), 'idproveedor_mrp') && Mysql::$lastParams === ['proveedor', null, 1, 7],
+        'SQL conserva nulo para proveedor pendiente.');
+    $activityModel->updateActivity(1, 2, ['proveedor_razon_social' => 'Ficticio', 'proveedor_rfc' => 'XAXX010101000'], 7);
+    verify(str_contains(end(Mysql::$queries), 'proveedor_razon_social = ?, proveedor_rfc = ?')
+        && Mysql::$lastParams === ['Ficticio', 'XAXX010101000', 7, 1, 2], 'SQL congela identidad sin cambiar referencia del proveedor.');
 
     echo "OK: integración de catálogos con la OT, {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {

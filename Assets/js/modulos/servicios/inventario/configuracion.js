@@ -7,7 +7,7 @@ const SrvInventarioConfiguracion = {
         reasons: {title: 'Motivos', singular: 'motivo', id: 'idmotivo', name: 'nombre', references: []},
         parameters: {title: '% de variación', singular: 'porcentaje de variación', id: 'clave', name: 'clave', references: []}
     },
-    reasonTypes: {ajuste_positivo: 'Ajuste positivo', ajuste_negativo: 'Ajuste negativo', devolucion_proveedor: 'Devolución a proveedor'},
+    reasonTypes: ['ajuste_positivo', 'ajuste_negativo', 'devolucion_proveedor'],
     section: 'warehouses',
     rows: [],
     selected: null,
@@ -103,21 +103,38 @@ const SrvInventarioConfiguracion = {
     matches(text, query) {
         return String(text ?? '').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
     },
+    reasonBadge(row) {
+        const tone = row.aplica_a === 'ajuste_positivo' ? 'srv-chip-hecho' : 'srv-chip-cancelado';
+        return $('<span>', {class: `srv-chip ${tone}`}).text(SrvInventario.movementLabel(row.aplica_a));
+    },
     renderList() {
-        const query = $('#inv-config-search').val() || '';
+        const reasons = this.section === 'reasons';
+        const query = $('#inv-config-search').attr('placeholder', reasons ? 'Nombre o tipo de movimiento' : 'Clave o nombre').val() || '';
         const $list = $('#inv-config-list').empty();
-        const rows = this.rows.filter(row => this.matches(`${row.clave} ${this.name(row)} ${row.responsable ?? ''} ${this.reasonTypes[row.aplica_a] ?? ''}`, query));
-        rows.forEach(row => {
-            const active = String(row[this.meta.id]) === String(this.selected);
-            const $button = $('<button>', {type: 'button', class: `list-group-item list-group-item-action ${active ? 'active' : ''}`, 'aria-pressed': String(active)});
-            const $heading = $('<div>', {class: 'd-flex align-items-center justify-content-between gap-2'}).append($('<span>', {class: 'srv-tipo-nombre fw-semibold'}).text(this.name(row)));
-            if (this.section !== 'parameters') $heading.append(SrvInventario.chip(row));
-            $button.append($heading);
-            if (this.section === 'reasons') $button.append($('<div>', {class: 'srv-tenue'}).text(`Aplica a: ${this.reasonTypes[row.aplica_a] ?? row.aplica_a}`));
-            if (this.section === 'warehouses') $button.append($('<div>', {class: 'srv-tenue'}).text(`Responsable: ${row.responsable ?? '—'}`));
-            $button.append($('<div>', {class: 'srv-tenue'}).text(this.section === 'parameters' ? `${row.valor} %` : row.clave));
-            $button.on('click', () => this.select(row));
-            $list.append($button);
+        const rows = this.rows.filter(row => this.matches(reasons
+            ? `${this.name(row)} ${SrvInventario.movementLabel(row.aplica_a)}`
+            : `${row.clave} ${this.name(row)} ${row.responsable ?? ''}`, query));
+        const groups = reasons ? [
+            ['Entradas (+)', rows.filter(row => row.aplica_a === 'ajuste_positivo')],
+            ['Salidas (−)', rows.filter(row => row.aplica_a !== 'ajuste_positivo')]
+        ] : [[null, rows]];
+        groups.forEach(([title, items]) => {
+            if (!items.length) return;
+            if (title) $list.append($('<h3>', {class: 'srv-captura-titulo px-3 pt-3 mb-1'}).text(title));
+            items.forEach(row => {
+                const active = String(row[this.meta.id]) === String(this.selected);
+                const $button = $('<button>', {type: 'button', class: `list-group-item list-group-item-action ${active ? 'active' : ''}`, 'aria-pressed': String(active)});
+                const $heading = $('<div>', {class: 'd-flex align-items-center justify-content-between gap-2'}).append($('<span>', {class: 'srv-tipo-nombre fw-semibold'}).text(this.name(row)));
+                if (this.section !== 'parameters') $heading.append(SrvInventario.chip(row));
+                $button.append($heading);
+                if (reasons) $button.append(this.reasonBadge(row));
+                else {
+                    if (this.section === 'warehouses') $button.append($('<div>', {class: 'srv-tenue'}).text(`Responsable: ${row.responsable ?? '—'}`));
+                    $button.append($('<div>', {class: 'srv-tenue'}).text(this.section === 'parameters' ? `${row.valor} %` : row.clave));
+                }
+                $button.on('click', () => this.select(row));
+                $list.append($button);
+            });
         });
         if (!rows.length) $list.append($('<p>', {class: 'srv-tenue p-3 mb-0'}).text('Sin registros para mostrar.'));
     },
@@ -150,7 +167,7 @@ const SrvInventarioConfiguracion = {
         const section = this.section;
         $('#inv-config-name').empty().append($('<span>').text(this.name(row)));
         if (section !== 'parameters') $('#inv-config-name').append(SrvInventario.chip(row));
-        $('#inv-config-key').text(row.clave);
+        $('#inv-config-key').text(section === 'reasons' ? '' : row.clave).toggleClass('d-none', section === 'reasons');
         const $actions = $('#inv-config-actions').empty();
         if (section !== 'reasons' && this.can('u')) $actions.append(SrvInventario.button('Editar', () => this.openRecord(row)));
         if (section !== 'parameters' && this.can('d')) $actions.append(this.statusButton(`/${section}/${row[this.meta.id]}/status`, row, this.name(row)));
@@ -159,9 +176,13 @@ const SrvInventarioConfiguracion = {
         if (section === 'warehouses') fields.push(['Responsable', row.responsable ?? '—']);
         if (section === 'supplies') fields.push(['Unidad base', this.referenceName('units', row.idunidad)], ['% de variación', row.variacion_pct ?? 'Hereda porcentaje general']);
         if (section === 'units') fields.push(['Decimales', row.decimales]);
-        if (section === 'reasons') fields.push(['Aplica a', this.reasonTypes[row.aplica_a] ?? row.aplica_a], ['Requiere texto', Number(row.requiere_texto) === 1 ? 'Sí' : 'No']);
         if (section === 'parameters') fields.push(['Porcentaje general', `${row.valor} %`]);
         const $data = $('#inv-config-data').empty();
+        if (section === 'reasons') {
+            $data.append($('<dt>').text('Tipo de movimiento'), $('<dd>', {class: 'd-block'}).append(this.reasonBadge(row)),
+                $('<dt>').text('Requiere comentario'), $('<dd>', {class: 'd-block text-body fw-semibold'}).text(Number(row.requiere_texto) === 1 ? 'Sí' : 'No'));
+            return;
+        }
         fields.forEach(([label, value]) => $data.append($('<dt>').text(label), $('<dd>').text(value ?? '—')));
     },
     async loadChildren() {
@@ -244,6 +265,11 @@ const SrvInventarioConfiguracion = {
         if (!options.checkbox) $input.val(value ?? '').prop('required', !options.optional);
         $input.prop('disabled', !!options.disabled);
         $group.append($label, $input);
+        if (options.checkbox) {
+            const $answer = $('<span>', {class: 'ms-2'}).text($input.prop('checked') ? 'Sí' : 'No');
+            $input.on('change', () => $answer.text($input.prop('checked') ? 'Sí' : 'No'));
+            $group.append($answer);
+        }
         if (options.hint) $group.append($('<div>', {class: 'srv-tenue mt-1'}).text(options.hint));
         $('#inv-config-fields').append($group);
         return $input;
@@ -276,7 +302,10 @@ const SrvInventarioConfiguracion = {
             return;
         }
         const lengths = {warehouses: 30, supplies: 40, units: 20, 'consumption-centers': 30, reasons: 40};
-        this.field('clave', 'Clave', value.clave, {maxlength: lengths[section]});
+        this.field('clave', section === 'reasons' ? 'Clave interna' : 'Clave', value.clave, {
+            maxlength: lengths[section],
+            ...(section === 'reasons' ? {hint: 'Identificador del sistema; no se muestra al usuario'} : {})
+        });
         if (section === 'supplies') this.field('descripcion', 'Descripción', value.descripcion, {maxlength: 255});
         else this.field('nombre', 'Nombre', value.nombre, {maxlength: section === 'units' ? 80 : 120});
         if (['warehouses', 'consumption-centers'].includes(section)) {
@@ -289,8 +318,8 @@ const SrvInventarioConfiguracion = {
         }
         if (section === 'units') this.field('decimales', 'Decimales', value.decimales ?? 0, {type: 'number', min: 0, max: 4, step: 1});
         if (section === 'reasons') {
-            this.field('aplica_a', 'Aplica a', value.aplica_a, {choices: Object.entries(this.reasonTypes)});
-            this.field('requiere_texto', 'Requiere texto', value.requiere_texto, {checkbox: true, optional: true});
+            this.field('aplica_a', 'Tipo de movimiento', value.aplica_a, {choices: this.reasonTypes.map(type => [type, SrvInventario.movementLabel(type)])});
+            this.field('requiere_texto', 'Requiere comentario', value.requiere_texto, {checkbox: true, optional: true});
         }
     },
     openChild(row = null) {

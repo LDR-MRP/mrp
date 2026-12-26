@@ -30,8 +30,83 @@ class Srv_movimientoModel extends Mysql
 
     public function order(int $id, bool $lock = false): array|false
     {
-        return $this->select('SELECT idorden, plantaid, usuarioid, estatus, materiales_historicos FROM srv_tra_ordenes WHERE idorden = ? AND estado != 0 LIMIT 1'
+        return $this->select('SELECT idorden, plantaid, usuarioid, estatus, materiales_historicos, folio FROM srv_tra_ordenes WHERE idorden = ? AND estado != 0 LIMIT 1'
             . ($lock ? ' FOR UPDATE' : ''), [$id]);
+    }
+
+    /** Se agregan los dos orígenes por separado para que las partidas no multipliquen los movimientos. */
+    private function supplyBalanceSql(string $where): string
+    {
+        return "WITH orders_in_scope AS (
+            SELECT o.idorden, o.plantaid, o.folio, o.estatus, o.fecha_compromiso
+            FROM srv_tra_ordenes o WHERE o.estado != 0 AND o.materiales_historicos = 0 $where
+        ), quantities AS (
+            SELECT m.idorden, m.idinsumo, SUM(m.cantidad_estimada) AS estimated, 0 AS delivered, 0 AS returned
+            FROM srv_tra_materiales m JOIN orders_in_scope o ON o.idorden = m.idorden
+            LEFT JOIN srv_tra_actividades a ON a.idactividad = m.idactividad AND a.idorden = m.idorden
+            WHERE m.estado != 0 AND m.idinsumo IS NOT NULL AND (m.idactividad IS NULL OR
+                (a.estado != 0 AND (a.origen = 'original' OR a.estatus_autorizacion = 'autorizada')))
+            GROUP BY m.idorden, m.idinsumo
+            UNION ALL
+            SELECT d.idorden, l.idinsumo, 0, SUM(CASE WHEN l.tipo = 'salida_ot' THEN -l.cantidad_base ELSE 0 END),
+                SUM(CASE WHEN l.tipo = 'devolucion_ot' THEN l.cantidad_base ELSE 0 END)
+            FROM srv_tra_alm_documentos d JOIN orders_in_scope o ON o.idorden = d.idorden
+            JOIN srv_tra_alm_lineas l ON l.iddocumento = d.iddocumento AND l.tipo = d.tipo
+            WHERE d.tipo IN ('salida_ot', 'devolucion_ot')
+            GROUP BY d.idorden, l.idinsumo
+        ), balances AS (
+            SELECT idorden, idinsumo, SUM(estimated) AS cantidad_estimada, SUM(delivered) AS cantidad_entregada,
+                SUM(returned) AS cantidad_devuelta FROM quantities GROUP BY idorden, idinsumo
+        )";
+    }
+
+    public function supplyBalance(int $order): array
+    {
+        return $this->select_all($this->supplyBalanceSql('AND o.idorden = ?') . "
+            SELECT b.*, s.clave, s.descripcion, s.idunidad, s.variacion_pct, s.estado,
+                u.clave AS unidad, u.decimales AS decimales_unidad
+            FROM balances b JOIN srv_cat_insumos s ON s.idinsumo = b.idinsumo
+            JOIN srv_cat_unidades u ON u.idunidad = s.idunidad ORDER BY b.idinsumo", [$order]);
+    }
+
+    public function pendingSupplyOrders(array $filters): array
+    {
+        $statuses = match ($filters['modo']) {
+            'surtir' => ['autorizada', 'en_proceso'],
+            'adicional' => ['adicional_por_autorizar'],
+            'devolver' => ['autorizada', 'en_proceso', 'adicional_por_autorizar', 'en_calidad', 'liberada', 'cancelada'],
+        };
+        $params = $statuses;
+        $where = ' AND o.estatus IN (' . implode(', ', array_fill(0, count($statuses), '?')) . ')';
+        foreach ([$filters['plant_scope'], $filters['order_scope'], $filters] as $scope) {
+            foreach (['plantaid', 'idorden', 'usuarioid'] as $field) {
+                if (isset($scope[$field])) {
+                    $where .= " AND o.$field = ?";
+                    $params[] = (int)$scope[$field];
+                }
+            }
+        }
+        if (isset($filters['folio'])) {
+            $where .= ' AND o.folio = ?';
+            $params[] = $filters['folio'];
+        }
+        if (isset($filters['cursor'])) {
+            $where .= ' AND o.idorden < ?';
+            $params[] = (int)$filters['cursor'];
+        }
+        $condition = $filters['modo'] === 'devolver' ? 'b.cantidad_entregada > b.cantidad_devuelta'
+            : 'b.cantidad_estimada > b.cantidad_entregada - b.cantidad_devuelta';
+        $limit = max(1, min(500, (int)($filters['limit'] ?? 50)));
+        $fetch = $limit + 1;
+        $items = $this->select_all($this->supplyBalanceSql($where) . "
+            SELECT o.* FROM orders_in_scope o WHERE EXISTS (SELECT 1 FROM balances b WHERE b.idorden = o.idorden AND $condition)
+            ORDER BY o.idorden DESC LIMIT $fetch", $params);
+        $next = null;
+        if (count($items) > $limit) {
+            array_pop($items);
+            $next = (int)end($items)['idorden'];
+        }
+        return ['items' => $items, 'next_cursor' => $next];
     }
 
     // Consultar después de bloquear la OT, dentro de la misma transacción.
@@ -77,10 +152,11 @@ class Srv_movimientoModel extends Mysql
         return $this->select('SELECT factor, estado FROM srv_cat_insumo_conversiones WHERE idinsumo = ? AND idunidad = ? LIMIT 1 FOR SHARE', [$supply, $unit]);
     }
 
-    public function variationThreshold(): string
+    public function variationThreshold(?string $fallback = null, bool $lock = true): string
     {
-        $row = $this->select('SELECT valor FROM srv_cat_parametros WHERE clave = ? LIMIT 1 FOR SHARE', ['SRV_ALMACEN_VARIACION_PCT']);
+        $row = $this->select('SELECT valor FROM srv_cat_parametros WHERE clave = ? LIMIT 1' . ($lock ? ' FOR SHARE' : ''), ['SRV_ALMACEN_VARIACION_PCT']);
         if (!$row) {
+            if ($fallback !== null) return $fallback;
             throw new RuntimeException('Falta parámetro de variación.');
         }
         return $row['valor'];
@@ -89,22 +165,30 @@ class Srv_movimientoModel extends Mysql
     public function byUuid(string $uuid): array|false
     {
         return $this->select("SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino,
-                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico
+                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico,
+                   CONCAT(u.nombres, ' ', u.apellidos) AS registrado_por,
+                   rev.iddocumento AS iddocumento_reverso
             FROM srv_tra_alm_documentos d
             JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
             LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
             LEFT JOIN usuarios t ON t.idusuario = d.idtecnico
+            LEFT JOIN usuarios u ON u.idusuario = d.created_by
+            LEFT JOIN srv_tra_alm_documentos rev ON rev.iddocumento_revertido = d.iddocumento
             WHERE d.operacion_uuid = ? LIMIT 1", [$uuid]);
     }
 
     public function document(int $id): array|false
     {
         return $this->select("SELECT d.*, a.nombre AS almacen, destino.nombre AS almacen_destino,
-                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico
+                   CONCAT(t.nombres, ' ', t.apellidos) AS tecnico,
+                   CONCAT(u.nombres, ' ', u.apellidos) AS registrado_por,
+                   rev.iddocumento AS iddocumento_reverso
             FROM srv_tra_alm_documentos d
             JOIN srv_cat_almacenes a ON a.idalmacen = d.idalmacen
             LEFT JOIN srv_cat_almacenes destino ON destino.idalmacen = d.idalmacen_destino
             LEFT JOIN usuarios t ON t.idusuario = d.idtecnico
+            LEFT JOIN usuarios u ON u.idusuario = d.created_by
+            LEFT JOIN srv_tra_alm_documentos rev ON rev.iddocumento_revertido = d.iddocumento
             WHERE d.iddocumento = ? LIMIT 1", [$id]);
     }
 
@@ -275,7 +359,7 @@ class Srv_movimientoModel extends Mysql
 
     public function createDocument(array $row): int
     {
-        return $this->insertRow('srv_tra_alm_documentos', $row, ['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idorden', 'idcentro', 'idtecnico', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']);
+        return $this->insertRow('srv_tra_alm_documentos', $row, ['plantaid', 'serie', 'consecutivo', 'folio', 'operacion_uuid', 'tipo', 'idalmacen', 'idalmacen_destino', 'idorden', 'idcentro', 'idtecnico', 'idproveedor_mrp', 'proveedor', 'referencia', 'idmotivo', 'motivo_texto', 'iddocumento_revertido', 'created_by']);
     }
 
     public function createLine(int $document, array $row): int

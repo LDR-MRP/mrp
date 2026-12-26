@@ -130,9 +130,11 @@ if (in_array('--arranque-local', $argv, true)) {
     }
 }
 
-passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' --arranque-local', $exitCode);
-if ($exitCode !== 0) {
-    exit($exitCode);
+if (!in_array('--solo-dobles', $argv, true)) {
+    passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' --arranque-local', $exitCode);
+    if ($exitCode !== 0) {
+        exit($exitCode);
+    }
 }
 
 // Reutiliza los modelos y la OT de la suite de integración para probar su respuesta real.
@@ -255,7 +257,7 @@ try {
     $visibility = new Srv_ordenesService($visibilityOrders, $visibilityScope,
         new InspeccionFake($visibilityDb), new EvidenciaFake($visibilityDb), $visibilityPolicy, null,
         new Srv_vinService(), new Srv_catalogosService(new CatalogoFake($visibilityDb), $visibilityPolicy),
-        null, new AgendaFake($visibilityDb));
+        null, new AgendaFake($visibilityDb), null, new ProveedorScopeFake($visibilityDb), new EstimateTarifaFake());
     $reader = ['id' => 7, 'plantaid' => 1];
     $rateReader = ['permiso_tarifas' => 'r'] + $reader;
     $rateWriter = ['permiso_tarifas' => 'w'] + $reader;
@@ -274,7 +276,7 @@ try {
             'horas_reales' => '3.00', 'costo_real' => '150.00', 'tarifa_hora' => '50.0000',
             'idhistorial_tarifa' => 7, 'tarifa_asignada_at' => '2026-12-20 08:00:00', 'salario_neto' => '9600.00'], 7);
         $externalId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'descripcion' => 'Externa',
-            'tipo_ejecutor' => 'proveedor', 'idproveedor' => 8, 'costo_estimado' => '200.00', 'costo_real' => '225.00'], 7);
+            'tipo_ejecutor' => 'proveedor', 'idproveedor_mrp' => '8', 'costo_estimado' => '200.00', 'costo_real' => '225.00'], 7);
         // Una asignación histórica conserva el costo manual; la tarifa puede ser nula.
         $legacyId = $visibilityScope->insertActivity($orderId, ['origen' => 'original', 'descripcion' => 'Histórica',
             'costo_estimado' => '25.00', 'costo_real' => '10.00'], 7);
@@ -337,7 +339,7 @@ try {
         'tipo_servicio' => 'mecanica', 'vin' => str_repeat('Y', 17), 'config_servicio' => json_encode($config)]);
     $scopeResponse = $visibility->saveScope($writeOnlyOrder, [
         'fecha_compromiso' => '2026-12-30', 'actividades' => [
-            ['descripcion' => 'Interna', 'horas_estimadas' => 1, 'costo_estimado' => 75, 'materiales' => [], 'campos' => []],
+            ['descripcion' => 'Interna', 'horas_estimadas' => 1, 'tecnicoid' => 9, 'materiales' => [], 'campos' => []],
         ], 'materiales_generales' => [],
     ], $noOrderRead);
     verify($scopeResponse->success && array_key_exists('total_estimado', $scopeResponse->data)
@@ -370,6 +372,20 @@ try {
     verify(Srv_tarifasService::calculateActivityCost('1.50', '0.0100') === '0.02', 'Costo half-up');
     $input = ['idperiodo' => 3, 'salario_neto' => '10000.00'];
     verify($rates->save(1, $input, $authorized, true)->code === 201, 'Alta');
+    $db->beginTransaction();
+    $assigned = $rates->estimateAssignment(['tecnicoid' => 1, 'horas_estimadas' => '5.00'], ['plantaid' => 1], '2026-12-22 12:00:00');
+    verify($assigned['costo_estimado'] === Srv_tarifasService::calculateActivityCost('5.00', $assigned['tarifa_hora'])
+        && $assigned['idhistorial_tarifa'] === 1 && $assigned['tecnicoid'] === 1, 'Alcance congela tarifa vigente y calcula por horas');
+    foreach ([[3, 1], [1, 2]] as [$technician, $plant]) {
+        try {
+            $rates->estimateAssignment(['tecnicoid' => $technician, 'horas_estimadas' => '5.00'], ['plantaid' => $plant], '2026-12-22 12:00:00');
+            throw new RuntimeException('Se aceptó técnico sin tarifa o de otra planta.');
+        } catch (InvalidArgumentException $e) {
+            verify(isset(json_decode($e->getMessage(), true)['tecnicoid']), 'Estimado rechaza técnico sin tarifa o de otra planta con 422');
+        }
+    }
+    $db->rollBack();
+
     $before = $db->t;
     verify($rates->save(1, $input, $authorized, true)->code === 409 && $db->t === $before, 'Alta duplicada revertida');
     verify(end($rates->messages) === ['message' => 'Tarifas save, ID 1, código 409.', 'level' => LogLevel::WARNING,

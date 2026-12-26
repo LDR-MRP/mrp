@@ -1,52 +1,14 @@
 -- Módulo de Servicios - MVP4, bloque 1
 -- srv_008_proveedores_tarifas.sql
--- Requiere srv_001 a srv_007. D45-D48 y D52-D64.
+-- Requiere srv_001 a srv_007. D45-D48, D52-D64 y D82.
 -- Idempotente. Las actividades existentes quedan como tecnico por defecto.
 -- Conserva costos, tramos, materiales y config_servicio de las OT existentes.
 -- Usuarios se referencian por idusuario (FK lógica, como srv_001).
--- RFC normalizado y unicidad salvo genéricos se validan en el Service.
+-- Proveedores del maestro MRP: referencia lógica por ID (D82), sin FK al maestro.
 -- La habilitación del permiso SRV_TARIFAS corresponde a srv_009.
 
 SET NAMES utf8mb4 COLLATE utf8mb4_general_ci;
 SET FOREIGN_KEY_CHECKS = 1;
-
-CREATE TABLE IF NOT EXISTS srv_cat_tipos_proveedor (
-  idtipo_proveedor BIGINT NOT NULL AUTO_INCREMENT,
-  clave VARCHAR(20) NOT NULL,
-  nombre VARCHAR(100) NOT NULL,
-  descripcion VARCHAR(255) NULL DEFAULT NULL,
-  orden INT NOT NULL DEFAULT 0,
-  estado TINYINT(1) NOT NULL DEFAULT 2 COMMENT '0=Eliminada 1=Inactiva 2=Activa',
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  created_by BIGINT NULL DEFAULT NULL,
-  updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-  updated_by BIGINT NULL DEFAULT NULL,
-  PRIMARY KEY (idtipo_proveedor),
-  UNIQUE KEY uk_srv_tipo_proveedor_clave (clave),
-  UNIQUE KEY uk_srv_tipo_proveedor_nombre (nombre),
-  KEY idx_srv_tipo_proveedor_estado (estado, orden)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-
-CREATE TABLE IF NOT EXISTS srv_cat_proveedores (
-  idproveedor BIGINT NOT NULL AUTO_INCREMENT,
-  idtipo_proveedor BIGINT NOT NULL,
-  razon_social VARCHAR(200) NOT NULL,
-  rfc VARCHAR(13) NOT NULL,
-  contacto VARCHAR(150) NULL DEFAULT NULL,
-  telefono VARCHAR(30) NULL DEFAULT NULL,
-  correo VARCHAR(150) NULL DEFAULT NULL,
-  estado TINYINT(1) NOT NULL DEFAULT 2 COMMENT '0=Eliminada 1=Inactiva 2=Activa',
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  created_by BIGINT NULL DEFAULT NULL,
-  updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
-  updated_by BIGINT NULL DEFAULT NULL,
-  PRIMARY KEY (idproveedor),
-  KEY idx_srv_proveedores_rfc (rfc),
-  KEY idx_srv_proveedores_tipo (idtipo_proveedor, estado),
-  KEY idx_srv_proveedores_nombre (estado, razon_social),
-  CONSTRAINT fk_srv_proveedores_tipo FOREIGN KEY (idtipo_proveedor)
-    REFERENCES srv_cat_tipos_proveedor (idtipo_proveedor)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE IF NOT EXISTS srv_cat_periodos_salario (
   idperiodo BIGINT NOT NULL AUTO_INCREMENT,
@@ -135,9 +97,9 @@ DEALLOCATE PREPARE srv_stmt;
 
 SET @srv_sql := IF(
   EXISTS (SELECT 1 FROM information_schema.COLUMNS
-          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND COLUMN_NAME = 'idproveedor'),
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND COLUMN_NAME = 'idproveedor_mrp'),
   'DO 0',
-  'ALTER TABLE srv_tra_actividades ADD COLUMN idproveedor BIGINT NULL DEFAULT NULL'
+  'ALTER TABLE srv_tra_actividades ADD COLUMN idproveedor_mrp BIGINT UNSIGNED NULL DEFAULT NULL'
 );
 PREPARE srv_stmt FROM @srv_sql;
 EXECUTE srv_stmt;
@@ -197,7 +159,7 @@ SET @srv_sql := IF(
   EXISTS (SELECT 1 FROM information_schema.COLUMNS
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND COLUMN_NAME = 'proveedor_razon_social'),
   'DO 0',
-  'ALTER TABLE srv_tra_actividades ADD COLUMN proveedor_razon_social VARCHAR(200) NULL DEFAULT NULL'
+  'ALTER TABLE srv_tra_actividades ADD COLUMN proveedor_razon_social VARCHAR(255) NULL DEFAULT NULL'
 );
 PREPARE srv_stmt FROM @srv_sql;
 EXECUTE srv_stmt;
@@ -235,9 +197,9 @@ DEALLOCATE PREPARE srv_stmt;
 
 SET @srv_sql := IF(
   EXISTS (SELECT 1 FROM information_schema.STATISTICS
-          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND INDEX_NAME = 'idx_srv_actividades_proveedor'),
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND INDEX_NAME = 'idx_srv_actividades_proveedor_mrp'),
   'DO 0',
-  'ALTER TABLE srv_tra_actividades ADD KEY idx_srv_actividades_proveedor (idproveedor, estado, idorden)'
+  'ALTER TABLE srv_tra_actividades ADD KEY idx_srv_actividades_proveedor_mrp (idproveedor_mrp, idorden, estado)'
 );
 PREPARE srv_stmt FROM @srv_sql;
 EXECUTE srv_stmt;
@@ -275,16 +237,6 @@ DEALLOCATE PREPARE srv_stmt;
 
 SET @srv_sql := IF(
   EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
-          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND CONSTRAINT_NAME = 'fk_srv_actividades_proveedor'),
-  'DO 0',
-  'ALTER TABLE srv_tra_actividades ADD CONSTRAINT fk_srv_actividades_proveedor FOREIGN KEY (idproveedor) REFERENCES srv_cat_proveedores (idproveedor)'
-);
-PREPARE srv_stmt FROM @srv_sql;
-EXECUTE srv_stmt;
-DEALLOCATE PREPARE srv_stmt;
-
-SET @srv_sql := IF(
-  EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND CONSTRAINT_NAME = 'fk_srv_actividades_hist_tarifa'),
   'DO 0',
   'ALTER TABLE srv_tra_actividades ADD CONSTRAINT fk_srv_actividades_hist_tarifa FOREIGN KEY (idhistorial_tarifa) REFERENCES srv_tra_tarifas_historial (idhistorial_tarifa)'
@@ -307,7 +259,7 @@ SET @srv_sql := IF(
   EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'srv_tra_actividades' AND CONSTRAINT_NAME = 'chk_srv_actividades_ejecutor'),
   'DO 0',
-  'ALTER TABLE srv_tra_actividades ADD CONSTRAINT chk_srv_actividades_ejecutor CHECK ((tipo_ejecutor = ''tecnico'' AND idproveedor IS NULL) OR (tipo_ejecutor = ''proveedor'' AND idproveedor IS NOT NULL AND tecnicoid IS NULL AND tarifa_hora IS NULL AND idhistorial_tarifa IS NULL AND tarifa_asignada_at IS NULL AND horas_reales IS NULL))'
+  'ALTER TABLE srv_tra_actividades ADD CONSTRAINT chk_srv_actividades_ejecutor CHECK ((tipo_ejecutor = ''tecnico'' AND idproveedor_mrp IS NULL) OR (tipo_ejecutor = ''proveedor'' AND tecnicoid IS NULL AND tarifa_hora IS NULL AND idhistorial_tarifa IS NULL AND tarifa_asignada_at IS NULL AND horas_estimadas = 0 AND horas_reales IS NULL))'
 );
 PREPARE srv_stmt FROM @srv_sql;
 EXECUTE srv_stmt;

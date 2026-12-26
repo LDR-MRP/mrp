@@ -66,7 +66,7 @@ const SrvInventarioKardex = {
             const movement = row.serie === 'R' ? `Reverso · ${SrvInventario.movementLabel(row.tipo)}` : SrvInventario.movementLabel(row.tipo);
             const warehouses = row.almacen_destino ? `${row.almacen_origen} → ${row.almacen_destino}` : row.almacen;
             const quantity = value => SrvInventario.quantity(value, row.unidad, row.decimales_unidad);
-            $body.append(SrvInventario.row([row.created_at, row.folio, movement, warehouses,
+            $body.append(SrvInventario.row([SrvFechas.utc(row.created_at), row.folio, movement, warehouses,
                 SrvInventario.quantity(row.cantidad_capturada, row.unidad_capturada, row.decimales_unidad_capturada),
                 quantity(row.cantidad_base), SrvInventario.money(row.costo_unitario_base, 4),
                 SrvInventario.money(row.importe), quantity(row.existencia_resultante),

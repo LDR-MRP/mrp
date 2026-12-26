@@ -28,7 +28,7 @@ class Srv_flujoService
         ?Srv_tramoModel $tramoModel = null,
         ?Srv_relojService $reloj = null,
         private ?Srv_tarifasService $tarifas = null,
-        private ?Srv_proveedorModel $proveedorModel = null
+        private ?Srv_proveedorMrpModel $proveedorModel = null
     ) {
         $this->ordenModel = $ordenModel ?? new Srv_ordenModel();
         $this->db = $this->ordenModel->getConexion();
@@ -55,6 +55,9 @@ class Srv_flujoService
         array $user,
         array $payload = []
     ): ServiceResponse {
+        if ($accion === Srv_accionEnum::INICIAR) {
+            return ServiceResponse::error('La OT inicia al registrar el inicio de una actividad.', 409);
+        }
         if (!(($payload['guardar_archivos'] ?? null) instanceof Closure)) {
             unset($payload['guardar_archivos']);
         }
@@ -146,6 +149,48 @@ class Srv_flujoService
     public function start(int $idorden, array $user, array $payload = []): ServiceResponse
     {
         return $this->transition($idorden, Srv_accionEnum::INICIAR, $user, $payload);
+    }
+
+    /** D84: el llamador valida el ejecutor y bloquea la OT en su propia transacción. */
+    public function startActivity(array $order, int $activityId, array $user, bool $manual = false): void
+    {
+        if (!$this->db->inTransaction()) {
+            throw new LogicException('Se requiere una transacción abierta.');
+        }
+        if ($order['estatus'] === Srv_estatusEnum::EN_PROCESO->value) return;
+        if ($order['estatus'] !== Srv_estatusEnum::AUTORIZADA->value) {
+            throw new Exception('La OT aún no está autorizada.', 409);
+        }
+        $id = (int)$order['idorden'];
+        $uid = (int)$user['id'];
+        $routes = [];
+        try {
+            $this->applyAction($order, Srv_accionEnum::INICIAR, $user, [], $routes);
+        } catch (Exception $e) {
+            if ($e->getCode() !== 422 || !str_contains($e->getMessage(), 'salario activo')) throw $e;
+            throw new Exception('El técnico no tiene tarifa vigente; solicita al coordinador que la registre en Tarifas', 409, $e);
+        }
+        foreach ($this->allRows('getActivities', $id) as $activity) {
+            if ($activity['origen'] !== 'original' || ($activity['tipo_ejecutor'] ?? 'tecnico') !== 'tecnico'
+                || isset($activity['tarifa_hora'])) continue;
+            try {
+                $values = ($this->tarifas ??= new Srv_tarifasService())->lockActiveRate((int)$activity['tecnicoid']);
+            } catch (Exception $e) {
+                if ($e->getCode() !== 422) throw $e;
+                throw new Exception('El técnico no tiene tarifa vigente; solicita al coordinador que la registre en Tarifas', 409, $e);
+            }
+            $values['tarifa_asignada_at'] = ($this->reloj ?? new Srv_relojService())->now();
+            $this->persisted($this->alcanceModel->updateActivity($id, (int)$activity['idactividad'], $values, $uid));
+        }
+        $activity = $this->alcanceModel->getActivity($id, $activityId);
+        if (!$activity || !$this->authorized($activity)) {
+            throw new Exception('Actividad no encontrada.', 404);
+        }
+        $actor = $manual || ($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor' ? 'coordinador' : 'técnico';
+        $comment = "Iniciada por inicio de actividad {$activityId} del {$actor} {$uid}";
+        $this->persisted($this->ordenModel->updateStatus($id, Srv_estatusEnum::EN_PROCESO, $uid));
+        $this->persisted($this->ordenModel->addHistory($id, Srv_accionEnum::INICIAR, Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, $comment, $uid));
+        $this->persisted($this->ordenModel->logAudit($id, AuditAction::UPDATED, $comment, $uid));
     }
 
     public function requestExtra(int $idorden, array $user, array $payload = []): ServiceResponse
@@ -264,7 +309,7 @@ class Srv_flujoService
         if ($accion === Srv_accionEnum::AUTORIZAR) {
             foreach ($this->allRows('getActivities', $idorden) as $activity) {
                 if ($activity['origen'] === 'original') {
-                    $this->freezeProvider($idorden, $activity, $userId);
+                    $this->freezeProvider($orden, $activity, $userId);
                 }
             }
             return [];
@@ -283,43 +328,25 @@ class Srv_flujoService
                 if (empty($orden['fecha_compromiso'])) {
                     $errores['fecha_compromiso'] = 'La fecha de compromiso es obligatoria.';
                 }
-                if ((float)$orden['total_estimado'] <= 0) {
-                    $errores['total_estimado'] = 'El total estimado debe ser mayor que cero.';
-                }
                 if ($errores) {
                     $this->invalid($errores);
                 }
+                foreach ($originales as $activity) {
+                    if (($activity['tipo_ejecutor'] ?? 'tecnico') === 'tecnico' && empty($activity['tecnicoid'])) {
+                        $this->invalid(['tecnicoid' => 'Asigna un técnico a cada actividad de técnico antes de enviar a autorización.']);
+                    }
+                    $this->validateProvider($orden, $activity);
+                }
+                if ((float)$orden['total_estimado'] <= 0) {
+                    $this->invalid(['total_estimado' => 'El total estimado debe ser mayor que cero.']);
+                }
                 return [];
             case Srv_accionEnum::INICIAR:
-                $asignaciones = $payload['asignaciones'] ?? [];
-                if (!is_array($asignaciones)) {
-                    $this->invalid(['asignaciones' => 'Debe ser un arreglo.']);
-                }
                 $porId = array_column(array_filter($originales,
                     static fn(array $activity): bool => ($activity['tipo_ejecutor'] ?? 'tecnico') === 'tecnico'), null, 'idactividad');
                 // Una actividad programada conserva el técnico de la agenda.
                 $programados = array_intersect_key(
                     array_column($this->agenda()->activeByOrder($idorden), 'tecnicoid', 'idactividad'), $porId);
-                $vistos = [];
-                foreach ($asignaciones as $index => $asignacion) {
-                    $id = (int)($asignacion['idactividad'] ?? 0);
-                    $tecnico = filter_var($asignacion['tecnicoid'] ?? null, FILTER_VALIDATE_INT);
-                    if (!isset($porId[$id]) || isset($vistos[$id]) || $tecnico === false || $tecnico < 1) {
-                        $this->invalid(['asignaciones.' . $index => 'Actividad original única y técnico válido requeridos.']);
-                    }
-                    $vistos[$id] = true;
-                    if (isset($programados[$id]) && (int)$programados[$id] !== $tecnico) {
-                        $this->invalid(['asignaciones.' . $index =>
-                            'La actividad está programada con otro técnico. Cámbialo en la agenda del taller.']);
-                    }
-                    if ((int)($porId[$id]['tecnicoid'] ?? 0) !== $tecnico) {
-                        $values = ($this->tarifas ??= new Srv_tarifasService())->assignment(
-                            $porId[$id], $tecnico, $orden, $this->tramos(),
-                            ($this->reloj ?? new Srv_relojService())->now());
-                        $this->persisted($this->alcanceModel->updateActivity($idorden, $id, $values, $userId));
-                        $porId[$id] = $values + $porId[$id];
-                    }
-                }
                 foreach ($programados as $id => $tecnico) {
                     if ((int)($porId[$id]['tecnicoid'] ?? 0) !== (int)$tecnico) {
                         $values = ($this->tarifas ??= new Srv_tarifasService())->assignment(
@@ -353,7 +380,7 @@ class Srv_flujoService
                 }
                 $aprobado = $accion === Srv_accionEnum::AUTORIZAR_ADICIONAL;
                 if ($aprobado) {
-                    $this->freezeProvider($idorden, $extra, $userId);
+                    $this->freezeProvider($orden, $extra, $userId);
                 }
                 $this->persisted($this->alcanceModel->resolveExtra($idorden, $id, $aprobado, $userId));
                 return $aprobado ? $this->updateTotals($orden, $userId, false) : [];
@@ -486,14 +513,27 @@ class Srv_flujoService
         }
     }
 
-    private function freezeProvider(int $orderId, array $activity, int $userId): void
+    private function validateProvider(array $order, array $activity): ?array
     {
         if (($activity['tipo_ejecutor'] ?? 'tecnico') !== 'proveedor') {
+            return null;
+        }
+        $provider = Srv_proveedorMrpService::requireEligible($activity['idproveedor_mrp'] ?? null,
+            (int)$order['plantaid'], $this->proveedorModel);
+        $this->requireDocument((int)$order['idorden'], $activity, 'cotizacion');
+        if ((float)($activity['costo_estimado'] ?? 0) <= 0) {
+            $this->invalid(['importe_cotizacion' => 'Registra un importe de cotización mayor que cero.']);
+        }
+        return $provider;
+    }
+
+    private function freezeProvider(array $order, array $activity, int $userId): void
+    {
+        $provider = $this->validateProvider($order, $activity);
+        if ($provider === null) {
             return;
         }
-        $this->requireDocument($orderId, $activity, 'cotizacion');
-        $provider = Srv_proveedoresService::activeProvider((int)$activity['idproveedor'], $this->proveedorModel);
-        $this->persisted($this->alcanceModel->updateActivity($orderId, (int)$activity['idactividad'],
+        $this->persisted($this->alcanceModel->updateActivity((int)$order['idorden'], (int)$activity['idactividad'],
             ['proveedor_razon_social' => $provider['razon_social'], 'proveedor_rfc' => $provider['rfc']], $userId));
     }
 
@@ -504,8 +544,11 @@ class Srv_flujoService
             || mb_strlen($payload['descripcion'], 'UTF-8') > 500) {
             $this->invalid(['descripcion' => 'Se requiere una descripción de hasta 500 caracteres.']);
         }
-        $executor = Srv_proveedoresService::executorFields($payload, $this->proveedorModel);
-        foreach ($executor['tipo_ejecutor'] === 'proveedor' ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado'] as $campo) {
+        $executor = Srv_proveedorMrpService::executorFields($payload, (int)$orden['plantaid'], true, $this->proveedorModel);
+        if (array_key_exists('costo_estimado', $payload)) {
+            $this->invalid(['costo_estimado' => 'El importe se calcula con la tarifa o se registra al cargar la cotización.']);
+        }
+        foreach ($executor['tipo_ejecutor'] === 'proveedor' ? [] : ['horas_estimadas'] as $campo) {
             if (!$this->captured($payload[$campo] ?? null)) {
                 $this->invalid([$campo => 'Se requiere un número mayor o igual a cero.']);
             }
@@ -514,10 +557,15 @@ class Srv_flujoService
             $this->invalid(['materiales' => 'Debe ser un arreglo.']);
         }
         $campos = $this->camposService->rows($this->camposService->configOf($orden), $payload['campos'] ?? null);
-        $id = $this->alcanceModel->insertActivity($idorden, $executor + [
+        $estimate = ['costo_estimado' => '0.00'];
+        if ($executor['tipo_ejecutor'] === 'tecnico') {
+            if (!isset($payload['tecnicoid'])) $this->invalid(['tecnicoid' => 'Asigna un técnico al adicional.']);
+            $estimate = ($this->tarifas ??= new Srv_tarifasService())->estimateAssignment($payload, $orden,
+                ($this->reloj ?? new Srv_relojService())->now());
+        }
+        $id = $this->alcanceModel->insertActivity($idorden, $executor + $estimate + [
             'origen' => 'adicional', 'estatus_autorizacion' => 'pendiente',
             'descripcion' => trim($payload['descripcion']), 'horas_estimadas' => $payload['horas_estimadas'] ?? 0,
-            'costo_estimado' => $payload['costo_estimado'],
         ], $userId);
         $this->persisted($id);
         foreach ($campos as $campo) {

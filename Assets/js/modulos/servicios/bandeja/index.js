@@ -89,20 +89,27 @@ const SrvBandeja = {
             const rows = data[group] || [];
             total += rows.length;
             $(`#bt-seccion-${group}`).toggleClass('d-none', !rows.length);
-            $(`#bt-${group}`).empty().append(rows.map(row => this.card(row)));
+            const $list = $(`#bt-${group}`).empty();
+            if (group === 'sin_fecha') {
+                const rework = rows.filter(row => row.reproceso);
+                const normal = rows.filter(row => !row.reproceso);
+                $('#bt-titulo-sin_fecha').text(rework.length && !normal.length ? 'Reproceso sin programar' : 'Sin fecha');
+                $list.append(normal.map(row => this.card(row)));
+                if (normal.length && rework.length) $list.append($('<h5>', {class: 'srv-seccion-titulo'}).text('Reproceso sin programar'));
+                $list.append(rework.map(row => this.card(row)));
+            } else $list.append(rows.map(row => this.card(row)));
         });
         $('#bt-carga').text(total ? '' : 'No tienes actividades asignadas.');
     },
     dateTime(value) {
-        const [date, time] = String(value).split(' ');
-        return `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}`;
+        return SrvFechas.local(value);
     },
     card(row) {
         const [state, chip] = this.states[row.estado] ?? [row.estado, ''];
         const line = (text, style = '') => $('<p>', {class: `mb-1 ${style}`, text});
         const $badges = $('<div>', {class: 'srv-chips'}).append($('<span>', {class: `srv-chip ${chip}`, text: state}));
         if (row.atrasada) $badges.append($('<span>', {class: 'srv-chip srv-chip-cancelado', text: 'Atrasada'}));
-        if (row.reproceso) $badges.append($('<span>', {class: 'srv-chip srv-chip-curso', text: 'Reproceso'}));
+        if (row.reproceso) $badges.append($('<span>', {class: 'srv-chip srv-chip-curso'}).text(row.rechazo_calidad ? `Reproceso · intento ${row.rechazo_calidad.intento}` : 'Reproceso'));
         if (row.origen === 'adicional') $badges.append($('<span>', {class: 'srv-chip srv-chip-info', text: 'Adicional'}));
         const $body = $('<div>', {class: 'srv-card-body'}).append($('<h5>', {class: 'srv-tarea-titulo', text: row.actividad}), $badges,
             line(`${row.folio} · ${row.vin_modelo ?? 'Modelo sin dato'}`), $('<p>', {class: 'mb-1 srv-tenue'}).append('VIN ', $('<span>', {class: 'srv-mono', text: row.vin})));
@@ -110,7 +117,9 @@ const SrvBandeja = {
         if (row.lugar) $body.append(line(`Lugar: ${row.lugar}`));
         if (row.motivo) $body.append(line(`Esperando: ${row.motivo}${row.motivo_detalle ? ` (${row.motivo_detalle})` : ''}`));
         if (row.desde) $body.append(line(`${state} desde ${this.dateTime(row.desde)}`, 'fw-bold'));
-        $body.append(line(`Estimado: ${row.horas_estimadas} h · Trabajado: ${row.horas_hombre} h · Con pausas y esperas: ${row.horas_actividad} h`, 'srv-tenue'));
+        const elapsed = row.estado === 'sin_iniciar' && Number(row.horas_actividad) === 0 ? '' : ` · Con pausas y esperas: ${row.horas_actividad} h`;
+        $body.append(line(`Estimado: ${row.horas_estimadas} h · Trabajado: ${row.horas_hombre} h${elapsed}`, 'srv-tenue'));
+        if (row.reproceso && row.rechazo_calidad) $body.append(this.rejection(row.rechazo_calidad));
         const actions = Sys_Core.Auth.hasPermissions(MODS.SRV_BANDEJA, 'u') ? row.acciones.filter(action => Object.hasOwn(this.actions, action)) : [];
         const note = this.note(row);
         if (note) $body.append(line(note, 'alert alert-warning py-2 mt-2'));
@@ -120,9 +129,36 @@ const SrvBandeja = {
         }
         return $('<div>', {class: 'srv-card srv-tarea'}).append($body);
     },
+    rejection(rejection) {
+        const $block = $('<div>', {class: 'srv-item mt-3'}).append($('<h6>', {class: 'fw-semibold'}).text('Qué corregir'));
+        if (rejection.puntos.length) {
+            const $list = $('<ul>', {class: 'mb-2 ps-3'});
+            rejection.puntos.forEach(point => {
+                const $item = $('<li>').append($('<strong>').text(point.etiqueta));
+                if (point.comentario) $item.append($('<span>').text(` · ${point.comentario}`));
+                $list.append($item);
+            });
+            $block.append($list);
+        }
+        if (rejection.observaciones) $block.append($('<p>', {class: 'mb-2'}).text(rejection.observaciones));
+        $block.append($('<p>', {class: 'srv-tenue small mb-2'}).text(`Rechazado por ${rejection.usuario ?? 'Sin usuario'} · ${SrvFechas.utc(rejection.created_at)}`));
+        const files = rejection.evidencias || [];
+        if (files.length) {
+            const url = file => `${Sys_Core.Config.baseUrl}/api/v1/service-orders/evidences/${encodeURIComponent(file.idevidencia)}/file`;
+            const $photos = $('<div>', {class: 'srv-miniaturas'});
+            files.forEach(file => {
+                const name = file.nombre_original || 'Evidencia';
+                const $link = SrvVisor.link(file, files, url, name);
+                if (SrvVisor.isImage(file)) $link.empty().append($('<img>', {class: 'srv-miniatura', src: url(file), alt: name, loading: 'lazy'}));
+                $photos.append($link);
+            });
+            $block.append($photos);
+        }
+        return $block;
+    },
     note(row) {
         if (row.estado === 'manual') return 'Sus tiempos se capturan en la OT. Consulta al coordinador.';
-        if (row.estatus === 'autorizada') return 'La OT todavía no inicia. Pide al coordinador que la inicie.';
+        if (['registrada', 'inspeccionada', 'por_autorizar'].includes(row.estatus)) return 'La OT aún no está autorizada';
         if (row.estatus === 'adicional_por_autorizar' && row.estado !== 'trabajo') return 'Hay un trabajo adicional por autorizar. Podrás continuar cuando se resuelva.';
         return '';
     },

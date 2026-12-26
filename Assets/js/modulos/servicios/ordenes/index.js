@@ -1,9 +1,5 @@
 const SrvOrdenesIndex = {
     api: `${Sys_Core.Config.baseUrl}/api/v1/service-orders`,
-    // Solo fecha (AAAA-MM-DD): new Date() la toma como UTC y en México muestra el día anterior.
-    localDate(value) {
-        return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value;
-    },
     // Solo presentación: color del chip por estatus, como en el detalle.
     tones: {inspeccionada: 'info', autorizada: 'info', en_calidad: 'info', por_autorizar: 'curso', en_proceso: 'curso', adicional_por_autorizar: 'curso', liberada: 'hecho', finalizada: 'hecho', cancelada: 'cancelado'},
     // Nodos con .text(); el HTML sale del DOM ya escapado.
@@ -39,7 +35,7 @@ const SrvOrdenesIndex = {
                     if (type !== 'display') return v;
                     if (!v) return '—';
                     const notice = this.dueNotice(v, row.estatus);
-                    return this.html(document.createTextNode(Sys_Core.Format.toDate(this.localDate(v))), notice ? $('<span>', {class: `srv-celda-nota ${notice[1]}`, text: notice[0]}) : null);
+                    return this.html(document.createTextNode(SrvFechas.date(v)), notice ? $('<span>', {class: `srv-celda-nota ${notice[1]}`, text: notice[0]}) : null);
                 }},
                 ...['total_estimado', 'total_real'].map(key => ({data: key, render: (v, type) => type === 'display' ? (v == null ? '—' : Sys_Core.Format.toCurrency(v)) : v})),
                 {data: 'idorden', orderable: false, render: (id, type) => type === 'display' ? `<a class="btn btn-sm srv-btn" href="${Sys_Core.Config.baseUrl}/srv_ordenes/show/${encodeURIComponent(id)}">Ver OT</a>` : id}

@@ -98,11 +98,10 @@ const SrvAgenda = {
     },
     // --- Fechas: el servidor usa "AAAA-MM-DD HH:MM:SS" en hora de México; se muestran sin convertir. ---
     dateTime(value) {
-        const [date, time] = String(value ?? '').split(' ');
-        return time ? `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}` : '—';
+        return SrvFechas.local(value);
     },
     date(value) {
-        return value ? String(value).slice(0, 10).split('-').reverse().join('/') : 'Sin fecha';
+        return value ? SrvFechas.date(value) : 'Sin fecha';
     },
     toInput(value) {
         return String(value ?? '').replace(' ', 'T');

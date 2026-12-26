@@ -8,6 +8,129 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-26 00:34 (America/Mexico_City) · A · D82 · Manejo de errores de proveedores MRP
+- Srv_proveedorMrpService.php separa validación 422, negocio 400–409 y errores técnicos 500 con registro. Consultas intactas.
+- test_proveedores_mrp.php cubre los tres caminos y la prioridad de errores técnicos con código 409.
+- Verificación: 138 comprobaciones, cero fallos, php -l de ambos PHP y git diff --check. Sin pendientes.
+
+## 2026-12-23 10:36 (America/Mexico_City) · B · Presentación de Ejecución
+- Tarjetas de técnico con observaciones únicas, tarifa monetaria por hora, valores en curso y columnas de tramos condicionales. Tarjetas de proveedor con acciones al pie, jerarquía de botones y factura pendiente en encabezado únicamente al terminar. Botón global visible cuando existen campos editables.
+- Pruebas JS de presentación, permisos, estados y botones. 4 suites JS (214 comprobaciones), node --check, lint de la vista PHP y git diff --check correctos. Sin cambios de API, validaciones ni cálculos. Pendiente revisión visual manual; sin commit.
+
+## 2026-12-23 10:19 (America/Mexico_City) · A/B · Ajustes D87
+- La captura de técnico bloquea exclusivamente la tarifa vigente mediante el servicio de Tarifas antes de los tramos; conserva la tarifa congelada y devuelve 409 si falta una vigente. Prueba E2E verifica el orden de locks y ausencia de FOR UPDATE sobre usuarios.
+- Motivo obligatorio para técnico y opcional para proveedor, máximo 400 caracteres; modal, Request, servicio, contrato y guion alineados. Se verifica auditoría con motivo cuando se proporciona.
+- 12 suites PHP (3051 comprobaciones/casos), 4 JS (198), E2E 13 casos con rollback de 39 tablas, lint 10 PHP, node --check y git diff --check correctos. Sin commit.
+
+## 2026-12-23 10:13 (America/Mexico_City) · A/B · D87 Captura manual de tiempos
+- Ejecución recupera modal para capturar inicio, fin y motivo. El servicio usa la transacción de OT, D84, tarifa congelada D60 y tramo cerrado del ciclo vigente; proveedor conserva fechas sin tramo. Se preserva el inicio efectivo de proveedor con hora del servidor.
+- Validaciones de fechas, permiso w y alcance, actividad terminada o abierta, traslape entre OT y auditoría. Bandeja ya excluye el ciclo terminado y el rechazo D86 deja de aplicar.
+- Pruebas de regresión de captura, permisos, reproceso, proveedor y modal. 12 suites PHP (3038 comprobaciones/casos), 4 JS (195), E2E 13 casos con rollback de 39 tablas, lint 10 PHP, node --check y git diff --check correctos. Pendiente revisión visual manual; sin migraciones, rutas nuevas ni commit.
+
+## 2026-12-23 09:54 (America/Mexico_City) · A · D86 Reproceso pausado
+- Bandeja y descarga conservan el rechazo durante el ciclo pendiente aunque no haya tramo abierto. La fecha de fin del ciclo actual determina su cierre; historial anterior se conserva.
+- Pruebas de pausa, ausencia de tramo abierto y terminación. 12 suites PHP (2989 comprobaciones/casos), 4 JS (190), E2E 12 casos, lint 4 PHP y git diff --check correctos. Sin commit.
+
+## 2026-12-23 09:44 (America/Mexico_City) · A/B · D86 Rechazo en Bandeja
+- Bandeja incluye último rechazo vigente solo en actividades propias en reproceso; tarjeta con puntos rechazados, comentario, intento, autor, fecha y miniaturas SrvVisor. JSON inválido tolerado y se oculta duración cero. Descarga existente autoriza SRV_BANDEJA r únicamente para ese rechazo y mantiene acceso con SRV_ORDENES r y alcance de OT.
+- Pruebas de acceso y denegación 404 de evidencias ajenas, antiguas, de otras etapas y OT liberadas/finalizadas. 12 suites PHP (2978 comprobaciones/casos), 4 JS (190), E2E 12 casos con rollback de 39 tablas, lint 6 PHP/2 JS y git diff --check correctos. Pendiente prueba visual; sin rutas nuevas, migraciones ni commit.
+
+## 2026-12-23 08:45 (America/Mexico_City) · A · D85 Insumo duplicado
+- MovimientoRequest devuelve 422 en `lineas` con mensaje específico para salida OT. La regla preexistente se ejecuta antes de la transacción; devolución conserva su validación por línea de origen.
+- Prueba de dos líneas de 10 con pendiente 10 confirma rechazo sin folio, movimiento, auditoría ni transacción. 12 suites PHP (2955 comprobaciones/casos), E2E 12 casos con rollback de 39 tablas, lint 2 PHP y git diff --check correctos. Sin commit.
+
+## 2026-12-22 23:36 (America/Mexico_City) · A/B · D85 Surtido por Almacén
+- Nuevo GET protegido de pendientes y detalle, agregación por OT/insumo y tope acumulado con porcentaje de insumo o global, cero si falta. Comentario obligatorio al superar pendiente; validación después de bloquear OT, conserva D74/D78/D81 y UUID.
+- Pestaña Por surtir, filtros y modal de salida/devolución con existencia y conversiones. OT de solo lectura con enlace al folio y signo positivo. Contrato, estados, decisiones, guía y guion actualizados.
+- Verificación: 12 suites PHP (2953 comprobaciones/casos), 4 JS (185), E2E MVP4 11 casos más D85 de SQL y movimientos reales, rollback 39 tablas (8647=8647), lint 11 PHP/3 JS y git diff --check correctos. Prueba de espera del bloqueo con dobles.
+- Pendiente prueba visual y concurrencia con dos conexiones reales. Sin migraciones ni commit; Routes/api.php únicamente agrega el GET autorizado.
+
+## 2026-12-22 22:52 (America/Mexico_City) · A/B · D84 Inicio efectivo de OT
+- Flujo centraliza transición automática e historial/auditoría al primer inicio técnico o externo bajo el bloqueo de OT; conserva asignaciones de Agenda, congela tarifa histórica faltante y revierte si falla la operación. Inicio manual responde 409.
+- Bandeja permite iniciar autorizadas y mantiene 404 ajena/409 duplicada. Ejecución muestra asignaciones de lectura y permite inicio externo desde autorizada. Estados, decisiones, contrato, guía y guion actualizados.
+- Regresión: 12 suites PHP (2921 comprobaciones/casos), 4 JS (170), lint PHP/JS y git diff --check correctos. E2E MVP4 real (11 casos), rollback con conteos idénticos de 39 tablas. Colisiones concurrentes y rollback de transición probados mediante dobles.
+- Pendiente validación visual y concurrencia con dos conexiones reales. Sin migraciones ni commit.
+
+## 2026-12-22 22:36 (America/Mexico_City) · B · UX Ejecución
+- `tab_ejecucion.php`, `ordenes/show.js` y `servicios.css`: título único, cuadrícula de lectura para actividades, grupos de columnas numéricas alineadas y de ancho uniforme, cantidades compactas e importes con dos decimales, desviaciones por color y total de importe.
+- Con saldo neto cero de cantidad e importe se muestran rayas en real y desviación; incluye el caso de devolución completa, indistinguible con los datos actuales. Guía visual actualizada. API y cálculos conservados.
+- `test_orden_almacen.js`: 114 comprobaciones, proveedores 21, visor 18 e inspección 16, cero fallos. `node --check`, `php -l` y `git diff --check` correctos. Pendiente prueba visual en navegador.
+
+## 2026-12-22 22:26 (America/Mexico_City) · A/B · D83 Costos estimados de OT
+- Requests, controlador y servicios de OT, flujo, evidencias, costos y tarifas calculan las estimaciones al guardar; técnico obligatorio al enviar, importe positivo al cargar cotización y materiales con promedio de planta. Se conserva D77.
+- Alcance y adicionales permiten elegir técnico, consultar insumos con autocompletado y ver subtotales, estimado y avisos en vivo; permisos D62 y alcance D81 conservados. Vistas, contrato y guía visual actualizados.
+- Verificación: 12 suites PHP (2887 comprobaciones/casos), tarifas completa, E2E MVP4 (11 casos y rollback verificado en 39 tablas), 4 suites JS (156 comprobaciones) y lint de PHP/JS, cero fallos. git diff --check correcto.
+- Pendiente prueba visual en navegador. Sin migraciones ni commit.
+
+## 2026-12-22 20:05 (America/Mexico_City) · B · UX Inspección inicial
+- Encabezado único, ayuda, contador de pendientes obligatorios y filas adaptables de checklist; etiquetas de observaciones/fotos y acción de registrar a la derecha.
+- Miniaturas locales de fotos generales y por reactivo con SrvVisor, eliminación real del FileList y liberación de URLs; mensajes de obligatoriedad según las reglas actuales D36/D37/D39. API y validaciones conservadas.
+- Pruebas JS: inspección 16, OT/almacén 83, proveedores 21, visor 18, cero fallos. node --check 2 JS, lint de tab_inspeccion.php y git diff --check correctos. Pendiente prueba visual.
+
+## 2026-12-22 19:54 (America/Mexico_City) · B · UX Motivos de almacén
+- Configuración agrupa motivos en Entradas (+) y Salidas (−), diferencia tipos con badges y muestra tipo y comentario Sí/No en detalle. Oculta claves internas fuera del formulario de alta; se conserva D69.
+- Etiquetas compartidas con Vales, nombres de motivos sin claves y comentario obligatorio según el indicador vigente. Campos y API intactos.
+- Pruebas OT/almacén 83, proveedores 21, visor 18; cero fallos. node --check 4 JS, lint de vales.php y git diff --check correctos. Pendiente confirmación visual.
+
+## 2026-12-22 19:48 (America/Mexico_City) · B · Visor de evidencias
+- `visor.js` reutiliza un modal Bootstrap con imagen ajustada, nombre y metadatos por texto, anterior/siguiente y teclado, indicador de carga/error y descarga por el endpoint autorizado.
+- OT integra visor en inspección, calidad, cierre y documentos de proveedor, agrupados por reactivo/etapa o actividad/tipo. PDF conserva pestaña nueva. Vista y guía visual actualizadas.
+- Pruebas: visor 18, OT/almacén 68, proveedores 21, cero fallos. node --check 4 JS, php -l de show.php y git diff --check correctos. Pendiente prueba visual en navegador.
+
+## 2026-12-22 18:02 (America/Mexico_City) · B · Corrección en Alcance
+- `ordenes/show.js`: el buscador de insumos establece autocomplete="off" mediante .attr() para evitar la invocación del widget jQuery UI desde el constructor. Única aparición en Servicios.
+- `test_orden_almacen.js`: el doble reproduce el error previo a la corrección; verifica el atributo en supplyFields y materialRow con material nuevo.
+- node --check 2 JS, suites OT/almacén 65 y proveedores 21, cero fallos. git diff --check correcto. Pendiente confirmación manual en navegador.
+
+## 2026-12-22 16:11 (America/Mexico_City) · A · D82 B5a revisión
+- Reconstrucción local limitada a 32 tablas srv_ en orden de dependencias; se retira el bloque de borrado de módulos y permisos. Habilitación exige SHOW TABLES LIKE 'srv\_%' vacío antes de recrear. Se conservan IDs, permisos y constantes existentes.
+- Verificación estática: srv_002, srv_004, srv_006, srv_009 y srv_011 protegen altas de módulo por título (Almacén también por ID) y permisos por rol/módulo con NOT EXISTS; las cinco migraciones quedan intactas.
+- Los reversos de compra y devolución guardan tipo, ID MRP, razón social e idmotivo originales y motivo de corrección; ambos satisfacen los cinco CHECK de srv_tra_alm_documentos. Agregadas 14 comprobaciones sobre las filas del doble en test_almacen_movimientos.php.
+- Lint 5 PHP, node --check 3 JS, 12 suites PHP (2829 comprobaciones/casos) y 2 JS (84 comprobaciones), cero fallos. git diff --check correcto. Tarifas solo dobles.
+- Pendiente Cristian: reconstrucción local conforme a habilitación actualizada; después tarifas completo, E2E y guion manual. Sin consultas a BD, migraciones ni ejecución del script.
+
+## 2026-12-22 15:50 (America/Mexico_City) · A · D82 B5a (variante A)
+- Retirados modelo, servicio, request, prueba y CRUD propios de proveedores; 11 líneas de rutas eliminadas previa aprobación. Prueba de registro verifica las cuatro consultas MRP y ausencia del CRUD anterior.
+- srv_008 y srv_010 reescritos para instalación limpia con IDs MRP unsigned, referencias lógicas y CHECK de ejecutor/vale. Script ignorado `srv_reconstruir_servicios_local.sql` prepara reconstrucción local; revisión estática de 32 tablas históricas, 44 dependencias y 7 títulos exactos.
+- E2E MVP4 usa ID de proveedor elegible existente en la planta dentro de la transacción; omite 3b si no hay. Maestro de solo lectura; protege escrituras a prv_ y verifica conteos. Actualizados D82 y decisiones, contratos, estados, habilitación, guía visual y guion.
+- Lint 4 PHP, node --check 3 JS, 12 suites PHP (2815 comprobaciones/casos) y 2 JS (84 comprobaciones), cero fallos. Git diff --check correcto; sin referencias obsoletas en código vigente.
+- Pendiente Cristian: respaldo de modulo/permisos, reconstrucción 001–011, revisar constantes y permisos; después ejecutar tarifas completo (sin --solo-dobles), E2E y guion manual. Ninguna consulta a BD, migración ni script ejecutado.
+
+## 2026-12-22 15:06 (America/Mexico_City) · B · D82 B4
+- Buscador compartido `proveedores.js`: frecuentes al enfocar, búsqueda desde 2 caracteres con espera de 300 ms, descarta respuestas anteriores y conserva IDs unsigned como texto. Sin coincidencia, solicita alta en Proveedores.
+- OT: proveedor pendiente permitido en original, alerta de inelegibilidad, cotización deshabilitada mientras falte proveedor, identidad congelada en autorización y proveedor obligatorio en adicional. Vales: selector por almacén, limpia al cambiar contexto y omite ID en otros tipos. Retirados paneles, modales y JS de proveedores propios en Catálogos.
+- Lint 6 JS y 5 PHP, suites JS buscador 21 y OT/almacén 63, PHP 13 suites (2837 comprobaciones/casos), cero fallos; git diff --check correcto. Tarifas en modo solo dobles.
+- Pendiente B5 previa indicación de Cristian, reconstrucción local y guion manual en navegador con esquema final. Sin BD ni migraciones ejecutadas.
+
+## 2026-12-22 14:49 (America/Mexico_City) · A · D82 B3
+- Compra y devolución a proveedor requieren `idproveedor_mrp` unsigned como texto. Elegibilidad por planta del almacén dentro de la transacción mediante `requireEligible`, después de folio y referencias, antes de existencias. Se conserva D81.
+- El vale congela razón social del maestro en `proveedor`. Detalle, listado, reverso y reintento UUID conservan ID e identidad emitidos aun tras baja del proveedor. Otros tipos rechazan el campo ID, incluso si es nulo.
+- Lint 4 PHP, 13 suites autónomas (2837 comprobaciones/casos), cero fallos; movimientos 325, ejecución externa 316, proveedores MRP 125. Git diff --check correcto, sin BD ni migraciones ejecutadas.
+- B4: enviar `idproveedor_mrp` solo para compra y devolución a proveedor. Pendientes B4 previa indicación de Cristian y esquema final en B5.
+
+## 2026-12-22 14:35 (America/Mexico_City) · A · D82 B2 revisión
+- Cotización y factura de actividad externa requieren `idproveedor_mrp` antes de guardar archivos; pendiente devuelve 422 con «Selecciona el proveedor antes de cargar la cotización». Se conserva versionado por el mismo ID MRP.
+- Prueba con PDF ficticio en carpeta temporal: ambos documentos se rechazan sin archivo persistido ni registro; elegir proveedor, cargar cotización y enviar a autorización funciona. Lint 2 PHP, 13 suites (2791 comprobaciones/casos), cero fallos; git diff --check correcto.
+- B4: deshabilitar botón de cargar cotización mientras el proveedor esté pendiente, con ayuda «Elige el proveedor primero».
+- B5: tras reconstruir la base local y aplicar migraciones, ejecutar `test_tarifas.php` completo, sin `--solo-dobles`. Pendiente B3 previa indicación de Cristian. Sin BD ni migraciones ejecutadas.
+
+## 2026-12-22 14:15 (America/Mexico_City) · A · D82 B2
+- Backend OT consume `idproveedor_mrp` unsigned como texto. Alcance original admite proveedor pendiente solo en inspeccionada; envío y autorización validan elegibilidad por planta y cotización vigente. Adicional exige proveedor al solicitar y revalida con cotización al autorizar.
+- Identidad congelada al autorizar, documentos versionados por ID MRP y continuidad de actividades autorizadas ante baja. `show` consulta identidad actual y elegibilidad solo en actividades sin congelamiento; `catalogs` retira proveedores.
+- Pruebas con dobles de esquema final, ID completo, rollback de autorización, continuidad y cierre. Lint 11 PHP, 13 suites (2780 comprobaciones/casos), cero fallos; tarifas en modo `--solo-dobles`. Git diff --check correcto.
+- Pendiente B3 previa indicación de Cristian; scripts E2E y migraciones en B5. Sin BD, migraciones ni commit.
+
+## 2026-12-22 14:01 (America/Mexico_City) · A · D82 B1 revisión
+- Ajuste de esquema verificado por Cristian: el contacto es el vigente de menor id_contacto, el domicilio sigue siendo el principal vigente de menor id_direccion. Frecuentes de actividades excluyen estado 0; búsqueda q admite máximo 100 caracteres.
+- Lista blanca del esquema de las cuatro tablas prv_ en la suite autónoma, con comprobación de columnas calificadas y pruebas de columnas inexistentes. D82 documentada en README.
+- Lint de 3 PHP, 13 suites autónomas (2668 comprobaciones/casos), cero fallos; git diff --check correcto. Sin BD ni migraciones ejecutadas. Pendiente indicación para B2.
+
+## 2026-12-22 13:37 (America/Mexico_City) · A · D82 B1
+- Modelo de solo lectura `Srv_proveedorMrpModel`, servicio, Request y cuatro rutas GET de consulta OT/almacén aprobadas. Predicado único de elegibilidad por planta, búsqueda escapada, frecuentes y detalle de principales; IDs unsigned como texto.
+- Alta de `test_proveedores_mrp.php` y ajuste de prueba de rutas de almacén. Lint de 8 PHP, 13 suites autónomas (2656 comprobaciones/casos), cero fallos. Cuatro rutas registradas con AuthMiddleware; `git diff --check` correcto. Sin BD ni migraciones ejecutadas.
+- Cristian confirmó variante A para B5: reescribir srv_008 y srv_010, sin srv_012. Script local ignorado por Git para reconstruir tablas srv_ y retirar las filas de módulo/permisos insertadas por srv_002, 004, 006, 009 y 011; ejecución exclusiva de Cristian.
+- Pendiente B2 previa indicación de Cristian. Adicionales conservan su flujo actual, proveedor obligatorio al solicitar y cotización al autorizar; alcance original admite proveedor pendiente solo en inspeccionada, sin reapertura.
+
 ## 2026-12-21 22:50 (America/Mexico_City) · A/B · Revisión D81
 - `Srv_inventario` usa el contexto de sesión de `Inv_llaves::getPlantaFiltro()` y `idUser` del mismo controlador. `canView` requiere `usuarioid` o `plantaid`, ambos presentes en `Srv_movimientoModel::order()`.
 - Reintento UUID de OT valida alcance por lectura sin transacción. ERROR incluye clase, archivo y línea de la excepción sin su mensaje. Pruebas de OT propia, reintentos y logs actualizadas.

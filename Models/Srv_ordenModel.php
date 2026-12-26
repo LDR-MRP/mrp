@@ -215,6 +215,12 @@ class Srv_ordenModel extends Mysql
         );
     }
 
+    public function captureAuthor(int $userId): string
+    {
+        $row = $this->select("SELECT CONCAT(nombres, ' ', apellidos) AS nombre FROM usuarios WHERE idusuario = ? LIMIT 1", [$userId]);
+        return $row['nombre'] ?? (string)$userId;
+    }
+
     public function getHistory(int $id, int $limit = 100, int $offset = 0): array
     {
         $limit = max(1, min(500, (int)$limit));

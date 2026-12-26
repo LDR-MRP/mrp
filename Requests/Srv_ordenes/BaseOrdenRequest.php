@@ -104,7 +104,7 @@ abstract class BaseOrdenRequest extends \Requests
         return $rows;
     }
 
-    protected function estimate(array $row, string $path, bool $material = false): void
+    protected function estimate(array $row, string $path, bool $material = false, bool $requireProvider = false): void
     {
         $catalogMaterial = $material && isset($row['idinsumo']);
         $this->text($row, 'descripcion', $path . '.descripcion', !$catalogMaterial);
@@ -120,18 +120,27 @@ abstract class BaseOrdenRequest extends \Requests
                 $this->addError($path . '.tipo_ejecutor', 'Selecciona técnico o proveedor.');
             }
             if ($provider) {
-                $this->integer($row['idproveedor'] ?? null, $path . '.idproveedor');
+                if (($requireProvider || isset($row['idproveedor_mrp']))
+                    && \Srv_proveedorMrpModel::normalizeId($row['idproveedor_mrp'] ?? null) === null) {
+                    $this->addError($path . '.idproveedor_mrp', 'Selecciona un proveedor válido.');
+                }
                 if (isset($row['horas_estimadas']) && (!is_numeric($row['horas_estimadas']) || (float)$row['horas_estimadas'] !== 0.0)) {
                     $this->addError($path . '.horas_estimadas', 'El proveedor no registra horas.');
                 }
-            } elseif (isset($row['idproveedor'])) {
-                $this->addError($path . '.idproveedor', 'Una actividad interna no tiene proveedor.');
+            } elseif (isset($row['idproveedor_mrp'])) {
+                $this->addError($path . '.idproveedor_mrp', 'Una actividad interna no tiene proveedor.');
             }
         }
-        foreach ($material ? ['cantidad_estimada', 'costo_unitario_estimado'] : ($provider ? ['costo_estimado'] : ['horas_estimadas', 'costo_estimado']) as $key) {
-            if ($catalogMaterial && $key === 'costo_unitario_estimado' && !isset($row[$key])) {
-                continue;
-            }
+        if (!$material && array_key_exists('costo_estimado', $row)) {
+            $this->addError($path . '.costo_estimado', 'El importe se calcula con la tarifa o se registra al cargar la cotización.');
+        }
+        if ($catalogMaterial && array_key_exists('costo_unitario_estimado', $row)) {
+            $this->addError($path . '.costo_unitario_estimado', 'El costo se calcula con el promedio de la planta.');
+        }
+        if (!$material && !$provider && isset($row['tecnicoid'])) {
+            $this->integer($row['tecnicoid'], $path . '.tecnicoid');
+        }
+        foreach ($material ? ($catalogMaterial ? ['cantidad_estimada'] : ['cantidad_estimada', 'costo_unitario_estimado']) : ($provider ? [] : ['horas_estimadas']) as $key) {
             $this->number($row[$key] ?? null, $path . '.' . $key);
         }
         $id = $material ? 'idmaterial' : 'idactividad';

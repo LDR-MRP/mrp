@@ -12,6 +12,7 @@ class Srv_ordenesController
     private ?\Srv_ordenesService $ordenesService = null;
     private ?\Srv_flujoService $flujoService = null;
     private ?\Srv_evidenciasService $evidenciasService = null;
+    private ?\Srv_proveedorMrpService $proveedorMrpService = null;
 
     public function index()
     {
@@ -32,16 +33,28 @@ class Srv_ordenesController
     public function catalogs()
     {
         return $this->respond(function () {
-            return $this->orders()->catalogs($this->request['auth_user']);
+            return $this->orders()->catalogs($this->request['auth_user'], $_GET['idorden'] ?? null);
         });
     }
 
     public function supplies()
     {
         return $this->respond(
-            fn(array $payload) => $this->orders()->supplies($payload['q'], $this->request['auth_user']),
-            new OrdenRequests\SupplySearchRequest(['q' => $_GET['q'] ?? null])
+            fn(array $payload) => $this->orders()->supplies($payload['q'], $this->request['auth_user'], isset($payload['idorden']) ? (int)$payload['idorden'] : null),
+            new OrdenRequests\SupplySearchRequest(['q' => $_GET['q'] ?? null, 'idorden' => $_GET['idorden'] ?? null])
         );
+    }
+
+    public function providers(int|string $id)
+    {
+        return $this->respond(fn() => ($this->proveedorMrpService ??= new \Srv_proveedorMrpService())
+            ->forOrder($id, $this->request['auth_user'], ['q' => $_GET['q'] ?? '']));
+    }
+
+    public function providerDetail(int|string $id, string $providerId)
+    {
+        return $this->respond(fn() => ($this->proveedorMrpService ??= new \Srv_proveedorMrpService())
+            ->forOrder($id, $this->request['auth_user'], [], $providerId));
     }
 
     public function vinLookup(string $vin)
@@ -213,7 +226,7 @@ class Srv_ordenesController
             $result = $this->evidences()->store(
                 $id, $payload['etapa'], $_FILES['archivos'], $this->request['auth_user'], null,
                 isset($payload['tipo_documento']) ? 'documento' : 'foto',
-                isset($payload['idactividad']) ? (int)$payload['idactividad'] : null, $payload['tipo_documento'] ?? null
+                isset($payload['idactividad']) ? (int)$payload['idactividad'] : null, $payload['tipo_documento'] ?? null, $payload['importe_cotizacion'] ?? null
             );
             return \ServiceResponse::success($result['evidencias']);
         }, new OrdenRequests\UploadEvidenceRequest());
