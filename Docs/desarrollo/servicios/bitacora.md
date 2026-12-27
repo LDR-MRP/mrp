@@ -8,6 +8,18 @@ Cada sesión de agente agrega una entrada **al inicio** de esta lista, en máxim
 
 ---
 
+## 2026-12-26 22:20 (America/Mexico_City) · A · D88 · Altas sin permisos automáticos
+- Migraciones 002, 004, 006, 009 y 011 en SQL plano. Una colisión en cualquier reserva bloquea las cinco altas.
+- README.md y habilitacion.md indican asignación exclusiva desde Roles y revisión con Carlos ante CONFLICTO o FALLA.
+- MySQL 8 temporal con datos sintéticos. Las cinco migraciones bloquearon las colisiones en 208, 214 y por título. Cero permisos nuevos y dos reaplicaciones idénticas.
+- Verificador intacto. PHP lint, 12 suites y git diff --check sin fallos. Pendiente habilitación por ambiente.
+
+## 2026-12-26 20:54 (America/Mexico_City) · A · D88 · Habilitación de Servicios
+- Migraciones 002, 004, 006, 009 y 011 con reservas 208–214, validación previa y permisos por nombre exacto.
+- Nuevo tests/servicios/verificar_habilitacion.php. Actualizados README.md y habilitacion.md.
+- MySQL 8 temporal con datos sintéticos. Cinco rechazos por ID y cinco por título, rol 81 ajeno sin permisos y doble reaplicación idéntica.
+- PHP lint y 12 suites autónomas sin fallos. Pendiente configurar constantes y verificar en el servidor.
+
 ## 2026-12-26 00:34 (America/Mexico_City) · A · D82 · Manejo de errores de proveedores MRP
 - Srv_proveedorMrpService.php separa validación 422, negocio 400–409 y errores técnicos 500 con registro. Consultas intactas.
 - test_proveedores_mrp.php cubre los tres caminos y la prioridad de errores técnicos con código 409.

@@ -21,26 +21,27 @@ Corre los scripts de `migrations/` en este orden usando `mysql --default-charact
 | Orden | Script | Qué hace | Cómo saber que salió bien |
 | --- | --- | --- | --- |
 | 1 | `srv_001_ddl.sql` | 6 tablas de la OT | Sin errores |
-| 2 | `srv_002_modulos_permisos.sql` | Módulos Menú y Órdenes de servicio | Imprime sus `idmodulo` |
+| 2 | `srv_002_modulos_permisos.sql` | Módulos Menú y Órdenes de servicio | Revisa el ID y el resultado `OK` de cada módulo |
 | 3 | `srv_003_catalogos.sql` | 5 tablas de catálogos, Pintura y Mecánica, y la configuración de las OT existentes | `ordenes_sin_config` = 0 |
-| 4 | `srv_004_modulo_catalogos.sql` | Módulo Catálogos | Imprime los tres `idmodulo`; ninguno sale `NULL` |
+| 4 | `srv_004_modulo_catalogos.sql` | Módulo Catálogos | Revisa el ID y el resultado `OK` de cada módulo |
 | 5 | `srv_005_agenda.sql` | 4 tablas del taller: lugares, programación, tramos y correcciones | Sin errores |
-| 6 | `srv_006_modulos_taller.sql` | Módulos Agenda del taller y Bandeja del técnico | Imprime los cinco `idmodulo`; ninguno sale `NULL` |
+| 6 | `srv_006_modulos_taller.sql` | Módulos Agenda del taller y Bandeja del técnico | Revisa el ID y el resultado `OK` de cada módulo |
 | 7 | `srv_007_checklist_inicial.sql` | Columna `checklist` en `srv_cat_checklist` (`inicial` o `calidad`) y llaves únicas por checklist. No carga reactivos | Muestra la columna y las dos llaves con `checklist` |
 | 8 | `srv_008_proveedores_tarifas.sql` | Tres tablas de periodos, tarifas e historial; actividades con ID lógico MRP, identidad fiscal congelada y columnas de evidencias | Sin errores, periodos iniciales 48/96/208 horas |
-| 9 | `srv_009_modulo_tarifas.sql` | Módulo Tarifas y permisos del rol local | Imprime SRV_TARIFAS y sus permisos |
+| 9 | `srv_009_modulo_tarifas.sql` | Módulo Tarifas | Revisa el ID y el resultado `OK` de cada módulo |
 | 10 | `srv_010_almacen_servicio.sql` | 12 tablas de catálogos e inventario, motivos iniciales y parámetro de variación; amplía órdenes y materiales; vales con ID lógico MRP y razón social congelada | Sin errores, motivos y umbral inicial de 10 % disponibles; OT existentes marcadas históricas, valor por omisión 0 en nuevas |
-| 11 | `srv_011_modulo_almacen.sql` | Módulo Almacén con ID reservado 214 y permisos del rol 81 si existe | Imprime `SRV_ALMACEN = 214`; conserva permisos previamente asignados |
+| 11 | `srv_011_modulo_almacen.sql` | Módulo Almacén con ID reservado 214 | Revisa el ID y el resultado `OK` de cada módulo |
 
 - D82 reescribe `srv_008` y `srv_010` para instalación desde cero. En pruebasmrp se ejecuta la serie completa 001–011; en local legado se usa la reconstrucción descrita abajo. En un esquema final D82 se pueden repetir los scripts. No hay srv_012.
-- Si `srv_011` devuelve `NULL` para SRV_ALMACEN, revisar la colisión del ID 214 o del título antes de publicar. El script no crea permisos si no identifica el módulo reservado.
+- Los scripts 002, 004, 006, 009 y 011 revisan las siete reservas antes de cada migración. Si un ID tiene otro título o el título ocupa otro ID, las cinco bloquean todas las altas. Ejecuta la serie sin altas concurrentes.
+- Cada script muestra sus módulos y las colisiones detectadas en las otras reservas. Si aparece `CONFLICTO` o el verificador marca `FALLA`, detén la habilitación, no asignes permisos y revisa el caso con Carlos.
 - `srv_010` conserva la clasificación histórica al volver a ejecutarse. Los materiales anteriores quedan con `idinsumo` nullable y se conservan sus cantidades y costos manuales; las OT nuevas se crean con `materiales_historicos=0`. El script no convierte inventarios existentes en vales iniciales.
 - Si un script falla, corrige la causa y vuelve a correrlo completo.
 - Los archivos `*_rollback_local.sql` anteriores corresponden a sus esquemas de origen. Para la reconstrucción local D82 se usa el archivo indicado abajo.
 
 ### Reconstrucción local D82 (variante A)
 
-Cristian ejecuta desde la raíz del repositorio con la aplicación sin operaciones de Servicios en curso. Se descartan las tablas de prueba de Servicios. El script ignorado `migrations/srv_reconstruir_servicios_local.sql` elimina exclusivamente tablas de Servicios en orden de dependencias. Los módulos, permisos y constantes existentes se conservan. Se verificó estáticamente que `srv_002`, `srv_004`, `srv_006`, `srv_009` y `srv_011` usan `NOT EXISTS` para evitar duplicados de módulos (por título, y también ID reservado en Almacén) y de permisos (por rol y módulo).
+Cristian ejecuta desde la raíz del repositorio con la aplicación sin operaciones de Servicios en curso. Se descartan las tablas de prueba de Servicios. El script ignorado `migrations/srv_reconstruir_servicios_local.sql` elimina exclusivamente tablas de Servicios en orden de dependencias. Los módulos, permisos y constantes existentes se conservan. Cada alta comprueba que el ID y el título estén libres. Los permisos se administran en Roles.
 
 ```bash
 (
@@ -66,23 +67,29 @@ Cristian ejecuta desde la raíz del repositorio con la aplicación sin operacion
 El bloque se detiene ante el primer error y exige que `SHOW TABLES LIKE 'srv\_%'` devuelva vacío después del script local, antes de recrear las tablas. La reconstrucción local conserva los IDs y las asignaciones existentes; los pasos de respaldo general y configuración de constantes corresponden a una habilitación nueva. Tras reconstruir, ejecutar la suite completa `docker exec mrp-app php tests/servicios/test_tarifas.php` y `docker exec -e SRV_E2E=1 mrp-app php tests/servicios/test_e2e_mvp4.php`. E2E selecciona únicamente el ID de un proveedor elegible existente para su planta; si no hay, omite el caso 3b.
 
 ## 3. Constantes
-Define en la configuración del ambiente los `idmodulo` que imprimieron `srv_006`, `srv_009` y `srv_011`:
+Define estos enteros en `Config/Config.php` después de las migraciones. Los IDs 208–214 están reservados en todos los ambientes. El título incluye un espacio después de `</strong>`.
 
-| Constante | Módulo |
-| --- | --- |
-| `SRV_SERVICIOS` | Servicios - Menú |
-| `SRV_ORDENES` | Servicios - Órdenes de servicio |
-| `SRV_CATALOGOS` | Servicios - Catálogos |
-| `SRV_AGENDA` | Servicios - Agenda del taller |
-| `SRV_BANDEJA` | Servicios - Bandeja del técnico |
-| `SRV_TARIFAS` | Servicios - Tarifas |
-| `SRV_ALMACEN = 214` | Servicios - Almacén (ID reservado) |
-
-Consulta para obtener Tarifas: `SELECT idmodulo AS SRV_TARIFAS FROM modulo WHERE titulo = '<strong>Servicios - </strong> Tarifas' LIMIT 1;`. Asignar SRV_TARIFAS exclusivamente a los roles autorizados a consultar y administrar salarios.
+| Constante | ID | Título exacto |
+| --- | --- | --- |
+| `SRV_SERVICIOS` | 208 | `<strong>Servicios - </strong> Menú` |
+| `SRV_ORDENES` | 209 | `<strong>Servicios - </strong> Órdenes de servicio` |
+| `SRV_CATALOGOS` | 210 | `<strong>Servicios - </strong> Catálogos` |
+| `SRV_AGENDA` | 211 | `<strong>Servicios - </strong> Agenda del taller` |
+| `SRV_BANDEJA` | 212 | `<strong>Servicios - </strong> Bandeja del técnico` |
+| `SRV_TARIFAS` | 213 | `<strong>Servicios - </strong> Tarifas` |
+| `SRV_ALMACEN` | 214 | `<strong>Servicios - </strong> Almacén` |
 
 Opcional: `SRV_TRAMO_MAX_HORAS`, horas de un tramo de trabajo a partir de las cuales pide revisión. Si no se define, son 10.
 
-**IDs por ambiente:** usa los resultados de las migraciones del ambiente, con la excepción de `SRV_ALMACEN`, cuyo ID reservado debe ser 214. Si falta una constante, fallan las pantallas y la API de su módulo.
+### Verificación antes de otorgar permisos
+
+Desde la raíz del MRP, con el usuario de PHP y la configuración del servidor, ejecuta:
+
+```sh
+php -d auto_prepend_file=Config/Config.php tests/servicios/verificar_habilitacion.php
+```
+
+El script consulta módulos y permisos en una transacción de solo lectura. Revisa cada `OK` y detente ante `FALLA` o un código de salida distinto de cero. El listado de roles es informativo y puede estar vacío antes del paso 7. Comprueba los límites y BCMath también en FPM si difieren de CLI. Crea `storage/srv_evidencias/` y `Logs/` con escritura para PHP antes de verificar.
 
 ## 4. Publicar el código
 - Publica backend y frontend juntos.
@@ -134,7 +141,7 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 - **Ver** en la bandeja define quién es técnico: solo los usuarios activos de la planta con ese permiso se pueden programar. No lo asignes a otros roles.
 
 - Sin **Ver** en "Servicios - Menú", el rol no ve ninguna opción del módulo en el menú, aunque tenga las demás.
-- `srv_002`, `srv_004` y `srv_006` solo asignan permisos al rol "Desarrollador local". En los demás ambientes se asignan aquí. Los roles definitivos dependen de P-01.
+- Asigna todos los permisos desde Roles, también en local. Las migraciones no modifican permisos. Los roles definitivos dependen de P-01.
 
 | Para (MVP6) | Servicios - Menú | Órdenes de servicio | Almacén |
 | --- | --- | --- | --- |
@@ -147,7 +154,7 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 | Dar de alta catálogos y conversiones | Ver | — | Ver, Crear |
 | Inactivar/reactivar catálogos y conversiones | Ver | — | Ver, Eliminar |
 
-- `srv_011` asigna r/w/u/d al rol 81 si existe y aún carece de la asignación. Configurar los roles de operación reales con los permisos requeridos. El estimado de OT y la consulta de consumo usan permisos de Órdenes de servicio (D80).
+- Asigna los permisos de Almacén a los roles de operación desde Roles. El estimado de OT y la consulta de consumo usan permisos de Órdenes de servicio (D80).
 
 ## 8. Verificación
 1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller, Bandeja del técnico, Tarifas y Almacén, según los permisos.

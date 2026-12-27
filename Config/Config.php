@@ -223,4 +223,13 @@ const STATUS = array('Completo', 'Aprobado', 'Cancelado', 'Reembolsado', 'Pendie
 // Configuración de subida de archivos
 const MAX_FILE_SIZE_MB = 5; // Tamaño máximo en MB antes de comprimir en ZIP
 const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // Tamaño máximo en bytes (20 MB)
+
+// Módulo de Servicios (IDs reservados 208-214)
+const SRV_SERVICIOS = 208;
+const SRV_ORDENES   = 209;
+const SRV_CATALOGOS = 210;
+const SRV_AGENDA    = 211;
+const SRV_BANDEJA   = 212;
+const SRV_TARIFAS   = 213;
+const SRV_ALMACEN   = 214;
 ?>
