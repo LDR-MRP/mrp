@@ -61,7 +61,7 @@ class Srv_alcanceModel extends Mysql
         $statement = $this->getConexion()->prepare(
             "SELECT i.idinsumo, i.descripcion, u.clave AS unidad
              FROM srv_cat_insumos i JOIN srv_cat_unidades u ON u.idunidad = i.idunidad
-             WHERE i.idinsumo = ? AND i.estado = 2 LIMIT 1 FOR SHARE"
+             WHERE i.idinsumo = ? AND i.estado = 2 LIMIT 1 LOCK IN SHARE MODE"
         );
         $statement->execute([$supply]);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
@@ -93,7 +93,7 @@ class Srv_alcanceModel extends Mysql
              GROUP BY l.idinsumo, i.descripcion, u.clave";
         // Bloqueo en el bloque que lee el kárdex; la paginación se aplica al resultado agrupado.
         if ($lock) {
-            $query = "SELECT * FROM ({$query} FOR SHARE) AS consumo";
+            $query = "SELECT * FROM ({$query} LOCK IN SHARE MODE) AS consumo";
         }
         $statement = $this->getConexion()->prepare(
             "{$query} ORDER BY idinsumo LIMIT {$limit} OFFSET {$offset}"

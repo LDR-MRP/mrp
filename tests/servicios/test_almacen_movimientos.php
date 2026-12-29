@@ -779,7 +779,7 @@ try {
     $sql->returnOrigin(5, 7, 1, 2);
     check(str_contains($sql->queries[1][0], "d.tipo = 'salida_ot'") && str_contains($sql->queries[1][0], "r.tipo = 'devolucion_ot'")
         && str_contains($sql->queries[1][0], 'SUM(r.cantidad_base)') && str_contains($sql->queries[1][0], 'SUM(r.importe)')
-        && str_contains($sql->queries[1][0], 'FOR SHARE')
+        && str_contains($sql->queries[1][0], 'LOCK IN SHARE MODE')
         && $sql->queries[1][1] === [5, 7, 1, 2], 'SQL lee saldo vigente por línea de origen de la misma OT, almacén e insumo');
     $sql->orderOutputs(7);
     [$outputQuery, $outputParams] = $sql->queries[2];
