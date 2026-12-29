@@ -528,7 +528,7 @@ try {
     $types = Mysql::$queries[$typesAt];
     verify(substr_count($types, "r.checklist = 'calidad'") === 2 && substr_count($types, "r.checklist = 'inicial'") === 2, 'types() no separa los checklists.');
     verify(!str_contains(implode(' ', Mysql::$queries), 'ajena'), 'El modelo aceptó una columna desconocida.');
-    verify(count(preg_grep('/FOR UPDATE$/', Mysql::$queries)) === 1 && count(preg_grep('/FOR SHARE$/', Mysql::$queries)) === 5, 'Faltan bloqueos.');
+    verify(count(preg_grep('/FOR UPDATE$/', Mysql::$queries)) === 1 && count(preg_grep('/LOCK IN SHARE MODE$/', Mysql::$queries)) === 5, 'Faltan bloqueos.');
     verify(array_column(LogAuditModel::$rows, 'table_name') === ['srv_cat_tipos_servicio', 'srv_cat_campos',
         'srv_cat_campo_opciones', 'srv_cat_checklist', 'srv_cat_checklist'], 'La auditoría no apunta a la tabla afectada.');
 

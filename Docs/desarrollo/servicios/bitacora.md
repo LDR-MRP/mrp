@@ -708,3 +708,8 @@ El PR del MVP2 ya está integrado en `main`.
 5. **Alejandro:** definir los tipos de servicio iniciales desde la pantalla de Catálogos.
 6. **Plugin:** en `/checklist-precommit`, cambiar la regla de PR a `staging` por PR a `main`.
 7. **Limpieza local:** ramas `feature/servicios-mvp`, `feature/servicios-catalogos` y `respaldo/servicios-mvp-15dic`, stash "config local" y capturas con VIN.
+
+## 2026-12-28 · Bloqueos compartidos
+Se sustituyó FOR SHARE por LOCK IN SHARE MODE en nueve consultas para MariaDB 12.3 y MySQL 8.
+El bloqueo del consumo agrupado permanece dentro de la subconsulta. Se actualizaron comentarios y pruebas.
+Las cuatro suites PHP pasaron con 1165 comprobaciones sin BD. Queda pendiente validar el bloqueo en MariaDB.

@@ -106,7 +106,7 @@ class Srv_catalogoModel extends Mysql
     public function typeByClaveForShare(string $clave): array|false
     {
         return $this->select(
-            'SELECT * FROM srv_cat_tipos_servicio WHERE clave = ? AND estado != 0 LIMIT 1 FOR SHARE', [$clave]
+            'SELECT * FROM srv_cat_tipos_servicio WHERE clave = ? AND estado != 0 LIMIT 1 LOCK IN SHARE MODE', [$clave]
         );
     }
 
@@ -117,7 +117,7 @@ class Srv_catalogoModel extends Mysql
         [$fixed, $params] = $this->fixedFilter($s);
         return $this->select_all(
             "SELECT * FROM {$s['tabla']} WHERE {$s['padre']} = ? AND " . ($onlyActive ? 'estado = 2' : 'estado != 0')
-                . "{$fixed} ORDER BY orden, {$s['pk']}" . ($share ? ' FOR SHARE' : ''),
+                . "{$fixed} ORDER BY orden, {$s['pk']}" . ($share ? ' LOCK IN SHARE MODE' : ''),
             [$parentId, ...$params]
         );
     }

@@ -447,7 +447,7 @@ class Srv_movimientosService
     private function checkCatalogScope(array $user, array $data): void
     {
         // La planta de almacenes y centros es inmutable: basta la lectura previa al folio
-        // y a la transacción. Su existencia y estado se revalidan con FOR SHARE al operar.
+        // y a la transacción. Su existencia y estado se revalidan con LOCK IN SHARE MODE al operar.
         foreach (['idalmacen' => 'almacen', 'idalmacen_destino' => 'almacen', 'idcentro' => 'centro'] as $field => $catalog) {
             if (isset($data[$field])) {
                 $row = $this->model->catalog($catalog, (int)$data[$field]);
@@ -649,7 +649,7 @@ class Srv_movimientosService
 
     private function returnCost(array $header, array $line): array
     {
-        // La OT permanece bloqueada desde antes del folio; FOR SHARE lee el saldo vigente.
+        // La OT permanece bloqueada desde antes del folio; LOCK IN SHARE MODE lee el saldo vigente.
         $origin = $this->model->returnOrigin((int)$line['idlinea_origen'], (int)$header['idorden'],
             (int)$header['idalmacen'], (int)$line['idinsumo']);
         if (!$origin) {

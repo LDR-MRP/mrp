@@ -511,12 +511,12 @@ try {
         'SQL persiste insumo y confirmación de consumo cero.');
     $inventoryEstimate = (new Srv_alcanceModel())->inventoryEstimate(7, 1);
     verify($inventoryEstimate['unidad'] === 'PZ' && $inventoryEstimate['valor_planta'] === '26.00'
-        && str_contains(Mysql::$queries[3], 'i.estado = 2') && str_contains(Mysql::$queries[3], 'FOR SHARE')
+        && str_contains(Mysql::$queries[3], 'i.estado = 2') && str_contains(Mysql::$queries[3], 'LOCK IN SHARE MODE')
         && str_contains(Mysql::$queries[4], 'SUM(e.cantidad)') && str_contains(Mysql::$queries[4], 'SUM(e.valor_total)')
         && str_contains(Mysql::$queries[4], 'a.plantaid = ?'), 'SQL de estimado usa sumas de existencias de la planta y unidad base activa.');
     (new Srv_alcanceModel())->getConsumption(1, 500, 0, true);
-    verify(!str_contains(Mysql::$queries[0], 'FOR SHARE')
-        && str_contains(Mysql::$queries[5], 'FOR SHARE) AS consumo')
+    verify(!str_contains(Mysql::$queries[0], 'LOCK IN SHARE MODE')
+        && str_contains(Mysql::$queries[5], 'LOCK IN SHARE MODE) AS consumo')
         && str_contains(Mysql::$queries[5], 'LIMIT 500 OFFSET 0'), 'Solo el consumo del cierre usa lectura bloqueante y mantiene paginación.');
 
     (new Srv_ordenModel())->supplies('a%_!');

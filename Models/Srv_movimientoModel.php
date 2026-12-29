@@ -15,12 +15,12 @@ class Srv_movimientoModel extends Mysql
             'centro' => ['srv_cat_centros_consumo', 'idcentro'],
             'motivo' => ['srv_cat_motivos_movimiento', 'idmotivo'],
         };
-        return $this->select("SELECT * FROM $table WHERE $key = ? LIMIT 1" . ($lock ? ' FOR SHARE' : ''), [$id]);
+        return $this->select("SELECT * FROM $table WHERE $key = ? LIMIT 1" . ($lock ? ' LOCK IN SHARE MODE' : ''), [$id]);
     }
 
     public function activeReceiver(int $id): bool
     {
-        return (bool)$this->select('SELECT idusuario FROM usuarios WHERE idusuario = ? AND status = 1 LIMIT 1 FOR SHARE', [$id]);
+        return (bool)$this->select('SELECT idusuario FROM usuarios WHERE idusuario = ? AND status = 1 LIMIT 1 LOCK IN SHARE MODE', [$id]);
     }
 
     public function lockOrder(int $id): array|false
@@ -122,7 +122,7 @@ class Srv_movimientoModel extends Mysql
              WHERE l.idlinea = ? AND d.idorden = ? AND l.idalmacen = ? AND l.idinsumo = ?
                AND d.tipo = 'salida_ot' AND l.tipo = 'salida_ot'
              GROUP BY l.idlinea, l.cantidad_base, l.costo_unitario_base, l.importe
-             LIMIT 1 FOR SHARE",
+             LIMIT 1 LOCK IN SHARE MODE",
             [$line, $order, $warehouse, $supply]
         );
     }
@@ -149,12 +149,12 @@ class Srv_movimientoModel extends Mysql
 
     public function conversion(int $supply, int $unit): array|false
     {
-        return $this->select('SELECT factor, estado FROM srv_cat_insumo_conversiones WHERE idinsumo = ? AND idunidad = ? LIMIT 1 FOR SHARE', [$supply, $unit]);
+        return $this->select('SELECT factor, estado FROM srv_cat_insumo_conversiones WHERE idinsumo = ? AND idunidad = ? LIMIT 1 LOCK IN SHARE MODE', [$supply, $unit]);
     }
 
     public function variationThreshold(?string $fallback = null, bool $lock = true): string
     {
-        $row = $this->select('SELECT valor FROM srv_cat_parametros WHERE clave = ? LIMIT 1' . ($lock ? ' FOR SHARE' : ''), ['SRV_ALMACEN_VARIACION_PCT']);
+        $row = $this->select('SELECT valor FROM srv_cat_parametros WHERE clave = ? LIMIT 1' . ($lock ? ' LOCK IN SHARE MODE' : ''), ['SRV_ALMACEN_VARIACION_PCT']);
         if (!$row) {
             if ($fallback !== null) return $fallback;
             throw new RuntimeException('Falta parámetro de variación.');
