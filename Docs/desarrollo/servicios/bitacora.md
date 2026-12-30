@@ -728,3 +728,6 @@ Las pruebas confirmaron 403 al faltar cualquiera de los permisos y tres rubros c
 
 ## 2026-12-30 · Cierre documental MVP8-01/02
 Se documentaron las tres rutas, los 14 casos de aceptación y la habilitación de gerencia según D92. El README ya incluía la especificación. Queda pendiente ejecutar el guion en ambos motores.
+
+## 2026-12-30 · Habilitación y numeración de MVP8
+Se retiró el paso manual de Composer tras verificar el autoload por ruta en la demo. Horas extra corresponde a MVP8-03 y notificaciones a MVP8-04. El guion usa identificadores CR para distinguir los casos de costo real de las actividades del MVP.
