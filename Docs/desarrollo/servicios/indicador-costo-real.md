@@ -96,7 +96,7 @@ leer **por lote**. Prohibido duplicar la fórmula en otro lugar.
 ## 9. Preparado para horas extra (D89, futuro)
 
 La mano de obra se calcula **separable por actividad** (horas ordinarias y, en el
-futuro, horas extra con su factor). Cuando se implemente MVP8-04, el recargo se
+futuro, horas extra con su factor). Cuando se implemente MVP8-03, el recargo se
 suma al mismo subtotal de mano de obra sin cambiar la API ni la pantalla.
 
 ## 10. Escenarios de aceptación (BDD)
@@ -134,5 +134,5 @@ suma al mismo subtotal de mano de obra sin cambiar la API ni la pantalla.
 - Los otros 6 reportes del requerimiento (quedan en MVP8-05).
 - Costo por periodo de gasto incurrido (vista contable).
 - Gráficas.
-- Horas extra (MVP8-04).
-- Notificaciones (MVP8-03).
+- Horas extra (MVP8-03).
+- Notificaciones (MVP8-04).
