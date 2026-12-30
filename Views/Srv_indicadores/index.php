@@ -21,14 +21,29 @@
                         <label>Modelo<select id="cr-modelo" class="form-select"></select></label>
                     </div>
                     <div class="srv-costo-opciones">
-                        <label><input type="checkbox" id="cr-canceladas" class="form-check-input" checked> Incluir canceladas</label>
-                        <fieldset class="srv-costo-rubros">
-                            <legend class="srv-captura-titulo">Rubros</legend>
-                            <label><input type="checkbox" class="form-check-input" name="rubros" value="materiales"> Materiales</label>
-                            <label><input type="checkbox" class="form-check-input" name="rubros" value="mano_obra"
-                                aria-describedby="cr-tarifas"> Mano de obra interna</label>
-                            <span id="cr-tarifas" class="srv-tenue" hidden>Requiere permiso de Tarifas</span>
-                            <label><input type="checkbox" class="form-check-input" name="rubros" value="servicios_externos"> Servicios externos</label>
+                        <fieldset>
+                            <legend>Órdenes incluidas</legend>
+                            <div class="form-check form-check-inline">
+                                <input type="checkbox" id="cr-canceladas" class="form-check-input" checked>
+                                <label class="form-check-label" for="cr-canceladas">Incluir OT canceladas</label>
+                            </div>
+                        </fieldset>
+                        <fieldset>
+                            <legend>Costos a sumar</legend>
+                            <div class="form-check form-check-inline">
+                                <input type="checkbox" id="cr-materiales" class="form-check-input" name="rubros" value="materiales">
+                                <label class="form-check-label" for="cr-materiales">Materiales</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input type="checkbox" id="cr-mano-obra" class="form-check-input" name="rubros" value="mano_obra"
+                                    aria-describedby="cr-tarifas">
+                                <label class="form-check-label" for="cr-mano-obra">Mano de obra interna</label>
+                                <span id="cr-tarifas" class="srv-tenue" hidden>Requiere permiso de Tarifas</span>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input type="checkbox" id="cr-externos" class="form-check-input" name="rubros" value="servicios_externos">
+                                <label class="form-check-label" for="cr-externos">Servicios externos</label>
+                            </div>
                         </fieldset>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
