@@ -11,6 +11,7 @@ use Controllers\Api\V1\InventoryReceptionController;
 use Controllers\Api\V1\SupplierController;
 use Controllers\Api\V1\RequisitionController;
 use Controllers\Api\V1\Srv_ordenesController;
+use Controllers\Api\V1\Srv_indicadoresController;
 use Controllers\Api\V1\Srv_catalogosController;
 use Controllers\Api\V1\Srv_tarifasController;
 use Controllers\Api\V1\Srv_inventarioController;
@@ -237,6 +238,9 @@ Route::post('api/v1/srm/invoices/upload', [SrmInvoiceController::class, 'uploadI
 Route::get('api/v1/srm/bank-accounts', [SrmController::class, 'getBankAccounts'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/srm/bank-accounts', [SrmController::class, 'storeBankAccount'])->middleware([AuthMiddleware::class]);
 // Servicios
+Route::get('api/v1/service-indicators/real-cost', [Srv_indicadoresController::class, 'realCost'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-indicators/real-cost/excel', [Srv_indicadoresController::class, 'realCostExcel'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-indicators/real-cost/filters', [Srv_indicadoresController::class, 'realCostFilters'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders', [Srv_ordenesController::class, 'index'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/kpis', [Srv_ordenesController::class, 'kpis'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-orders/catalogs', [Srv_ordenesController::class, 'catalogs'])->middleware([AuthMiddleware::class]);

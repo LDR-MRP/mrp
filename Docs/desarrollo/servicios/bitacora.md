@@ -713,3 +713,7 @@ El PR del MVP2 ya está integrado en `main`.
 Se sustituyó FOR SHARE por LOCK IN SHARE MODE en nueve consultas para MariaDB 12.3 y MySQL 8.
 El bloqueo del consumo agrupado permanece dentro de la subconsulta. Se actualizaron comentarios y pruebas.
 Las cuatro suites PHP pasaron con 1165 comprobaciones sin BD. Queda pendiente validar el bloqueo en MariaDB.
+
+## 2026-12-29 · MVP8-01, costo real
+Se habilitaron las rutas y la consulta por lotes con alcance de OT, fechas de México y costos registrados. El XLSX usa ZipArchive y hojas temporales. Se documentaron la captura manual y el alcance propio.
+La suite de costo real validó el XML de ambas hojas y generó /tmp/costo-real-ejemplo.xlsx en mrp-app. Pendientes la apertura en Excel y la comparación entre motores.
