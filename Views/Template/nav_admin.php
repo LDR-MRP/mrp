@@ -591,6 +591,13 @@
                                 </a>
                             </li>
 
+                            <!-- Indicadores -->
+                            <li class="nav-item" data-permiso="SRV_TARIFAS|r">
+                                <a href="<?= base_url(); ?>/srv_indicadores" class="nav-link" data-key="t-srv-indicadores">
+                                    <i class="ri-bar-chart-line align-bottom me-1"></i> Indicadores
+                                </a>
+                            </li>
+
                             <!-- Catálogos -->
                             <li class="nav-item" data-permiso="SRV_CATALOGOS|r">
                                 <a href="<?= base_url(); ?>/srv_catalogos" class="nav-link" data-key="t-srv-catalogos">

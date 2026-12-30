@@ -93,7 +93,7 @@ El script consulta módulos y permisos en una transacción de solo lectura. Revi
 
 ## 4. Publicar el código
 - Publica backend y frontend juntos.
-- `composer dump-autoload` manual: **no aplica**. El autoload del proyecto localiza las clases `Srv_` por ruta.
+- Después del despliegue, ejecutar `composer dump-autoload` en la raíz del MRP para actualizar el autoload de los controladores de Servicios.
 - Tarifas y almacén requieren la extensión BCMath (disponible en mrp-app).
 - Límites de PHP: el módulo depende de `max_file_uploads = 20` y `post_max_size = 100M` (y `upload_max_filesize` de al menos 10M). Con valores menores, PHP descarta sin avisar los archivos que sobran o el envío completo; la pantalla avisa antes de enviar con esos mismos límites. Subirlos sería un cambio de infraestructura aparte.
 - El usuario de PHP debe poder escribir en `storage/`: ahí se guardan las evidencias, en `storage/srv_evidencias/`. La carpeta no está en el repositorio y debe conservarse entre despliegues.
@@ -155,6 +155,12 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 | Inactivar/reactivar catálogos y conversiones | Ver | — | Ver, Eliminar |
 
 - Asigna los permisos de Almacén a los roles de operación desde Roles. El estimado de OT y la consulta de consumo usan permisos de Órdenes de servicio (D80).
+
+### MVP8-01/02 — Indicadores de costo real
+
+1. Tras desplegar, ejecutar `composer dump-autoload` en la raíz del MRP.
+2. Conceder la combinación `SRV_ORDENES r` y `SRV_TARIFAS r` solo a roles de gerencia (D92). Revisar los permisos efectivos de cada rol.
+3. Comprobar la pantalla, las tres rutas y la descarga XLSX con gerencia. Verificar el 403 con un solo permiso.
 
 ## 8. Verificación
 1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller, Bandeja del técnico, Tarifas y Almacén, según los permisos.

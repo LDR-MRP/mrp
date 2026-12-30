@@ -9,7 +9,7 @@ class Srv_costosService
      * anidados y materiales generales como segundo argumento (Detalle de OT).
      * costo_estimado/costo_real son importes de mano de obra interna o servicios externos según el ejecutor.
      */
-    public function calculate(array $actividades, array $materiales = [], ?array $consumo = null): array
+    public function calculate(array $actividades, array $materiales = [], ?array $consumo = null, bool $decimal = false): array
     {
         $costos = [
             'estimado' => ['mano_obra' => '0.00', 'servicios_externos' => '0.00', 'materiales' => '0', 'total' => '0.00'],
@@ -55,7 +55,9 @@ class Srv_costosService
                 2
             );
             // La API conserva sus importes numéricos; todas las operaciones anteriores son decimales.
-            $costos[$tipo] = array_map(static fn(string $value): float => (float)$value, $costos[$tipo]);
+            if (!$decimal) {
+                $costos[$tipo] = array_map(static fn(string $value): float => (float)$value, $costos[$tipo]);
+            }
         }
         return $costos;
     }

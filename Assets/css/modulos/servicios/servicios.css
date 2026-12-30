@@ -238,3 +238,53 @@
 .srv-modulo .srv-visor-imagen img { max-width: 100%; max-height: 65vh; object-fit: contain; }
 .srv-modulo .srv-actividad-total { text-align: right; font-weight: 600; margin: 8px 0 0; }
 .srv-modulo .srv-tabla-marco { position: relative; } /* contiene el texto oculto de las columnas sin título */
+
+/* Indicadores de Servicios */
+.srv-modulo .srv-costo-filtros {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+    gap: 12px;
+}
+.srv-modulo .srv-costo-filtros label { min-width: 0; }
+.srv-modulo .srv-costo-filtros :is(input, select),
+.srv-modulo .srv-costo-grupo select { margin-top: 4px; font-size: var(--srv-fs-base); }
+.srv-modulo .srv-costo-paginas { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.srv-modulo #cr-form { container-type: inline-size; }
+.srv-modulo .srv-costo-opciones {
+    display: grid;
+    gap: 16px 12px;
+    margin: 20px 0;
+}
+.srv-modulo .srv-costo-opciones fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.srv-modulo .srv-costo-filtros label,
+.srv-modulo .srv-costo-opciones legend {
+    font: inherit;
+    font-weight: 500;
+    color: var(--srv-secundario);
+}
+.srv-modulo .srv-costo-opciones legend { float: none; margin-bottom: 8px; }
+@container (min-width: 736px) {
+    .srv-modulo .srv-costo-opciones { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .srv-modulo .srv-costo-opciones fieldset:last-child { grid-column: 2 / -1; }
+}
+@container (min-width: 923px) {
+    .srv-modulo .srv-costo-opciones { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+.srv-modulo .srv-costo-opciones .form-check-inline {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: top;
+    gap: 8px;
+    padding: 0;
+    margin: 0 20px 6px 0;
+}
+.srv-modulo .srv-costo-opciones .form-check-inline:last-child { margin-right: 0; }
+.srv-modulo .srv-costo-opciones .form-check-label { cursor: pointer; }
+.srv-modulo .srv-costo-opciones .form-check-input { float: none; margin: 0; flex-shrink: 0; }
+.srv-modulo .srv-costo-mensaje { margin: 12px 0 0; color: var(--srv-tenue); }
+.srv-modulo .srv-costo-mensaje:empty { display: none; }
+.srv-modulo .srv-costo-mensaje.srv-costo-error { color: var(--srv-peligro); }
+.srv-modulo .srv-costo-grupo { display: block; max-width: 240px; margin-bottom: 12px; }
+.srv-modulo .srv-costo-paginas { justify-content: flex-end; margin-top: 12px; }
+.srv-modulo .srv-costo-importe { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.srv-modulo .srv-costo-marcas { display: flex; flex-wrap: wrap; gap: 4px; min-width: 150px; }

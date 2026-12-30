@@ -299,3 +299,24 @@ Usar proveedores existentes elegibles en la planta de prueba. Cuando un caso req
 | D87-06 | Reproceso vigente, capturar intervalo posterior al rechazo | Tramo cerrado del ciclo actual, actividad retirada de Bandeja y rechazo D86 ya no visible para ella. |
 | D87-07 | Abrir modal desde Ejecución, guardar y refrescar | Hora de México, autor y motivo visibles; factura conserva su flujo. |
 | D87-08 | Técnico con tarifa congelada pero sin tarifa vigente | 409, sin movimientos. El SQL bloquea OT, tarifa y tramos en ese orden. |
+
+### MVP8-01/02 — Indicadores de costo real
+
+Usar datos de prueba y ambos permisos de gerencia salvo en las pruebas de acceso. Comparar los resultados con la pestaña Costos.
+
+| Caso | Acción | Resultado |
+|---|---|---|
+| MVP8-01 | Consultar un mes con los tres rubros y contrastar con Costos de cada OT | Una fila por OT y total igual a la suma de materiales, mano de obra y servicios externos. |
+| MVP8-02 | Elegir materiales y servicios externos | Tarjetas, tabla y ambas hojas suman solo esos rubros. |
+| MVP8-03 | Probar pantalla, filtros, consulta y Excel con solo Órdenes, solo Tarifas y ambos permisos | 403 con un solo permiso incluso para materiales. Con ambos se ofrecen los tres rubros. |
+| MVP8-04 | Consultar una OT abierta con consumos | Queda fuera de filas, totales y Excel. |
+| MVP8-05 | Abrir en diciembre y cerrar el 31 de enero a las 20:00 de México. Consultar diciembre, enero y febrero | Costo completo solo en enero, fecha 31 de enero incluso con BD en UTC. |
+| MVP8-06 | Consultar una cancelada con consumos y desmarcar Incluir canceladas | Primero aparece marcada con sus costos. Al excluirla desaparece también del total. |
+| MVP8-07 | Consultar OT histórica con cantidad consumida y costo unitario real | Producto de ambos valores y marca Materiales de captura manual. |
+| MVP8-08 | Agrupar por modelo y filtrar Sin modelo con una OT de modelo nulo | La OT aparece en Sin modelo en pantalla y resumen. |
+| MVP8-09 | Cambiar la tarifa vigente después del trabajo y repetir consulta | El costo conserva la tarifa congelada. |
+| MVP8-10 | Consultar con alcance de planta y solicitar otra planta por API | Selector fijo, solo OT autorizadas en totales y Excel. Petición ajena 403. |
+| MVP8-11 | Probar año natural, un día adicional y selección sin rubros | Año válido. Los dos casos inválidos se bloquean en pantalla y devuelven 422 por API. |
+| MVP8-12 | Comparar los mismos casos y filtros en MariaDB 12.3 y MySQL 8 | Coinciden filas, fechas, importes, marcas y contenido de Excel. |
+| MVP8-13 | Consultar OT con horas manuales sin tramos y comparar con su pestaña Costos | Mismo importe y marca Mano de obra manual. |
+| MVP8-14 | Consultar como propietario con OT propias en dos plantas y ajenas en la misma planta | Selector opcional solo con plantas propias. Filas, agrupaciones, totales y Excel excluyen OT ajenas. |

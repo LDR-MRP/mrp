@@ -82,17 +82,23 @@ class Srv_tiemposService
         if ((int)$totals['tramos'] === 0) {
             return;
         }
+        $activity = $this->alcanceModel->getActivity($orderId, $activityId);
         $values = [
             'fecha_inicio' => $totals['inicio'],
             'fecha_fin' => (int)$totals['abiertos'] > 0 ? null : $totals['fin'],
-            'horas_reales' => round((int)$totals['segundos_trabajo'] / 3600, 2),
-        ];
-        $activity = $this->alcanceModel->getActivity($orderId, $activityId);
+        ] + self::activityCost($activity, (int)$totals['segundos_trabajo']);
+        $this->persisted($this->alcanceModel->updateActivity($orderId, $activityId, $values, $userId));
+    }
+
+    /** Solo cálculo. El recargo de horas extra se incorporará aquí por actividad (D89). */
+    public static function activityCost(array $activity, int $seconds): array
+    {
+        $values = ['horas_reales' => round($seconds / 3600, 2)];
         if (isset($activity['tarifa_hora'])) {
             $values['costo_real'] = Srv_tarifasService::calculateActivityCost(
                 (string)$values['horas_reales'], (string)$activity['tarifa_hora']);
         }
-        $this->persisted($this->alcanceModel->updateActivity($orderId, $activityId, $values, $userId));
+        return $values;
     }
 
     private function persisted(mixed $result): void
