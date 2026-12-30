@@ -156,6 +156,12 @@ En la pantalla de **Roles**, con el icono de llave de cada rol:
 
 - Asigna los permisos de Almacén a los roles de operación desde Roles. El estimado de OT y la consulta de consumo usan permisos de Órdenes de servicio (D80).
 
+### MVP8-01/02 — Indicadores de costo real
+
+1. Tras desplegar, ejecutar `composer dump-autoload` en la raíz del MRP.
+2. Conceder la combinación `SRV_ORDENES r` y `SRV_TARIFAS r` solo a roles de gerencia (D92). Revisar los permisos efectivos de cada rol.
+3. Comprobar la pantalla, las tres rutas y la descarga XLSX con gerencia. Verificar el 403 con un solo permiso.
+
 ## 8. Verificación
 1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller, Bandeja del técnico, Tarifas y Almacén, según los permisos.
 2. Catálogos lista Pintura (5 reactivos finales, 3 campos) y Mecánica (4 reactivos finales, 2 campos). Antes del paso 6 muestran "Falta checklist de inspección inicial"; después, `Disponible`. Los conteos aplican si nadie los ha editado.

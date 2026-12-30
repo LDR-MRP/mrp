@@ -725,3 +725,6 @@ Pasaron 13 suites PHP sin BD y cinco suites JS sin HTTP. Se agregó el enlace di
 ## 2026-12-29 · D92, Indicadores de gerencia
 La pantalla y las tres rutas de costo real exigen SRV_ORDENES r y SRV_TARIFAS r. El menú usa SRV_TARIFAS r porque data-permiso admite alternativas. Se conservó la defensa de la casilla de mano de obra.
 Las pruebas confirmaron 403 al faltar cualquiera de los permisos y tres rubros con ambos. Pasaron 13 suites PHP sin BD y cinco JS sin HTTP. Pendiente la prueba en navegador.
+
+## 2026-12-30 · Cierre documental MVP8-01/02
+Se documentaron las tres rutas, los 14 casos de aceptación y la habilitación de gerencia según D92. El README ya incluía la especificación. Queda pendiente ejecutar el guion en ambos motores.

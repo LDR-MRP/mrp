@@ -234,3 +234,56 @@ Para los selectores de responsable de almacén y técnico receptor, `GET /users?
 - Técnico con tramo abierto, actividad terminada en el ciclo o traslape con trabajo de cualquier OT da 409. Se bloquea la tarifa vigente del técnico tras bloquear la OT y antes de bloquear los tramos, mediante `Srv_tarifasService::lockActiveRate()`. Sin tarifa vigente da 409. Se guarda tramo de trabajo cerrado y se calculan horas y costo con tarifa congelada. Los registros previos conservan sus datos. Proveedor guarda fechas sin tramo. La primera captura efectiva reutiliza la transición de D84.
 - El inicio efectivo de proveedor en tiempo real usa `iniciar_proveedor: true`, con hora del servidor. Las modificaciones manuales de tiempos requieren el contrato D87. La factura usa el contrato existente.
 - El detalle indica `captura_tiempos_pendiente` y presenta autor y, cuando se indicó, motivo en las observaciones y auditoría. La actividad de técnico terminada sale de Bandeja y el rechazo D86 deja de estar vigente para ella.
+
+## Indicadores — costo real
+
+Base `/api/v1/service-indicators/real-cost`. Los tres GET requieren autenticación y ambos permisos de lectura (`SRV_ORDENES r` y `SRV_TARIFAS r`, D92). El servidor aplica el alcance antes de agregar datos. Total permite todas las plantas, planta fija la asignada y propio limita por usuario, con planta opcional.
+
+### GET /real-cost/filters
+
+Sin parámetros. Ejemplo 200 para alcance de planta. `planta_fija` es nulo para total y propio. En propio se ofrecen solo plantas con OT del usuario.
+
+```json
+{"status":"success","code":200,"message":"Operación exitosa","data":{"plantas":[{"id":56,"nombre":"Norte"}],"planta_fija":56,"tipos":[{"id":1,"clave":"pintura","nombre":"Pintura"}],"modelos":["Modelo A"],"rubros":["materiales","mano_obra","servicios_externos"]}}
+```
+
+### GET /real-cost y GET /real-cost/excel
+
+| Parámetro | Regla |
+|---|---|
+| `desde`, `hasta` | Obligatorios, AAAA-MM-DD válidos, orden ascendente o iguales. Periodo inclusivo de hasta 12 meses en hora de México. |
+| `rubros[]` | Repetir por rubro elegido. Uno a tres valores del catálogo, sin duplicados. |
+| `plantaid` | Opcional, entero positivo dentro del alcance. |
+| `tipo_servicio` | Clave opcional del catálogo, máximo 20 caracteres. |
+| `modelo`, `sin_modelo` | Modelo opcional de hasta 100 caracteres o `sin_modelo=1` para modelo nulo. No combinar ambos. |
+| `incluir_canceladas` | 1 por defecto, 0 para excluir. Ambos indicadores booleanos admiten 0 o 1. |
+| `agrupar`, `pagina`, `limite` | Solo consulta. Agrupar por `ot` (predeterminado), `tipo_servicio` o `modelo`. Página positiva desde 1, límite 1 a 200, predeterminado 50. Excel rechaza estos parámetros. |
+
+Cada OT finalizada o cancelada cuenta una vez por fecha de cierre o cancelación. Se suman solo los rubros elegidos, con costos guardados de actividades vigentes y materiales netos o manuales. Los importes son cadenas decimales. Las tarjetas cubren todas las páginas. En agrupaciones cada fila contiene el tipo o modelo, número de OT, importes elegidos y total. Sin coincidencias se devuelve 200 con filas vacías y totales cero.
+
+Ejemplo `GET /real-cost?desde=2026-01-01&hasta=2026-01-31&rubros[]=materiales` (200).
+
+```json
+{"status":"success","code":200,"message":"Operación exitosa","data":{"total":"80.00","ot":1,"promedio_ot":"80.00","agrupacion":"ot","filas":[{"idorden":1,"folio":"OT-2026-000001","vin":"00000000000000001","estatus":"finalizada","fecha":"2026-01-31","tipo_servicio":{"id":1,"clave":"pintura","nombre":"Pintura"},"modelo":"Modelo A","cancelada":false,"historica":false,"materiales":"80.00","total":"80.00"}],"pagina":1,"limite":50,"total_filas":1}}
+```
+
+Al elegir mano de obra se incluye `mano_obra_manual` en cada OT. Ejemplo `GET /real-cost/excel?desde=2026-01-01&hasta=2026-01-31&rubros[]=materiales` (200).
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+Content-Disposition: attachment; filename="costo-real.xlsx"
+Cache-Control: private, no-store
+```
+
+El cuerpo binario contiene Detalle (OT-2026-000001, materiales y total 80.00) y Resumen (Pintura y Modelo A, 80.00 por agrupación). Incluye todas las páginas.
+
+**Errores JSON**. 403 por permiso faltante o alcance denegado, antes de validar rubros. 422 por parámetros inválidos en consulta o Excel.
+
+```json
+{"status":"error","code":403,"message":"Se requiere permiso de lectura de Tarifas para consultar indicadores."}
+```
+
+```json
+{"status":"error","code":422,"message":"Errores de validación","errors":{"hasta":"El periodo inclusivo admite máximo 12 meses."}}
+```
