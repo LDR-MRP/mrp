@@ -717,3 +717,11 @@ Las cuatro suites PHP pasaron con 1165 comprobaciones sin BD. Queda pendiente va
 ## 2026-12-29 · MVP8-01, costo real
 Se habilitaron las rutas y la consulta por lotes con alcance de OT, fechas de México y costos registrados. El XLSX usa ZipArchive y hojas temporales. Se documentaron la captura manual y el alcance propio.
 La suite de costo real validó el XML de ambas hojas y generó /tmp/costo-real-ejemplo.xlsx en mrp-app. Pendientes la apertura en Excel y la comparación entre motores.
+
+## 2026-12-29 · MVP8-02, pantalla de costo real
+Se agregó la vista de Indicadores y el filtro de plantas por nombre. El alcance propio conserva el filtro por usuario y permite elegir entre sus plantas. Solo el alcance de planta fija el selector.
+Pasaron 13 suites PHP sin BD y cinco suites JS sin HTTP. Se agregó el enlace directo a Indicadores con SRV_ORDENES r y se probaron la respuesta JSON de éxito y la descarga de Excel como Blob. Queda pendiente la prueba en navegador.
+
+## 2026-12-29 · D92, Indicadores de gerencia
+La pantalla y las tres rutas de costo real exigen SRV_ORDENES r y SRV_TARIFAS r. El menú usa SRV_TARIFAS r porque data-permiso admite alternativas. Se conservó la defensa de la casilla de mano de obra.
+Las pruebas confirmaron 403 al faltar cualquiera de los permisos y tres rubros con ambos. Pasaron 13 suites PHP sin BD y cinco JS sin HTTP. Pendiente la prueba en navegador.

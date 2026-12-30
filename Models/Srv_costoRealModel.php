@@ -12,12 +12,19 @@ class Srv_costoRealModel extends Mysql
                 $params[] = (int)$scope[$column];
             }
         }
-        $plants = $this->select_all("SELECT DISTINCT plantaid FROM srv_tra_ordenes
-            WHERE estado != 0 $where ORDER BY plantaid", $params);
+        $plantSql = 'SELECT p.idplanta AS id, p.nombre_planta AS nombre FROM mrp_planta p WHERE p.estado != 0';
+        if (isset($scope['plantaid'])) {
+            $plantSql .= ' AND p.idplanta = ?';
+        } elseif ($scope !== []) {
+            $plantSql .= " AND p.idplanta IN (SELECT plantaid FROM srv_tra_ordenes WHERE estado != 0 $where)";
+        }
+        $plants = $this->select_all($plantSql . ' ORDER BY p.nombre_planta, p.idplanta', $params);
         $models = $this->select_all("SELECT DISTINCT vin_modelo FROM srv_tra_ordenes
             WHERE estado != 0 AND vin_modelo IS NOT NULL $where ORDER BY vin_modelo", $params);
         return [
-            'plantas' => array_map('intval', array_column($plants, 'plantaid')),
+            'plantas' => array_map(static fn(array $plant) => [
+                'id' => (int)$plant['id'], 'nombre' => $plant['nombre'],
+            ], $plants),
             'modelos' => array_column($models, 'vin_modelo'),
             'tipos' => $this->select_all('SELECT idtipo_servicio AS id, clave, nombre
                 FROM srv_cat_tipos_servicio WHERE estado != 0 ORDER BY nombre', []),

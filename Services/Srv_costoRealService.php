@@ -20,8 +20,11 @@ class Srv_costoRealService
 
     public function filters(array $user): ServiceResponse
     {
-        return $this->run($user, function (array $scope, array $allowed): array {
-            return $this->model->filters($scope) + ['rubros' => $allowed];
+        return $this->run($user, function (array $scope): array {
+            return $this->model->filters($scope) + [
+                'planta_fija' => isset($scope['plantaid']) ? (int)$scope['plantaid'] : null,
+                'rubros' => CostoRealRequest::RUBROS,
+            ];
         });
     }
 
@@ -41,16 +44,15 @@ class Srv_costoRealService
             if (!$this->policy->can($user, 'r', SRV_ORDENES)) {
                 return ServiceResponse::error('Sin permiso para consultar órdenes.', 403);
             }
+            if (!defined('SRV_TARIFAS') || !$this->policy->can($user, 'r', SRV_TARIFAS)) {
+                return ServiceResponse::error('Se requiere permiso de lectura de Tarifas para consultar indicadores.', 403);
+            }
             $scope = $this->policy->scopeFilters($user);
             if (array_diff_key($scope, array_flip(['plantaid', 'usuarioid', 'responsableid']))
                 || array_filter($scope, static fn($id) => (int)$id <= 0)) {
                 return ServiceResponse::error('Sin alcance de planta.', 403);
             }
-            $allowed = CostoRealRequest::RUBROS;
-            if (!defined('SRV_TARIFAS') || !$this->policy->can($user, 'r', SRV_TARIFAS)) {
-                $allowed = ['materiales', 'servicios_externos'];
-            }
-            return ServiceResponse::success($operation($scope, $allowed));
+            return ServiceResponse::success($operation($scope));
         } catch (InvalidArgumentException $e) {
             $errors = json_decode($e->getMessage(), true);
             return ServiceResponse::validation($errors['errors'] ?? $errors);
@@ -65,13 +67,10 @@ class Srv_costoRealService
 
     private function report(array $user, array $query, bool $excel): ServiceResponse
     {
-        return $this->run($user, function (array $scope, array $allowed) use ($query, $excel) {
+        return $this->run($user, function (array $scope) use ($query, $excel) {
             $request = new CostoRealRequest($query, $excel);
             $request->validate();
             $filters = array_diff_key($request->all(), array_flip(['usuarioid', 'responsableid']));
-            if (array_diff($filters['rubros'], $allowed)) {
-                throw new DomainException('Se requiere permiso de lectura de Tarifas para mano de obra.');
-            }
             if (isset($scope['plantaid'], $filters['plantaid']) && $filters['plantaid'] !== (int)$scope['plantaid']) {
                 throw new DomainException('Planta fuera de alcance.');
             }

@@ -1,7 +1,7 @@
 # Indicador de costo real (MVP8-01 y MVP8-02)
 
 Especificación para implementar el primer indicador del módulo de Servicios.
-Decisiones de origen: **D90** y **D91** (29-dic-2026). Complementa a D46, D48,
+Decisiones de origen: **D90**, **D91** y **D92** (29-dic-2026). Complementa a D46, D48,
 D52-D67, D77 y D81 de `README.md`.
 
 ## 1. Objetivo
@@ -49,8 +49,9 @@ leer **por lote**. Prohibido duplicar la fórmula en otro lugar.
 
 | Regla | Detalle |
 |---|---|
-| Ver el indicador | `SRV_ORDENES` **r**. No se crean módulos ni permisos nuevos. |
-| Mano de obra | Exige además `SRV_TARIFAS` **r**. Sin ese permiso: la API responde **403** si se pide el rubro, la mano de obra no aparece en ningún total, subtotal, resumen ni Excel, y la pantalla deshabilita su casilla. Motivo: revelaría salarios (D48). |
+| Acceso de gerencia (D92) | La pantalla, la consulta, los filtros y el Excel requieren simultáneamente `SRV_ORDENES r` y `SRV_TARIFAS r`. Si falta cualquiera, el servidor responde 403 antes de validar los rubros. |
+| Menú | El enlace usa `SRV_TARIFAS r` porque `data-permiso` interpreta una lista como alternativas. El servidor comprueba ambos permisos. |
+| Rubros | Los usuarios autorizados reciben los tres rubros. La pantalla conserva la desactivación de mano de obra si el catálogo no la incluye. |
 | Alcance por planta | D81: `scopeFilters()` en las consultas por lote; total = todas las plantas; planta = planta del usuario; propio = OT con `usuarioid` del usuario autenticado, como en el listado de OT. Filtrar **antes** de agrupar y exportar. |
 
 ## 6. Filtros
@@ -106,10 +107,10 @@ suma al mismo subtotal de mano de obra sin cambiar la API ni la pantalla.
    externos, y el total coincide con la suma de las OT.
 2. **Combinación parcial.** Cuando elige solo materiales y servicios externos,
    entonces el total excluye la mano de obra.
-3. **Sin permiso de Tarifas.** Dado un usuario sin `SRV_TARIFAS r`, cuando pide
-   el rubro de mano de obra, entonces la API responde 403; cuando pide solo los
-   otros rubros, entonces responde 200 sin ningún dato de mano de obra, también
-   en el Excel.
+3. **Acceso de gerencia (D92).** Con `SRV_ORDENES r` y sin `SRV_TARIFAS r`,
+   la pantalla y las tres rutas responden 403 incluso al pedir solo materiales.
+   Lo mismo ocurre si falta el permiso de Órdenes. Con ambos permisos, los filtros
+   devuelven los tres rubros y se puede consultar y exportar cualquier combinación.
 4. **OT abierta.** Una OT en proceso con consumos no aparece en ningún periodo.
 5. **Periodo por cierre.** Una OT abierta en diciembre y cerrada en enero cuenta
    completa solo en enero.

@@ -95,6 +95,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D89 | **Pendiente de confirmar con Alejandro y RH.** Tiempo extra clasificado por RH: horas ordinarias, dobles y triples por técnico y semana; factores en parámetros; el costo real los usa sin modificar la OT. Actividad MVP8-04 |
 | D90 | MVP8 con un solo indicador, **costo real**, en lugar de los 7 reportes del requerimiento: periodo de análisis, rubros combinables y exportación a Excel. Diseño extensible para agregar indicadores. Los demás reportes quedan en MVP8-05 |
 | D91 | Reglas del indicador de costo real: periodo por fecha de cierre o cancelación (cada OT cuenta una vez con su costo completo; abiertas fuera); canceladas incluidas por defecto con marca y filtro; históricas (D77) con marca; tres rubros combinables (materiales, mano de obra interna, servicios externos) con total igual a la suma de lo elegido; mano de obra solo con `SRV_TARIFAS` r (403 si se pide sin permiso); el indicador y Excel son más estrictos que D62, que permite consultar el total de mano de obra en el detalle de la OT con `SRV_ORDENES` r; acceso con `SRV_ORDENES` r y alcance D81; Excel de máximo 12 meses con detalle por OT y resumen por tipo y modelo; modelo vacío = "Sin modelo". Reutiliza `Srv_costosService::calculate()` por lote. Especificación en [indicador-costo-real.md](indicador-costo-real.md) |
+| D92 | Indicadores exclusivos de gerencia. La pantalla, las tres rutas de costo real y el Excel exigen `SRV_ORDENES r` y `SRV_TARIFAS r` para cualquier combinación de rubros. Si falta uno, se responde 403. El menú usa `SRV_TARIFAS r` porque `data-permiso` admite alternativas. El servidor verifica ambos. Esta regla sustituye el acceso parcial de D91 y conserva D62 para el detalle de la OT. |
 
 Después de migrar, define en `Config/Config.php` `SRV_SERVICIOS = 208`, `SRV_ORDENES = 209`, `SRV_CATALOGOS = 210`, `SRV_AGENDA = 211`, `SRV_BANDEJA = 212`, `SRV_TARIFAS = 213`, `SRV_ALMACEN = 214`. Ejecuta [la verificación de habilitación](habilitacion.md#verificación-antes-de-otorgar-permisos) y asigna permisos desde Roles solo si todo está en OK. Ante `CONFLICTO` o `FALLA`, detén la habilitación y revisa el caso con Carlos.
 
@@ -153,7 +154,7 @@ Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_auto
 
 ## MVP8 — indicador de costo real
 
-- Primer indicador del módulo (D90 y D91). Muestra el costo real de las OT terminadas en un periodo, con rubros combinables, agrupación por OT, tipo de servicio y modelo, y exportación a Excel.
+- Primer indicador del módulo (D90, D91 y D92). Muestra el costo real de las OT terminadas en un periodo, con rubros combinables, agrupación por OT, tipo de servicio y modelo, y exportación a Excel.
 - Especificación completa, escenarios de aceptación y fuera de alcance en [indicador-costo-real.md](indicador-costo-real.md).
 - SQL compatible con MariaDB 12.3 (servidores) y MySQL 8 (local). No usar `FOR SHARE` ni sintaxis exclusiva de MySQL 8.
 

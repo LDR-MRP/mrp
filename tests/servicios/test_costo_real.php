@@ -66,6 +66,20 @@ class IndicatorModel extends Srv_costoRealModel
     public function select_all(string $query, array $arrValues = []): array
     {
         $this->queries[] = [$query, $arrValues];
+        if (str_contains($query, 'FROM mrp_planta p')) {
+            $plants = [];
+            foreach ($this->orders as $order) {
+                $id = $order['plantaid'];
+                if (str_contains($query, 'p.idplanta = ?') && $id !== $arrValues[0]) {
+                    continue;
+                }
+                if (str_contains($query, 'usuarioid = ?') && $order['usuarioid'] !== $arrValues[0]) {
+                    continue;
+                }
+                $plants[$id] = ['id' => (string)$id, 'nombre' => "Planta $id"];
+            }
+            return array_values($plants);
+        }
         if (str_contains($query, 'FROM srv_tra_ordenes o')) {
             [$close, $cancel, $after, $closed, $cancelled, $start, $end] = $arrValues;
             $index = 7;
@@ -176,19 +190,38 @@ checkCost($rework['mano_obra'] === '287.00' && (float)$rework['total'] === $deta
     'Reproceso de dos ciclos, adicional rechazado incluido y versión eliminada fuera, igual al detalle');
 $model->labor = array_slice($model->labor, 0, 2);
 $model->labor[0]['costo_real'] = '150.00';
-$limited = ['permissions' => [SRV_ORDENES]] + $user;
-checkCost($service->query($limited, $query)->code === 403 && $service->excel($limited, $query)->code === 403, 'Denegar mano de obra');
-checkCost($service->query(['permissions' => []] + $user, $query)->code === 403, 'Permiso de órdenes');
+foreach ([SRV_ORDENES, SRV_TARIFAS] as $permission) {
+    $limited = ['permissions' => [$permission]] + $user;
+    checkCost($service->filters($limited)->code === 403, 'D92: filtros requieren ambos permisos');
+    foreach ([$query, ['rubros' => ['materiales']] + $query] as $selection) {
+        checkCost($service->query($limited, $selection)->code === 403, 'D92: consulta requiere ambos permisos');
+        checkCost($service->excel($limited, $selection)->code === 403, 'D92: Excel requiere ambos permisos');
+    }
+}
 checkCost($service->query($user, ['plantaid' => 57] + $query)->code === 403, 'Planta ajena');
 checkCost($service->query(['scope' => ['idorden' => 0]] + $user, $query)->code === 403, 'Alcance inválido');
 checkCost($service->query(['scope' => []] + $user, $query)->data['ot'] === 3, 'Alcance total');
 $partial = ['rubros' => ['materiales', 'servicios_externos']] + $query;
 $model->queries = [];
-$result = $service->query($limited, $partial);
+$result = $service->query($user, $partial);
 checkCost($result->code === 200 && $result->data['total'] === '125.00'
     && !str_contains(json_encode($result->data), 'mano_obra'), 'Combinación sin mano de obra');
 checkCost(!str_contains(implode(' ', array_column($model->queries, 0)), 'srv_tra_tramos'), 'Sin lectura de tramos');
-checkCost(!in_array('mano_obra', $service->filters($limited)->data['rubros'], true), 'Casilla deshabilitada');
+$catalog = $service->filters($user)->data;
+checkCost($catalog['rubros'] === ['materiales', 'mano_obra', 'servicios_externos'], 'D92: tres rubros autorizados');
+checkCost($catalog['planta_fija'] === 56 && $catalog['plantas'] === [['id' => 56, 'nombre' => 'Planta 56']],
+    'Planta fija con nombre');
+$model->orders[3]['usuarioid'] = 1;
+$model->orders[] = orderFixture(5, 'finalizada', 58);
+$catalog = $service->filters($own)->data;
+checkCost($catalog['planta_fija'] === null && array_column($catalog['plantas'], 'id') === [56, 57],
+    'Alcance propio con dos plantas, sin plantas ajenas');
+checkCost($service->query($own, ['plantaid' => 57] + $query)->data['ot'] === 1
+    && $service->query($own, $query)->data['ot'] === 2, 'Planta opcional en alcance propio');
+$catalog = $service->filters(['scope' => []] + $user)->data;
+checkCost($catalog['planta_fija'] === null && count($catalog['plantas']) === 3, 'Alcance total');
+array_pop($model->orders);
+$model->orders[3]['usuarioid'] = 4;
 $book = new Srv_costoRealExcelService();
 $lines = [];
 foreach ($book->sheets((static function () use ($result) { yield from $result->data['filas']; })(), $partial['rubros']) as $name => $sheet) {
@@ -218,7 +251,7 @@ function readWorkbook(ServiceResponse $response, bool $example = false): array
     return $parts;
 }
 
-$parts = readWorkbook($service->excel($limited, $partial));
+$parts = readWorkbook($service->excel($user, $partial));
 $names = $parts['xl/workbook.xml']->getElementsByTagName('sheet');
 checkCost($names->length === 2 && $names[0]->getAttribute('name') === 'Detalle'
     && $names[1]->getAttribute('name') === 'Resumen', 'Hojas de Excel');
