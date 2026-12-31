@@ -86,7 +86,7 @@ class Srv_vinService
 foreach (['Srv_ordenModel', 'Srv_alcanceModel', 'Srv_inspeccionModel', 'Srv_evidenciaModel', 'Srv_catalogoModel', 'Srv_agendaModel', 'Srv_proveedorMrpModel', 'Srv_tramoModel', 'Srv_tarifaModel'] as $model) {
     require_once $project . '/Models/' . $model . '.php';
 }
-foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedorMrpService', 'Srv_tarifasService'] as $file) {
+foreach (['Srv_costosService', 'Srv_camposService', 'Srv_catalogosService', 'Srv_flujoService', 'Srv_ordenesService', 'Srv_evidenciasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_agendaService', 'Srv_proveedorMrpService', 'Srv_tarifasService', 'Srv_tiemposService'] as $file) {
     require_once $project . '/Services/' . $file . '.php';
 }
 foreach (['BaseOrdenRequest', 'StoreOrdenRequest', 'StoreScopeRequest', 'StoreExtraWorkRequest', 'QualityVerdictRequest', 'StoreInspectionRequest', 'StoreExecutionRequest', 'UploadEvidenceRequest', 'ChangeStatusRequest', 'SupplySearchRequest'] as $file) {

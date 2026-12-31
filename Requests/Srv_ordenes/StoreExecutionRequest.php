@@ -10,6 +10,11 @@ class StoreExecutionRequest extends BaseOrdenRequest
         foreach ($this->rows($this->input('actividades'), 'actividades') as $i => $row) {
             $path = 'actividades.' . $i;
             $this->integer($row['idactividad'] ?? null, $path . '.idactividad');
+            $this->overtimeFields($row, $path . '.');
+            if ((array_key_exists('es_extra', $row) || array_key_exists('extra_desde', $row))
+                && !isset($row['captura_manual']) && !isset($row['motivo_captura'])) {
+                $this->addError($path . '.captura_manual', 'Usa la captura manual para registrar horas extra.');
+            }
             foreach (['captura_manual', 'iniciar_proveedor'] as $action) {
                 if (array_key_exists($action, $row) && $row[$action] !== true) {
                     $this->addError($path . '.' . $action, 'Debe ser verdadero.');

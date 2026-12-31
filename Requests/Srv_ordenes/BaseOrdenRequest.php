@@ -75,6 +75,25 @@ abstract class BaseOrdenRequest extends \Requests
         }
     }
 
+    protected function overtimeFields(array $row, string $path = ''): void
+    {
+        if (array_key_exists('es_extra', $row) && !is_bool($row['es_extra'])) {
+            $this->addError($path . 'es_extra', 'Debe ser verdadero o falso.');
+        }
+        if (!array_key_exists('extra_desde', $row)) {
+            return;
+        }
+        if (array_key_exists('es_extra', $row)) {
+            $this->addError($path . 'extra_desde', 'Indica la marca o la hora de corte.');
+        }
+        $cut = $row['extra_desde'];
+        if (is_string($cut) && preg_match('/^\d{2}:\d{2}(:\d{2})?$/D', $cut)) {
+            $this->dateValue($cut, $path . 'extra_desde', strlen($cut) === 5 ? 'H:i' : 'H:i:s');
+        } else {
+            $this->dateValue($cut, $path . 'extra_desde', 'Y-m-d H:i:s');
+        }
+    }
+
     protected function comment(bool $required, string $field = 'comentario'): void
     {
         $this->text($this->data, $field, $field, $required);

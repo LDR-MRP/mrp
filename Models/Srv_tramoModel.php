@@ -8,17 +8,21 @@ class Srv_tramoModel extends Mysql
 {
     use Auditable;
 
-    private const VIGENTE = 'LEFT JOIN srv_tra_tramo_correcciones c ON c.idcorreccion =
+    public const VIGENTE = 'LEFT JOIN srv_tra_tramo_correcciones c ON c.idcorreccion =
             (SELECT MAX(x.idcorreccion) FROM srv_tra_tramo_correcciones x WHERE x.idtramo = t.idtramo)';
 
-    private const SEGUNDOS = 'TIMESTAMPDIFF(SECOND, COALESCE(c.inicio_nuevo, t.inicio), COALESCE(c.fin_nuevo, t.fin))';
+    public const SEGUNDOS = 'TIMESTAMPDIFF(SECOND, COALESCE(c.inicio_nuevo, t.inicio), COALESCE(c.fin_nuevo, t.fin))';
 
-    private const EXTRA_APROBADA = "t.tipo = 'trabajo' AND t.fin IS NOT NULL
+    public const EXTRA_APROBADA = "t.tipo = 'trabajo' AND t.fin IS NOT NULL
         AND COALESCE(c.es_extra_nuevo, t.es_extra) = 1 AND t.estatus_extra = 'aprobada'
         AND t.factor_extra IS NOT NULL";
 
+    private const EXTRA_PENDIENTE = "t.tipo = 'trabajo' AND t.estatus_extra = 'pendiente'
+        AND COALESCE(c.es_extra_nuevo, t.es_extra) = 1";
+
     private const TRAMO =
         "SELECT t.*, COALESCE(c.inicio_nuevo, t.inicio) AS inicio_vigente, COALESCE(c.fin_nuevo, t.fin) AS fin_vigente,
+                COALESCE(c.es_extra_nuevo, t.es_extra) AS es_extra_vigente,
                 a.descripcion AS actividad, o.folio, o.estatus, o.plantaid, o.usuarioid,
                 CONCAT(u.nombres, ' ', u.apellidos) AS tecnico
          FROM srv_tra_tramos t
@@ -66,6 +70,33 @@ class Srv_tramoModel extends Mysql
         return $this->select_all(
             self::TRAMO . ' WHERE t.idorden = ? AND t.estado != 0 ORDER BY t.idactividad, t.inicio, t.idtramo', [$orderId]
         );
+    }
+
+    public function activityOrder(int $activityId): array|false
+    {
+        return $this->select("SELECT idorden, tecnicoid FROM srv_tra_actividades
+            WHERE idactividad = ? AND estado != 0 AND tipo_ejecutor = 'tecnico' LIMIT 1", [$activityId]);
+    }
+
+    public function pendingOvertime(int $activityId): array
+    {
+        return $this->select_all('SELECT t.idtramo, t.tecnicoid, t.fin, t.origen_extra
+            FROM srv_tra_tramos t ' . self::VIGENTE . '
+            WHERE t.idactividad = ? AND t.estado != 0 AND ' . self::EXTRA_PENDIENTE . '
+            ORDER BY t.idtramo FOR UPDATE', [$activityId]);
+    }
+
+    public function hasPendingOvertime(int $orderId): bool
+    {
+        return (bool)$this->select_all('SELECT t.idtramo FROM srv_tra_tramos t ' . self::VIGENTE . '
+            WHERE t.idorden = ? AND t.estado != 0 AND ' . self::EXTRA_PENDIENTE . ' LIMIT 1 FOR UPDATE', [$orderId]);
+    }
+
+    public function forActivity(int $activityId, ?int $cycle = null): array
+    {
+        return $this->select_all(self::TRAMO . ' WHERE t.idactividad = ? AND t.estado != 0'
+            . ($cycle === null ? '' : ' AND t.ciclo = ?') . ' ORDER BY inicio_vigente, t.idtramo',
+            $cycle === null ? [$activityId] : [$activityId, $cycle]);
     }
 
     public function openByOrder(int $orderId): array
@@ -139,20 +170,30 @@ class Srv_tramoModel extends Mysql
     {
         return (int)$this->insert(
             "INSERT INTO srv_tra_tramos (idorden, idactividad, ciclo, tecnicoid, tipo, inicio, fin,
-                cerrado_por, observaciones, revision, created_at, created_by) VALUES (?, ?, ?, ?, 'trabajo', ?, ?, ?, ?, ?, ?, ?)",
+                cerrado_por, observaciones, revision, created_at, created_by, es_extra) VALUES (?, ?, ?, ?, 'trabajo', ?, ?, ?, ?, ?, ?, ?, ?)",
             [$data['idorden'], $data['idactividad'], $data['ciclo'], $data['tecnicoid'], $data['inicio'], $data['fin'],
-                $userId, $data['observaciones'], $data['revision'], $now, $userId]
+                $userId, $data['observaciones'], $data['revision'], $now, $userId, (int)($data['es_extra'] ?? false)]
         );
     }
 
     public function create(array $data, string $now, int $userId): int
     {
         return (int)$this->insert(
-            'INSERT INTO srv_tra_tramos (idorden, idactividad, ciclo, tecnicoid, tipo, motivo, motivo_detalle, inicio, created_at, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO srv_tra_tramos (idorden, idactividad, ciclo, tecnicoid, tipo, motivo, motivo_detalle, inicio, created_at, created_by, es_extra)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$data['idorden'], $data['idactividad'], $data['ciclo'], $data['tecnicoid'], $data['tipo'],
-                $data['motivo'] ?? null, $data['motivo_detalle'] ?? null, $data['inicio'], $now, $userId]
+                $data['motivo'] ?? null, $data['motivo_detalle'] ?? null, $data['inicio'], $now, $userId, (int)($data['es_extra'] ?? false)]
         );
+    }
+
+    public function setOvertime(int $id, ?string $status, ?string $origin, ?string $factor, string $now, int $actor): bool
+    {
+        $resolved = in_array($status, ['aprobada', 'rechazada'], true);
+        return (bool)$this->update(
+            'UPDATE srv_tra_tramos SET estatus_extra = ?, origen_extra = ?, factor_extra = ?,
+                extra_resuelto_por = ?, extra_resuelto_at = ?, updated_at = ?, updated_by = ?
+             WHERE idtramo = ? AND estado != 0',
+            [$status, $origin, $factor, $resolved ? $actor : null, $resolved ? $now : null, $now, $actor, $id]);
     }
 
     /** Devuelve false si el tramo ya estaba cerrado. */
@@ -179,9 +220,10 @@ class Srv_tramoModel extends Mysql
     {
         return (int)$this->insert(
             'INSERT INTO srv_tra_tramo_correcciones
-                (idtramo, inicio_anterior, fin_anterior, inicio_nuevo, fin_nuevo, motivo, created_at, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$id, $previous['inicio'], $previous['fin'], $new['inicio'], $new['fin'], $reason, $now, $userId]
+                (idtramo, inicio_anterior, fin_anterior, inicio_nuevo, fin_nuevo, es_extra_anterior, es_extra_nuevo, motivo, created_at, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$id, $previous['inicio'], $previous['fin'], $new['inicio'], $new['fin'],
+                $previous['es_extra'] ?? null, $new['es_extra'] ?? null, $reason, $now, $userId]
         );
     }
 }

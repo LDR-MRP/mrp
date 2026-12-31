@@ -278,6 +278,7 @@ class TramoFake extends Srv_tramoModel
         foreach ($this->pdo->t['correcciones'] as $row) { if ($row['idtramo'] === $id) { $c = $row; } }
         $o = $this->pdo->t['ordenes'][$t['idorden']];
         return $t + ['inicio_vigente' => $c['inicio_nuevo'] ?? $t['inicio'], 'fin_vigente' => $c['fin_nuevo'] ?? $t['fin'],
+            'es_extra_vigente' => $c['es_extra_nuevo'] ?? $t['es_extra'] ?? 0,
             'actividad' => 'Act', 'tecnico' => 'T'] + array_intersect_key($o, array_flip(['folio', 'estatus', 'plantaid', 'usuarioid']));
     }
     public function toReview(string $openSince, array $filters): array

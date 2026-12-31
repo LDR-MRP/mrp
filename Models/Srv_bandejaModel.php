@@ -25,7 +25,7 @@ class Srv_bandejaModel extends Mysql
             "SELECT a.idactividad, a.idorden, a.descripcion AS actividad, a.origen, a.horas_estimadas, a.tecnicoid,
                     a.fecha_inicio, a.fecha_fin, a.horas_reales, o.folio, o.vin, o.vin_modelo, o.estatus, o.ciclo,
                     p.inicio AS programado_inicio, p.fin AS programado_fin, l.nombre AS lugar,
-                    t.idtramo, t.tipo, t.motivo, t.motivo_detalle, t.inicio,
+                    t.idtramo, t.tipo, t.motivo, t.motivo_detalle, t.inicio, t.es_extra,
                     (SELECT COUNT(*) FROM srv_tra_tramos x WHERE x.idactividad = a.idactividad AND x.estado != 0) AS tramos_total,
                     (SELECT COUNT(*) FROM srv_tra_tramos x
                       WHERE x.idactividad = a.idactividad AND x.ciclo = o.ciclo AND x.estado != 0) AS tramos_ciclo

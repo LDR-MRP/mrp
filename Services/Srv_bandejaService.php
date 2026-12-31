@@ -58,9 +58,14 @@ class Srv_bandejaService extends Srv_tallerService
         });
     }
 
-    public function start(int $activityId, array $user): ServiceResponse
+    public function start(int $activityId, array $user, array $payload = []): ServiceResponse
     {
-        return $this->change($activityId, $user, 'iniciar', Srv_tiemposService::TRABAJO);
+        return $this->change($activityId, $user, 'iniciar', Srv_tiemposService::TRABAJO, $payload);
+    }
+
+    public function switchToOvertime(int $activityId, array $user): ServiceResponse
+    {
+        return $this->change($activityId, $user, 'pasar_a_extra', Srv_tiemposService::TRABAJO, ['es_extra' => true]);
     }
 
     public function pause(int $activityId, array $payload, array $user): ServiceResponse
@@ -98,7 +103,8 @@ class Srv_bandejaService extends Srv_tallerService
                     throw new Exception($this->reason($row), 409);
                 }
                 $userId = (int)$user['id'];
-                if ($next === Srv_tiemposService::TRABAJO && ($busy = $this->tramoModel->openWork($userId))) {
+                if ($next === Srv_tiemposService::TRABAJO && ($busy = $this->tramoModel->openWork($userId))
+                    && ($action !== 'pasar_a_extra' || (int)$busy['idtramo'] !== (int)$row['idtramo'])) {
                     throw new Exception("Ya tienes un trabajo abierto en la OT {$busy['folio']}: {$busy['actividad']}. "
                         . 'Páusalo, ponlo en proceso o termínalo antes de continuar.', 409);
                 }
@@ -111,10 +117,14 @@ class Srv_bandejaService extends Srv_tallerService
                 if ($segmentId > 0) {
                     $this->tiempos->close($row, $now, $payload['observaciones'] ?? null, $userId);
                 }
+                if ($action === 'terminar' && (!empty($payload['marcas']) || !empty($payload['cortes']))) {
+                    $this->reviewWork($row, $payload, $now, $userId);
+                }
                 if ($next !== null) {
                     $segmentId = $this->tiempos->open([
                         'idorden' => $orderId, 'idactividad' => $activityId, 'ciclo' => (int)$row['ciclo'],
                         'tecnicoid' => $userId, 'tipo' => $next,
+                        'es_extra' => $payload['es_extra'] ?? false,
                         'motivo' => $payload['motivo'] ?? null, 'motivo_detalle' => $payload['motivo_detalle'] ?? null,
                     ], $now, $userId);
                 }
@@ -125,6 +135,52 @@ class Srv_bandejaService extends Srv_tallerService
                 return ['actividad' => $this->item($updated, $now), 'avisos' => $this->warnings($row, $updated, $next, $now)];
             });
         });
+    }
+
+    private function reviewWork(array $activity, array $payload, string $now, int $actor): void
+    {
+        $rows = $this->tramoModel->forActivity((int)$activity['idactividad'], (int)$activity['ciclo']);
+        $work = array_column(array_filter($rows, static fn(array $t): bool => $t['tipo'] === Srv_tiemposService::TRABAJO
+            && $t['fin'] !== null && (int)$t['tecnicoid'] === $actor), null, 'idtramo');
+        $changed = [];
+        foreach ($payload['marcas'] ?? [] as $mark) {
+            $id = (int)$mark['idtramo'];
+            if (!isset($work[$id]) || isset($changed[$id])) {
+                throw new Exception('La marca debe corresponder a un único tramo de trabajo propio.', 422);
+            }
+            $row = $work[$id];
+            if ((bool)$row['es_extra_vigente'] !== $mark['es_extra']) {
+                $this->checkEditableOvertime($row);
+                $this->tiempos->correctInterval($row, $row['inicio_vigente'], $row['fin_vigente'],
+                    $mark['es_extra'], 'Ajuste de marca al terminar', $now, $actor, false);
+            }
+            $changed[$id] = true;
+        }
+        foreach ($payload['cortes'] ?? [] as $boundary) {
+            $normal = $work[$boundary['id_normal']] ?? null;
+            $extra = $work[$boundary['id_extra']] ?? null;
+            $cut = $boundary['corte'];
+            if (!$normal || !$extra || isset($changed[$normal['idtramo']]) || isset($changed[$extra['idtramo']])
+                || $normal['es_extra_vigente'] || !$extra['es_extra_vigente']
+                || $normal['fin_vigente'] !== $extra['inicio_vigente']
+                || $cut <= $normal['inicio_vigente'] || $cut >= $extra['fin_vigente']) {
+                throw new Exception('El corte debe conservar el intervalo de dos tramos propios contiguos.', 422);
+            }
+            if ($cut !== $normal['fin_vigente']) {
+                $this->checkEditableOvertime($normal);
+                $this->checkEditableOvertime($extra);
+                $this->tiempos->correctInterval($normal, $normal['inicio_vigente'], $cut, false, 'Ajuste de corte', $now, $actor, false);
+                $this->tiempos->correctInterval($extra, $cut, $extra['fin_vigente'], true, 'Ajuste de corte', $now, $actor, false);
+            }
+            $changed[$normal['idtramo']] = $changed[$extra['idtramo']] = true;
+        }
+    }
+
+    private function checkEditableOvertime(array $segment): void
+    {
+        if (($segment['origen_extra'] ?? null) === 'coordinador') {
+            throw new Exception('El técnico no puede ajustar un tramo definido por el coordinador.', 422);
+        }
     }
 
     private function mine(int $activityId, array $user): array
@@ -160,7 +216,8 @@ class Srv_bandejaService extends Srv_tallerService
         }
         return match ($this->state($row)) {
             self::SIN_INICIAR => $working ? ['iniciar'] : [],
-            Srv_tiemposService::TRABAJO => ['pausar', 'en_proceso', 'terminar'],
+            Srv_tiemposService::TRABAJO => $working && empty($row['es_extra'])
+                ? ['pausar', 'en_proceso', 'terminar', 'pasar_a_extra'] : ['pausar', 'en_proceso', 'terminar'],
             Srv_tiemposService::PAUSA, Srv_tiemposService::EN_PROCESO => $working ? ['reanudar', 'terminar'] : ['terminar'],
             default => [],
         };
@@ -217,6 +274,16 @@ class Srv_bandejaService extends Srv_tallerService
             'horas_actividad' => $measured ? round(Srv_tiemposService::seconds($totals['inicio'], $end) / 3600, 2) : 0.0,
             'acciones' => $this->actions($row),
         ];
+        $item['tramos'] = [];
+        if ($measured) {
+            foreach ($this->tramoModel->forActivity((int)$row['idactividad'], (int)$row['ciclo']) as $segment) {
+                if ((int)$segment['tecnicoid'] === (int)$row['tecnicoid'] && $segment['tipo'] === Srv_tiemposService::TRABAJO) {
+                    $item['tramos'][] = ['idtramo' => (int)$segment['idtramo'], 'inicio' => $segment['inicio_vigente'],
+                        'fin' => $segment['fin_vigente'], 'es_extra' => (bool)$segment['es_extra_vigente'],
+                        'estatus_extra' => $segment['estatus_extra'] ?? null];
+                }
+            }
+        }
         if (Srv_bandejaModel::currentReprocess($row)) {
             $rejection = $this->bandejaModel->latestQualityRejection((int)$row['idorden']);
             if ($rejection) {

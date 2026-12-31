@@ -59,6 +59,15 @@ class Srv_tarifasService
         }, true);
     }
 
+    public function lockOvertimeFactor(): string
+    {
+        $factor = $this->readOvertimeFactor(true);
+        if (!self::validOvertimeFactor($factor)) {
+            throw new Exception('El factor de horas extra configurado no es válido.', 409);
+        }
+        return $factor;
+    }
+
     private function readOvertimeFactor(bool $lock = false): string
     {
         $factor = $this->model->overtimeFactor($lock);

@@ -78,7 +78,7 @@ class Srv_costoRealService
             if (isset($filters['tipo_servicio']) && !$this->model->hasType($filters['tipo_servicio'])) {
                 throw new InvalidArgumentException(json_encode(['tipo_servicio' => 'Tipo de servicio desconocido.']));
             }
-            $rows = $this->rows($filters);
+            $rows = $this->rows($filters, $excel);
             if ($excel) {
                 return (new Srv_costoRealExcelService())->build($rows, $filters['rubros']);
             }
@@ -86,7 +86,7 @@ class Srv_costoRealService
         });
     }
 
-    private function rows(array $filters): Generator
+    private function rows(array $filters, bool $excel): Generator
     {
         // El historial usa CURRENT_TIMESTAMP de la sesión. El periodo es civil de México.
         $mexico = new DateTimeZone('America/Mexico_City');
@@ -102,11 +102,21 @@ class Srv_costoRealService
                 return;
             }
             $sources = $this->sources($orders, $filters['rubros']);
+            if ($excel && in_array('mano_obra', $filters['rubros'], true)) {
+                foreach ($this->model->approvedOvertime(array_column($orders, 'idorden')) as $group) {
+                    $sources[$group['idorden']]['overtime'][] = $group;
+                }
+            }
             foreach ($orders as $order) {
                 $after = (int)$order['idorden'];
                 $order['fecha'] = (new DateTimeImmutable($order['fecha'], $database))
                     ->setTimezone($mexico)->format('Y-m-d');
-                yield $this->orderRow($order, $sources[$after] ?? [], $filters['rubros']);
+                $source = $sources[$after] ?? [];
+                $row = $this->orderRow($order, $source, $filters['rubros']);
+                if ($excel && isset($row['mano_obra'])) {
+                    $row += Srv_tiemposService::overtimeSummary($source['overtime'] ?? [], true);
+                }
+                yield $row;
             }
         } while (count($orders) === self::BATCH);
     }

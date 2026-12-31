@@ -405,6 +405,9 @@ class Srv_flujoService
                 }
                 return [];
             case Srv_accionEnum::CERRAR:
+                if ($this->tramos()->hasPendingOvertime($idorden)) {
+                    throw new Exception('Resuelve las horas extra pendientes antes de cerrar la OT.', 409);
+                }
                 $autorizadas = [];
                 foreach ($actividades as $actividad) {
                     if ($this->authorized($actividad)) {

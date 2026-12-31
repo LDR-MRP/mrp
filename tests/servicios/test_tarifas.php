@@ -144,6 +144,7 @@ ob_end_clean();
 $checks = 0;
 $root = dirname(__DIR__, 2);
 const SRV_TARIFAS = 213;
+const SRV_AGENDA = 211;
 const SRV_BANDEJA = 212;
 require_once "$root/Libraries/Core/ApiResponser.php";
 require_once "$root/Models/Srv_tarifaModel.php";
@@ -167,6 +168,9 @@ class OtVisibilityPolicy extends Srv_permisosService
 {
     public function can(array $user, string $permiso, ?int $modulo = null): bool
     {
+        if ($modulo === SRV_AGENDA) {
+            return $permiso === 'u' && ($user['agenda'] ?? false);
+        }
         if ($modulo === SRV_TARIFAS) {
             return $permiso === 'r' && ($user['permiso_tarifas'] ?? null) === 'r';
         }
@@ -354,6 +358,37 @@ try {
         verify(!preg_match('/"(salario_neto|tarifa_hora|idhistorial_tarifa|tarifa_asignada_at)"\s*:/', json_encode($updated->data)),
             'Respuesta de actualización no expone tarifa sin OT r');
     }
+
+    $visibilityDb->t['ordenes'][$orderId]['estatus'] = 'en_proceso';
+    $visibilityDb->t['actividades'][$internalId]['tecnicoid'] = 9;
+    $segments = new class extends Srv_tramoModel {
+        public array $rows = [];
+        public function byOrder(int $orderId): array { return $this->rows; }
+    };
+    $segment = ['idactividad' => $internalId, 'ciclo' => 1, 'tipo' => 'trabajo', 'tecnicoid' => 9,
+        'inicio' => '2026-12-20 08:00:00', 'fin' => '2026-12-20 09:00:00', 'inicio_vigente' => '2026-12-20 08:00:00',
+        'fin_vigente' => '2026-12-20 09:00:00', 'es_extra_vigente' => 1, 'origen_extra' => 'tecnico'];
+    $segments->rows = [
+        ['idtramo' => 1, 'estatus_extra' => 'aprobada', 'factor_extra' => '2.00'] + $segment,
+        ['idtramo' => 2, 'estatus_extra' => 'pendiente', 'inicio' => '2026-12-20 09:00:00', 'fin' => '2026-12-20 10:00:00',
+            'inicio_vigente' => '2026-12-20 09:00:00', 'fin_vigente' => '2026-12-20 10:00:00'] + $segment,
+    ];
+    (new ReflectionProperty(Srv_ordenesService::class, 'tramoModel'))->setValue($visibility, $segments);
+    (new ReflectionProperty(Controllers\Api\V1\Srv_ordenesController::class, 'ordenesService'))->setValue($orderController, $visibility);
+    $orderController->request = ['auth_user' => ['agenda' => true] + $reader];
+    $response = $orderController->show($orderId);
+    $detail = $response->data;
+    $internal = array_column($detail['actividades'], null, 'idactividad')[$internalId];
+    verify($response->code === 200 && $detail['costos']['real']['horas_extra'] === 1.0
+        && $detail['horas_extra_pendientes'][0]['horas'] === 1.0 && $detail['horas_extra_pendientes'][0]['puede_dictaminar']
+        && array_column($internal['tramos'], 'estatus_extra') === ['aprobada', 'pendiente']
+        && $internal['costo_real'] === null && !str_contains(json_encode($detail), 'importe_horas_extra')
+        && !str_contains(json_encode($detail), 'factor_extra'), 'HE-10 GET OT: horas y estados sin importes de extras');
+    $orderController->request = ['auth_user' => $rateReader];
+    $detail = $orderController->show($orderId)->data;
+    verify($detail['costos']['real']['importe_horas_extra'] === '100.00'
+        && $detail['costos']['real']['mano_obra'] === 160.0 && !$detail['horas_extra_pendientes'][0]['puede_dictaminar'],
+        'HE-11 importe completo incluido en mano de obra sin duplicarlo');
 
     $writeOnlyOrder = (int)$visibilityOrders->insert(['estatus' => 'inspeccionada', 'plantaid' => 1, 'usuarioid' => 7,
         'tipo_servicio' => 'mecanica', 'vin' => str_repeat('Y', 17), 'config_servicio' => json_encode($config)]);

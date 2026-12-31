@@ -121,6 +121,19 @@ class Srv_costoRealModel extends Mysql
             ORDER BY a.idorden, a.idactividad", $ids);
     }
 
+    public function approvedOvertime(array $ids): array
+    {
+        $marks = $this->marks($ids);
+        return $this->select_all('SELECT a.idorden, a.idactividad, a.tarifa_hora, t.factor_extra,
+                SUM(' . Srv_tramoModel::SEGUNDOS . ') AS segundos
+            FROM srv_tra_tramos t
+            INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.idorden = t.idorden
+            ' . Srv_tramoModel::VIGENTE . "
+            WHERE a.idorden IN ($marks) AND a.estado != 0 AND a.tipo_ejecutor = 'tecnico' AND t.estado != 0
+              AND " . Srv_tramoModel::EXTRA_APROBADA . '
+            GROUP BY a.idorden, a.idactividad, a.tarifa_hora, t.factor_extra', $ids);
+    }
+
     private function marks(array $ids): string
     {
         return implode(',', array_fill(0, count($ids), '?'));

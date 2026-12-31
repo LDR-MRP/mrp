@@ -80,10 +80,54 @@ class Srv_tramosService extends Srv_tallerService
         });
     }
 
+    public function decideOvertime(int $activityId, array $payload, array $user): ServiceResponse
+    {
+        return $this->run(function () use ($activityId, $payload, $user): array {
+            $this->permission($user, 'u', SRV_AGENDA);
+            $activity = $this->tramoModel->activityOrder($activityId);
+            $orderId = (int)($activity['idorden'] ?? 0);
+            $order = $orderId ? $this->ordenModel->get($orderId) : false;
+            if (!$order) {
+                throw new Exception('Actividad no encontrada.', 404);
+            }
+            Srv_tiemposService::checkCoordinator($this->policy, $user, $order, (int)$activity['tecnicoid']);
+            return $this->withPlant($this->agendaModel, (int)$order['plantaid'],
+                function () use ($activityId, $orderId, $payload, $user): array {
+                    $order = $this->ordenModel->getForUpdate($orderId);
+                    if (!$order) {
+                        throw new Exception('OT no encontrada.', 404);
+                    }
+                    if (in_array($order['estatus'], [Srv_estatusEnum::FINALIZADA->value, Srv_estatusEnum::CANCELADA->value], true)) {
+                        throw new Exception('La OT ya está cerrada o cancelada.', 409);
+                    }
+                    $pending = $this->tramoModel->pendingOvertime($activityId);
+                    if (!$pending) {
+                        throw new Exception('No hay horas extra pendientes en la actividad.', 409);
+                    }
+                    foreach ($pending as $row) {
+                        Srv_tiemposService::checkCoordinator($this->policy, $user, $order, (int)$row['tecnicoid']);
+                        if ($row['fin'] === null) {
+                            throw new Exception('El tramo extra sigue abierto.', 409);
+                        }
+                    }
+                    $status = match ($payload['decision'] ?? null) {
+                        'aprobar' => 'aprobada',
+                        'rechazar' => 'rechazada',
+                        default => throw new Exception('Indica aprobar o rechazar.', 422),
+                    };
+                    $now = $this->reloj->now();
+                    $this->tiempos->resolveOvertime($pending, $status, $payload['comentario'] ?? '', $now, (int)$user['id']);
+                    $this->tiempos->refresh($orderId, $activityId, (int)$user['id']);
+                    return ['idactividad' => $activityId, 'estatus_extra' => $status, 'tramos' => count($pending)];
+                });
+        });
+    }
+
     /** Agrega una corrección. La marca original del tramo no cambia. */
     public function correct(int $id, array $payload, array $user): ServiceResponse
     {
-        return $this->change($id, $user, function (array $segment, string $now) use ($id, $payload, $user): void {
+        $defined = array_key_exists('es_extra', $payload) || array_key_exists('extra_desde', $payload);
+        return $this->change($id, $user, function (array $segment, string $now) use ($id, $payload, $user, $defined): void {
             if ($segment['fin'] === null) {
                 throw new Exception('El tramo sigue abierto. Ciérralo antes de corregirlo.', 409);
             }
@@ -93,28 +137,23 @@ class Srv_tramosService extends Srv_tallerService
             if ($payload['fin'] > $now) {
                 $this->invalid(['fin' => 'No puede ser posterior a la hora actual.']);
             }
-            $previous = ['inicio' => $segment['inicio_vigente'], 'fin' => $segment['fin_vigente']];
-            $new = ['inicio' => $payload['inicio'], 'fin' => $payload['fin']];
-            if ($previous === $new) {
+            if ($defined || $segment['es_extra_vigente']) {
+                Srv_tiemposService::checkCoordinator($this->policy, $user, $segment, (int)$segment['tecnicoid']);
+            }
+            if (!$defined && $segment['inicio_vigente'] === $payload['inicio'] && $segment['fin_vigente'] === $payload['fin']) {
                 $this->invalid(['inicio' => 'La corrección no cambia el horario del tramo.']);
             }
-            if ($segment['tipo'] === 'trabajo'
-                && $this->tramoModel->overlapsWork((int)$segment['tecnicoid'], $new['inicio'], $new['fin'], $id)) {
-                throw new Exception('El técnico tiene otro tramo de trabajo en ese horario.', 409);
-            }
             $userId = (int)$user['id'];
-            $this->persisted($this->tramoModel->addCorrection($id, $previous, $new, $payload['motivo'], $now, $userId));
+            $this->tiempos->coordinatorInterval($segment, $payload['inicio'], $payload['fin'], $payload['motivo'], $now, $userId, $payload);
             $this->persisted($this->tramoModel->setReview($id, 'corregido', $now, $userId));
-            $this->audit($id, AuditAction::UPDATED, "Corrección de tramo: de {$previous['inicio']} - {$previous['fin']}"
-                . " a {$new['inicio']} - {$new['fin']}. Motivo: {$payload['motivo']}", $user);
-        });
+        }, $defined);
     }
 
-    private function change(int $id, array $user, Closure $operation): ServiceResponse
+    private function change(int $id, array $user, Closure $operation, bool $overtime = false): ServiceResponse
     {
-        return $this->run(function () use ($id, $user, $operation): array {
+        return $this->run(function () use ($id, $user, $operation, $overtime): array {
             $this->permission($user, 'u', SRV_AGENDA);
-            $segment = $this->segment($id, $user);
+            $segment = $this->segment($id, $user, $overtime);
             if ((int)$segment['tecnicoid'] === (int)$user['id']) {
                 throw new Exception('No puedes revisar ni corregir tus propios tramos.', 403);
             }
@@ -129,9 +168,12 @@ class Srv_tramosService extends Srv_tallerService
         });
     }
 
-    private function segment(int $id, array $user): array
+    private function segment(int $id, array $user, bool $overtime = false): array
     {
         $segment = $this->tramoModel->find($id);
+        if ($segment && $overtime) {
+            Srv_tiemposService::checkCoordinator($this->policy, $user, $segment, (int)$segment['tecnicoid']);
+        }
         if (!$segment || !$this->policy->canView($user, $segment)) {
             throw new Exception('Tramo no encontrado.', 404);
         }
@@ -152,6 +194,7 @@ class Srv_tramosService extends Srv_tallerService
             'idactividad' => (int)$row['idactividad'], 'actividad' => $row['actividad'], 'ciclo' => (int)$row['ciclo'],
             'tecnicoid' => (int)$row['tecnicoid'], 'tecnico' => $row['tecnico'], 'propio' => (int)$row['tecnicoid'] === (int)$user['id'],
             'tipo' => $row['tipo'], 'motivo' => $row['motivo'], 'motivo_detalle' => $row['motivo_detalle'],
+            'es_extra' => (bool)$row['es_extra_vigente'], 'estatus_extra' => $row['estatus_extra'] ?? null,
             'inicio' => $row['inicio_vigente'], 'fin' => $row['fin_vigente'],
             'inicio_original' => $row['inicio'], 'fin_original' => $row['fin'],
             'abierto' => $row['fin'] === null, 'horas' => round($seconds / 3600, 2),

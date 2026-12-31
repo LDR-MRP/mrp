@@ -49,6 +49,7 @@ class IndicatorModel extends Srv_costoRealModel
     public array $queries = [];
     public array $orders = [];
     public array $labor = [];
+    public array $overtime = [];
     public array $materials = [];
     public array $suppliers = [];
     public array $consumption = [];
@@ -98,6 +99,7 @@ class IndicatorModel extends Srv_costoRealModel
         $source = match (true) {
             str_contains($query, 'FROM srv_tra_alm_documentos') => $this->consumption,
             str_contains($query, 'FROM srv_tra_materiales') => $this->materials,
+            str_contains($query, 'FROM srv_tra_tramos t') => $this->overtime,
             str_contains($query, 'FROM srv_tra_actividades a') => $this->labor,
             str_contains($query, 'FROM srv_tra_actividades') => $this->suppliers,
             default => [],
@@ -277,6 +279,42 @@ foreach ([1, 2] as $number) {
         'Texto con caracteres XML y prefijo de fórmula');
 }
 $model->orders[0]['vin_modelo'] = 'Modelo A';
+$model->labor[0]['tarifa_hora'] = '50.0000';
+$model->labor[0]['horas_reales'] = '2.00';
+$model->overtime = [
+    ['idorden' => 1, 'idactividad' => 1, 'tarifa_hora' => '50.0000', 'segundos' => 3600, 'factor_extra' => '2.00'],
+    ['idorden' => 4, 'idactividad' => 4, 'tarifa_hora' => '100.0000', 'segundos' => 7200, 'factor_extra' => '3.00'],
+];
+$model->queries = [];
+$detail = (new Srv_costosService())->calculate([$model->labor[0]])['real'];
+$indicator = $service->query($user, $query)->data['filas'][0];
+checkCost((float)$indicator['mano_obra'] === $detail['mano_obra'] && $indicator['mano_obra'] === '150.00'
+    && !isset($indicator['importe_horas_extra']), 'HE-11 indicador conserva costo_real y rubros');
+$parts = readWorkbook($service->excel($user, $query));
+$detailRows = $parts['xl/worksheets/sheet1.xml']->getElementsByTagName('row');
+$headers = [];
+foreach ($detailRows[0]->getElementsByTagName('c') as $cell) {
+    $headers[] = $cell->textContent;
+}
+$values = [];
+foreach ($detailRows[1]->getElementsByTagName('c') as $index => $cell) {
+    $values[$headers[$index]] = $cell->textContent;
+}
+checkCost($values['Horas extra'] === '1' && $values['Importe horas extra'] === '100.00'
+    && $values['Mano de obra interna'] === $indicator['mano_obra'] && $values['Total'] === $indicator['total'],
+    'HE-11 XML: importe completo, mano de obra y total sin duplicación');
+checkCost($detailRows[1]->getElementsByTagName('c')[7]->firstChild->localName === 'v'
+    && $detailRows[1]->getElementsByTagName('c')[8]->firstChild->localName === 'v'
+    && !str_contains($parts['xl/worksheets/sheet2.xml']->textContent, 'Horas extra'),
+    'HE-11 extras numéricos solo en Detalle');
+$overtimeSql = array_values(array_filter($model->queries, fn($q) => str_contains($q[0], 'FROM srv_tra_tramos t')));
+checkCost(count($overtimeSql) === 1 && $overtimeSql[0][1] === [1, 2]
+    && str_contains($overtimeSql[0][0], 'COALESCE(c.es_extra_nuevo, t.es_extra)')
+    && str_contains($overtimeSql[0][0], 't.factor_extra IS NOT NULL')
+    && str_contains($overtimeSql[0][0], 'GROUP BY a.idorden, a.idactividad, a.tarifa_hora, t.factor_extra'),
+    'HE-11 una consulta de extras por lote de OT visibles');
+$partialBook = readWorkbook($service->excel($user, $partial));
+checkCost(!str_contains($partialBook['xl/worksheets/sheet1.xml']->textContent, 'Horas extra'), 'Sin extras al excluir mano de obra');
 $parts = readWorkbook($service->excel($own, $query));
 checkCost($parts['xl/worksheets/sheet1.xml']->getElementsByTagName('row')->length === 2
     && !str_contains($parts['xl/worksheets/sheet1.xml']->textContent, 'OT-2')
