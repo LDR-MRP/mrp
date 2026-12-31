@@ -55,9 +55,9 @@ Fuente de verdad entre backend y frontend. Si algo cambia, se actualiza aquí pr
 
 Cada actividad trae además, del MVP3:
 - `programacion`: la vigente, o `null`. `{"idprogramacion","ciclo","tecnicoid","tecnico","idlugar","lugar","inicio","fin","terminada"}`.
-- `tramos`: `[{"idtramo","ciclo","tipo","motivo","motivo_detalle","tecnicoid","tecnico","revision","observaciones","inicio","fin","inicio_original","fin_original","horas"}]`; vacío si no se usó la bandeja.
+- `tramos`: `[{"idtramo","ciclo","tipo","motivo","motivo_detalle","tecnicoid","tecnico","revision","observaciones","inicio","fin","inicio_original","fin_original","horas","es_extra","estatus_extra","origen_extra"}]`; vacío si no hay tramos.
 
-En la pantalla de Ejecución, una actividad o un material sin capturar no se envía en #16. Con tramos solo se envían costo, observaciones y el mismo `fecha_inicio`.
+En la pantalla de Ejecución, una actividad o un material sin capturar no se envía en #16. Con tramos, la edición ordinaria conserva los tiempos medidos y el costo calculado con tarifa. La captura de un tramo nuevo sigue O6.
 
 Si alguna de las dos no se puede leer, la OT se devuelve sin esa clave y la falla queda en el log.
 
@@ -88,7 +88,7 @@ VIN válido para apertura: existe en WMS con estado 2 (tatuado) o 3 (facturado),
 | 19 | POST | `/{id}/extras/{extraId}/reject` | `{"comentario"}` (mín. 10) | `{"estatus"}` | `en_proceso` |
 | 20 | POST | `/{id}/send-to-quality` | `{"comentario"?}`. Con un tramo abierto da 409 | `{"estatus"}` | `en_calidad` |
 | 21 | POST | `/{id}/quality` | **multipart**: `resultado` (`aprobada` o `rechazada`; debe coincidir con `respuestas`: `aprobada` con un reactivo `rechazado` da 422 en ese reactivo y `rechazada` sin ninguno da 422 en `resultado`, D42), `respuestas` (JSON), `observaciones`? (opcionales en ambos resultados, sin mínimo), `pdi` (archivo; **obligatorio si aprueba**), `fotos[]`?, `foto_reactivo[clave][]` (de 1 a 3 por reactivo `rechazado`, en cualquier versión; solo en esos reactivos) | `{"idinspeccion","intento","estatus"}` | `liberada` o `en_proceso` |
-| 22 | POST | `/{id}/close` | `{"comentario"?,"confirmar_consumo_cero"?}` | `{"estatus","total_real"}` | `finalizada` |
+| 22 | POST | `/{id}/close` | `{"comentario"?,"confirmar_consumo_cero"?}`. Con horas extra pendientes devuelve 409 | `{"estatus","total_real"}` | `finalizada` |
 | 23 | POST | `/{id}/cancel` | `{"comentario"}` (motivo, mín. 10) | `{"estatus"}` | `cancelada` |
 | 24 | POST | `/{id}/evidences` | **multipart**: `etapa` (`inspeccion`, `avance`, `calidad`, `cierre`), `archivos[]`; para proveedor `idactividad`, `tipo_documento` (`cotizacion`, `factura`) | `[{"idevidencia","nombre_original"}]` | sin cambio |
 | 25 | GET | `/{id}/evidences` | — | `[Evidencia]` | — |
@@ -235,6 +235,45 @@ Para los selectores de responsable de almacén y técnico receptor, `GET /users?
 - El inicio efectivo de proveedor en tiempo real usa `iniciar_proveedor: true`, con hora del servidor. Las modificaciones manuales de tiempos requieren el contrato D87. La factura usa el contrato existente.
 - El detalle indica `captura_tiempos_pendiente` y presenta autor y, cuando se indicó, motivo en las observaciones y auditoría. La actividad de técnico terminada sale de Bandeja y el rechazo D86 deja de estar vigente para ella.
 
+## MVP8-03 — Horas extra (D89)
+
+Las rutas de esta sección usan `AuthMiddleware` y la base `/api/v1`. El éxito devuelve 200. El identificador de Bandeja y del dictamen es `idactividad`. En corrección se usa `idtramo` y en Ejecución, `idorden`.
+
+| Método y ruta nueva | Entrada y respuesta | Permiso |
+|---|---|---|
+| POST `/service-tasks/{id}/switch-to-overtime` | Sin cuerpo. Cierra el tramo normal abierto y abre un extra pendiente con la misma hora del servidor. Devuelve `actividad` y `avisos` | `SRV_BANDEJA u`, actividad propia |
+| POST `/service-schedule/activities/{id}/overtime/decision` | `{"decision":"aprobar","comentario":"Trabajo verificado"}` o `{"decision":"rechazar"}`. Comentario opcional de hasta 500 caracteres. Devuelve `idactividad`, `estatus_extra` y número de `tramos` | `SRV_AGENDA u`, planta propia y tramos ajenos |
+| GET `/service-rates/overtime-factor` | Sin cuerpo. Devuelve `{"factor":"2.00"}` | `SRV_TARIFAS r` |
+| PUT `/service-rates/overtime-factor` | `{"factor":"2.50"}` como texto con dos decimales, de `1.01` a `5.00`. Devuelve el factor guardado | `SRV_TARIFAS u` |
+
+**Bandeja.** `GET /service-tasks` con `SRV_BANDEJA r` devuelve en cada actividad los tramos de trabajo propios del ciclo actual con `idtramo`, `inicio`, `fin`, `es_extra`, `estatus_extra` y `origen_extra`. El fin abierto es nulo. La acción `pasar_a_extra` se ofrece sobre un trabajo normal abierto en una OT en proceso.
+
+- `POST /service-tasks/{id}/start` y `POST /service-tasks/{id}/resume` admiten `es_extra` booleano opcional, por defecto `false`. Un extra del técnico inicia pendiente.
+- `POST /service-tasks/{id}/finish` admite `observaciones`, `marcas` y `cortes` opcionales. Ejemplo de una marca y un corte en tramos distintos.
+
+```json
+{"marcas":[{"idtramo":10,"es_extra":false}],"cortes":[{"id_normal":11,"id_extra":12,"corte":"2026-12-30 16:00:00"}]}
+```
+
+El servidor cierra el tramo abierto y aplica los cambios en la misma transacción. Solo admite tramos propios de trabajo del ciclo actual. El corte debe conservar los extremos de un par normal y extra contiguos. Un tramo solo puede intervenir en un ajuste. Alterar una marca o corte de origen `coordinador` devuelve 422.
+
+**Agenda y Ejecución.** `POST /service-schedule/segments/{id}/correct` (O4) requiere `inicio`, `fin` y `motivo`. `PUT /service-orders/{id}/execution` (O6, `saveExecution`) mantiene el cuerpo de D87 y admite los campos nuevos en cada actividad de captura manual.
+
+```json
+{"inicio":"2026-12-30 08:00:00","fin":"2026-12-30 18:00:00","motivo":"Ajuste de jornada","extra_desde":"16:00"}
+```
+
+```json
+{"actividades":[{"idactividad":5,"captura_manual":true,"fecha_inicio":"2026-12-30 16:00:00","fecha_fin":"2026-12-30 18:00:00","motivo_captura":"Trabajo adicional","es_extra":true}],"materiales":[]}
+```
+
+- `es_extra` es booleano para todo el tramo. `extra_desde` admite `HH:mm`, `HH:mm:ss` en la fecha de inicio o fecha y hora completas. Los campos son excluyentes. El corte crea un tramo normal hasta esa hora y un extra hasta el fin. La marca vigente usa `COALESCE(c.es_extra_nuevo, t.es_extra)`.
+- O4 y O6 requieren `SRV_AGENDA u`, planta propia y técnico ajeno. Una solicitud de Ejecución con otros cambios también requiere `SRV_ORDENES w`. O6 permite agregar trabajo cerrado a una actividad terminada de una OT autorizada, en proceso, en calidad o liberada. D87 conserva sus reglas para la captura ordinaria.
+- Los extras que define el coordinador quedan aprobados con `origen_extra = coordinador`. Una corrección que conserva una extra aprobada mantiene su factor. Un traslape, un corte fuera del intervalo o una marca sobre un tramo distinto de trabajo devuelve 422. La operación se revierte completa.
+- El dictamen bloquea todos los pendientes de la actividad con `FOR UPDATE`, conserva el origen y congela el factor al aprobar. Un pendiente abierto o un dictamen sin pendientes devuelve 409. Las acciones del técnico sobre una actividad terminada devuelven 409. La OT cerrada o cancelada impide cambios. La planta ajena o la intervención del coordinador en sus propios tramos devuelve 403.
+
+**Detalle de OT.** `GET /service-orders/{id}` incluye `horas_extra_pendientes` con `idactividad`, `actividad`, `horas`, `tramos` y `puede_dictaminar`. Con extras aprobadas o pendientes, `costos.real.horas_extra` suma las aprobadas. Solo con `SRV_TARIFAS r` se incluye `costos.real.importe_horas_extra`, cadena decimal con el importe completo de las horas aprobadas. La mano de obra total sigue D62. El cierre con pendientes devuelve 409.
+
 ## Indicadores — costo real
 
 Base `/api/v1/service-indicators/real-cost`. Los tres GET requieren autenticación y ambos permisos de lectura (`SRV_ORDENES r` y `SRV_TARIFAS r`, D92). El servidor aplica el alcance antes de agregar datos. Total permite todas las plantas, planta fija la asignada y propio limita por usuario, con planta opcional.
@@ -276,7 +315,7 @@ Content-Disposition: attachment; filename="costo-real.xlsx"
 Cache-Control: private, no-store
 ```
 
-El cuerpo binario contiene Detalle (OT-2026-000001, materiales y total 80.00) y Resumen (Pintura y Modelo A, 80.00 por agrupación). Incluye todas las páginas.
+El cuerpo binario contiene Detalle (OT-2026-000001, materiales y total 80.00) y Resumen (Pintura y Modelo A, 80.00 por agrupación). Incluye todas las páginas. Con mano de obra seleccionada, Detalle agrega las columnas numéricas «Horas extra» e «Importe horas extra» para las horas aprobadas. El importe completo ya forma parte de mano de obra y del total. Resumen conserva los rubros elegidos.
 
 **Errores JSON**. 403 por permiso faltante o alcance denegado, antes de validar rubros. 422 por parámetros inválidos en consulta o Excel.
 

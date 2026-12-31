@@ -92,7 +92,7 @@ Una Orden de Trabajo (OT) registra un servicio sobre un VIN (pintura, mecánica 
 | D86 | Bandeja presenta el último rechazo de calidad solo para una actividad propia en reproceso vigente: intento, puntos rechazados, observaciones, autor, fecha y evidencias. La descarga por SRV_BANDEJA r se limita a evidencias vinculadas al último dictamen rechazado de esa OT mientras conserve una actividad propia en reproceso; demás evidencias requieren SRV_ORDENES r y alcance correspondiente. Fuera de alcance, 404. |
 | D87 | Captura manual en Ejecución con SRV_ORDENES w y alcance D81. Inicio y fin locales, posteriores a la autorización, fin no futuro y motivo obligatorio para técnico, opcional para proveedor (máximo 400 caracteres). El técnico recibe un tramo cerrado de trabajo en el ciclo vigente, con tarifa congelada y costo real automático; la actividad sale de Bandeja. El proveedor conserva sus fechas sin generar tramos. El primer inicio usa D84. Bloqueo OT → tarifa vigente del técnico → tramos; sin tarifa vigente, tramo abierto, actividad terminada o traslape del técnico dan 409. Auditoría con autor, intervalo y motivo. |
 | D88 | Servicios reserva IDs fijos en todos los ambientes. Una colisión de ID o título en cualquiera de las siete reservas bloquea todas las altas de módulos. Los permisos se asignan exclusivamente desde Roles, también en local. |
-| D89 | **Pendiente de confirmar con Alejandro y RH.** Tiempo extra clasificado por RH: horas ordinarias, dobles y triples por técnico y semana; factores en parámetros; el costo real los usa sin modificar la OT. Actividad MVP8-03 |
+| D89 | **Aprobada el 30-dic-2026.** Horas extra por tramo de trabajo en MVP8-03. El técnico marca y revisa sus tiempos en Bandeja. El coordinador resuelve por actividad o registra extras aprobadas al corregir o agregar tramos ajenos de su planta. Se congela `SRV_HE_FACTOR` al aprobar. Pendientes y rechazadas se cobran a tarifa normal. Los pendientes impiden cerrar la OT. [Contrato de horas extra](horas-extra.md) |
 | D90 | MVP8 con un solo indicador, **costo real**, en lugar de los 7 reportes del requerimiento: periodo de análisis, rubros combinables y exportación a Excel. Diseño extensible para agregar indicadores. Los demás reportes quedan en MVP8-05 |
 | D91 | Reglas del indicador de costo real: periodo por fecha de cierre o cancelación (cada OT cuenta una vez con su costo completo; abiertas fuera); canceladas incluidas por defecto con marca y filtro; históricas (D77) con marca; tres rubros combinables (materiales, mano de obra interna, servicios externos) con total igual a la suma de lo elegido; mano de obra solo con `SRV_TARIFAS` r (403 si se pide sin permiso); el indicador y Excel son más estrictos que D62, que permite consultar el total de mano de obra en el detalle de la OT con `SRV_ORDENES` r; acceso con `SRV_ORDENES` r y alcance D81; Excel de máximo 12 meses con detalle por OT y resumen por tipo y modelo; modelo vacío = "Sin modelo". Reutiliza `Srv_costosService::calculate()` por lote. Especificación en [indicador-costo-real.md](indicador-costo-real.md) |
 | D92 | Indicadores exclusivos de gerencia. La pantalla, las tres rutas de costo real y el Excel exigen `SRV_ORDENES r` y `SRV_TARIFAS r` para cualquier combinación de rubros. Si falta uno, se responde 403. El menú usa `SRV_TARIFAS r` porque `data-permiso` admite alternativas. El servidor verifica ambos. Esta regla sustituye el acceso parcial de D91 y conserva D62 para el detalle de la OT. |
@@ -152,10 +152,11 @@ Las salidas de OT se admiten en `autorizada`, `en_proceso` y `adicional_por_auto
 
 `srv_011_modulo_almacen.sql` habilita el módulo 214 `SRV_ALMACEN` con el título reservado. Los permisos se asignan desde Roles. Las decisiones de Almacén incluyen D69–D81 y D85 de la tabla anterior. Ver [habilitación](habilitacion.md) para las migraciones y carga inicial, [contrato API](contrato-api.md) para rutas y respuestas, [guion de pruebas](guion-pruebas.md) para aceptación y [guía visual](guia-visual.md) para las pantallas.
 
-## MVP8 — indicador de costo real
+## MVP8 — indicador de costo real y horas extra
 
 - Primer indicador del módulo (D90, D91 y D92). Muestra el costo real de las OT terminadas en un periodo, con rubros combinables, agrupación por OT, tipo de servicio y modelo, y exportación a Excel.
 - Especificación completa, escenarios de aceptación y fuera de alcance en [indicador-costo-real.md](indicador-costo-real.md).
+- MVP8-03 incorpora `srv_012` y el factor inicial 2.00. El costo real de la actividad incluye los extras aprobados. Costos y Excel muestran el importe completo con permiso de lectura de Tarifas. El indicador conserva los tres rubros.
 - SQL compatible con MariaDB 12.3 (servidores) y MySQL 8 (local). No usar `FOR SHARE` ni sintaxis exclusiva de MySQL 8.
 
 ## Reglas de negocio clave para el código
@@ -208,6 +209,7 @@ Preguntas para Carlos (detalle en `habilitacion.md`): si staging se despliega au
 - API de las OT: `contrato-api.md` · API de catálogos y escenarios CAT: `contrato-catalogos.md` · API de agenda y bandeja: `contrato-taller.md`
 - Estatus, acciones y permisos: `estados.md` · Pruebas: `guion-pruebas.md` · Estilos: `guia-visual.md`
 - Indicador de costo real (MVP8): `indicador-costo-real.md`
+- Horas extra (MVP8-03, D89) en [horas-extra.md](horas-extra.md).
 - Arquitectura: https://claude.ai/artifact/7VfTfXU8tedvEAiWA84cT6
 - Proceso y espejo técnico: https://miro.com/app/board/uXjVECgYCGk=/
 - Plan y backlog: https://docs.google.com/spreadsheets/d/1RyaqpjLuZeyislrNpRuErPspwfCB0T2fCqeVFB1gyhQ/edit (v3; la v2 quedó superada)

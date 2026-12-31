@@ -1,6 +1,6 @@
 # Procedimiento de habilitación por ambiente
 
-Pasos para habilitar el módulo de Servicios (OT, catálogos, agenda del taller, bandeja del técnico, tarifas y almacén) en un ambiente. Es el único procedimiento vigente: cubre MVP1, MVP2, MVP3 y los checklists configurables (`srv_007`), tarifas de MVP4 e integración de proveedores MRP (D82) (`srv_008` y `srv_009`) y almacén de MVP6 (`srv_010` y `srv_011`).
+Pasos para habilitar el módulo de Servicios en un ambiente. El procedimiento cubre MVP1 a MVP3, los checklists configurables (`srv_007`), tarifas y proveedores MRP de MVP4 (`srv_008` y `srv_009`), almacén de MVP6 (`srv_010` y `srv_011`) y costo real y horas extra de MVP8 (`srv_012`).
 
 **Importa el orden:** la base y las constantes van **antes** de publicar el código. Por eso los pasos 1 a 3 se hacen antes de integrar el PR. D82 requiere publicar conjuntamente el código nuevo y el esquema final de Servicios. La variante A se aplica porque pruebasmrp carece de tablas srv_ y no existe otro ambiente con el esquema legado. En local se descartan los datos de prueba de Servicios y se reconstruye desde srv_001.
 
@@ -31,8 +31,10 @@ Corre los scripts de `migrations/` en este orden usando `mysql --default-charact
 | 9 | `srv_009_modulo_tarifas.sql` | Módulo Tarifas | Revisa el ID y el resultado `OK` de cada módulo |
 | 10 | `srv_010_almacen_servicio.sql` | 12 tablas de catálogos e inventario, motivos iniciales y parámetro de variación; amplía órdenes y materiales; vales con ID lógico MRP y razón social congelada | Sin errores, motivos y umbral inicial de 10 % disponibles; OT existentes marcadas históricas, valor por omisión 0 en nuevas |
 | 11 | `srv_011_modulo_almacen.sql` | Módulo Almacén con ID reservado 214 | Revisa el ID y el resultado `OK` de cada módulo |
+| 12 | `srv_012_horas_extra.sql` | Marca, estado, origen, factor y resolución en tramos. Marcas anterior y nueva en correcciones. Índice `ix_srv_tramos_pendientes` | `SRV_HE_FACTOR` inicial `2.00` si faltaba. Los tramos existentes conservan su costo |
 
-- D82 reescribe `srv_008` y `srv_010` para instalación desde cero. En pruebasmrp se ejecuta la serie completa 001–011; en local legado se usa la reconstrucción descrita abajo. En un esquema final D82 se pueden repetir los scripts. No hay srv_012.
+- D82 reescribe `srv_008` y `srv_010` para instalación desde cero. En una instalación nueva se ejecuta la serie 001–012. En local legado se usa la reconstrucción descrita abajo. Si ya está instalada la serie 001–011, aplica solo `srv_012` antes de publicar MVP8-03.
+- Antes de ejecutar `srv_012`, registra si `SRV_HE_FACTOR` ya existía. Verifica que se conserve su valor al repetir la migración. Comprueba que los índices únicos de `actividad_abierta` y `tecnico_ocupado` sigan activos y que el índice de pendientes use `idorden, estatus_extra, idactividad`.
 - Los scripts 002, 004, 006, 009 y 011 revisan las siete reservas antes de cada migración. Si un ID tiene otro título o el título ocupa otro ID, las cinco bloquean todas las altas. Ejecuta la serie sin altas concurrentes.
 - Cada script muestra sus módulos y las colisiones detectadas en las otras reservas. Si aparece `CONFLICTO` o el verificador marca `FALLA`, detén la habilitación, no asignes permisos y revisa el caso con Carlos.
 - `srv_010` conserva la clasificación histórica al volver a ejecutarse. Los materiales anteriores quedan con `idinsumo` nullable y se conservan sus cantidades y costos manuales; las OT nuevas se crean con `materiales_historicos=0`. El script no convierte inventarios existentes en vales iniciales.
@@ -58,7 +60,7 @@ Cristian ejecuta desde la raíz del repositorio con la aplicación sin operacion
     printf 'Todavía existen tablas srv_:\n%s\n' "$restantes"
     exit 1
   fi
-  for script in srv_001_ddl.sql srv_002_modulos_permisos.sql srv_003_catalogos.sql srv_004_modulo_catalogos.sql srv_005_agenda.sql srv_006_modulos_taller.sql srv_007_checklist_inicial.sql srv_008_proveedores_tarifas.sql srv_009_modulo_tarifas.sql srv_010_almacen_servicio.sql srv_011_modulo_almacen.sql; do
+  for script in srv_001_ddl.sql srv_002_modulos_permisos.sql srv_003_catalogos.sql srv_004_modulo_catalogos.sql srv_005_agenda.sql srv_006_modulos_taller.sql srv_007_checklist_inicial.sql srv_008_proveedores_tarifas.sql srv_009_modulo_tarifas.sql srv_010_almacen_servicio.sql srv_011_modulo_almacen.sql srv_012_horas_extra.sql; do
     docker exec -i -e MYSQL_PWD mrp-db mysql -uroot --default-character-set=utf8mb4 db_mrp < "migrations/$script"
   done
 )
@@ -163,6 +165,12 @@ Verificado en la demo el 30 de diciembre de 2026: `Srv_ordenesController` funcio
 1. Conceder la combinación `SRV_ORDENES r` y `SRV_TARIFAS r` solo a roles de gerencia (D92). Revisar los permisos efectivos de cada rol.
 2. Comprobar la pantalla, las tres rutas y la descarga XLSX con gerencia. Verificar el 403 con un solo permiso.
 
+### MVP8-03 — Horas extra
+
+1. Técnico con `SRV_BANDEJA r` y `u` para consultar, marcar y revisar sus propios tramos.
+2. Coordinador con `SRV_ORDENES r` para abrir la OT, `SRV_AGENDA r` para ver Agenda y `SRV_AGENDA u` para dictaminar, corregir y agregar tramos ajenos de su planta. La edición ordinaria de Ejecución requiere `SRV_ORDENES w` y el cierre requiere `SRV_ORDENES u`.
+3. Gerencia con `SRV_TARIFAS r` para consultar el factor y ver el importe de horas extra. Concede también `SRV_TARIFAS u` para modificar el factor. Indicador y Excel conservan los dos permisos de lectura de D92.
+
 ## 8. Verificación
 1. El menú Servicios muestra Órdenes de servicio, Catálogos, Agenda del taller, Bandeja del técnico, Tarifas y Almacén, según los permisos.
 2. Catálogos lista Pintura (5 reactivos finales, 3 campos) y Mecánica (4 reactivos finales, 2 campos). Antes del paso 6 muestran "Falta checklist de inspección inicial"; después, `Disponible`. Los conteos aplican si nadie los ha editado.
@@ -173,12 +181,16 @@ Verificado en la demo el 30 de diciembre de 2026: `Srv_ordenesController` funcio
 7. Almacén abre con sus cuatro pestañas. Configuración permite consultar unidades, almacenes, centros, insumos, motivos y variación; el valor de SRV_ALMACEN es 214 y los permisos de escritura corresponden a las acciones del paso 7.
 8. Verificar, con los casos MVP6 del `guion-pruebas.md`, los datos iniciales, un vale de entrada y su saldo/kárdex, el selector de insumos de una OT nueva, la salida y devolución permitidas y los cierres con y sin consumo. Comparar una OT histórica con la captura manual previa al cambio.
 
+9. Ejecutar HE-01 a HE-13 del guion. Confirmar que el cambio a extra deja un único tramo abierto y que el cierre concurrente con un dictamen respeta el bloqueo de la OT.
+
 ## Si hay que regresar el código
 D82 requiere su esquema final y su código conjuntamente. El código anterior a D82 es incompatible con las columnas reescritas; para regresiones de versiones anteriores aplica el procedimiento de su versión. El código del MVP1 solo reconoce `pintura` y `mecanica`: no uses las OT de otros tipos hasta volver a publicar el MVP2. Al publicarlo, repite el paso 5.
 
 Si regresas del MVP3 al MVP2, los tiempos medidos se conservan en la base, pero el código anterior permite cambiar a mano las horas y no cierra los tramos. Antes de regresar, pide a los técnicos terminar o pausar lo que tengan abierto.
 
 Si regresas de MVP6, conserva `srv_010`, `srv_011` y sus datos. Coordina una pausa de los registros de almacén y de la captura de materiales de OT nuevas hasta volver a publicar MVP6, para conservar la correspondencia entre el costo real y los vales. Las OT históricas mantienen su captura manual. El regreso de código no revierte movimientos de almacén.
+
+Para MVP8-03 conserva `srv_012` cuando haya horas extra registradas. La reversa `srv_012_rollback_local.sql` se reserva para una prueba local de instalación con respaldo. Si el factor ya existía, establece `@srv_012_conservar_factor = 1` en la misma sesión antes de la reversa. El script bloquea la operación si encuentra marcas, correcciones de marca o cambios del factor inicial.
 
 ## Zona horaria: pendiente de confirmar con Carlos
 **Qué zona usan MySQL y PHP en staging y producción.** En local, MySQL guarda en UTC: `created_at` sale 6 horas adelantada y los filtros "Creada desde/hasta" ubican en el día siguiente las OT creadas después de las 18:00. Es de todo el MRP, no del módulo, y no se corrige aquí.
