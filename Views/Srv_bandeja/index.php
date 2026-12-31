@@ -13,6 +13,7 @@
         <div class="modal-header"><h5 class="modal-title" id="titulo-avance"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
             <p id="avance-datos"></p>
+            <section id="avance-tramos" class="d-none mb-3" aria-label="Revisión de tramos"></section>
             <fieldset id="avance-espera" class="d-none" disabled>
                 <label for="avance-motivo" class="form-label">¿Qué está esperando? *</label>
                 <select id="avance-motivo" required class="form-select form-select-lg mb-3"><option value="">Seleccionar</option><option value="secado">Secado</option><option value="curado">Curado</option><option value="otro">Otro</option></select>

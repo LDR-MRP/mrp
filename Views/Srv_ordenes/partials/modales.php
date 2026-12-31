@@ -78,6 +78,7 @@
             <input id="captura-inicio" name="fecha_inicio" type="datetime-local" step="1" class="form-control mb-3" required>
             <label for="captura-fin" class="form-label">Fin *</label>
             <input id="captura-fin" name="fecha_fin" type="datetime-local" step="1" class="form-control mb-3" required>
+            <div id="captura-extra" class="srv-captura mb-3 d-none"></div>
             <label id="captura-motivo-label" for="captura-motivo" class="form-label">Motivo *</label>
             <textarea id="captura-motivo" name="motivo_captura" class="form-control" maxlength="400" required></textarea>
         </div>

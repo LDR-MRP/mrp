@@ -278,13 +278,16 @@ class TramoFake extends Srv_tramoModel
         foreach ($this->pdo->t['correcciones'] as $row) { if ($row['idtramo'] === $id) { $c = $row; } }
         $o = $this->pdo->t['ordenes'][$t['idorden']];
         return $t + ['inicio_vigente' => $c['inicio_nuevo'] ?? $t['inicio'], 'fin_vigente' => $c['fin_nuevo'] ?? $t['fin'],
+            'es_extra_vigente' => $c['es_extra_nuevo'] ?? $t['es_extra'] ?? 0,
             'actividad' => 'Act', 'tecnico' => 'T'] + array_intersect_key($o, array_flip(['folio', 'estatus', 'plantaid', 'usuarioid']));
     }
     public function toReview(string $openSince, array $filters): array
     {
         $this->review = [$openSince, $filters];
         return array_values(array_filter(array_map($this->find(...), array_keys($this->pdo->t['tramos'])), fn(array $t): bool =>
-            $t['revision'] === 'por_revisar' || ($t['fin'] === null && $t['tipo'] === 'trabajo' && $t['inicio'] < $openSince)));
+            (!isset($filters['plantaid']) || $t['plantaid'] === $filters['plantaid'])
+            && ($t['revision'] === 'por_revisar' || ($t['fin'] === null && $t['tipo'] === 'trabajo' && $t['inicio'] < $openSince)
+                || ($t['tipo'] === 'trabajo' && $t['es_extra_vigente'] && ($t['estatus_extra'] ?? null) === 'pendiente'))));
     }
     public function totals(int $activityId, ?int $cycle = null): array
     {
@@ -607,8 +610,16 @@ try {
     $justo = $segment(['inicio' => '2026-12-18 10:00:00', 'tecnicoid' => 22]);
     $espera = $segment(['inicio' => '2026-12-16 08:00:00', 'tipo' => 'en_proceso', 'motivo' => 'secado']);
     $mio = $segment(['inicio' => '2026-12-16 08:00:00', 'fin' => '2026-12-17 08:00:00', 'tecnicoid' => 7, 'cerrado_por' => 7, 'revision' => 'por_revisar']);
+    $extra = ['idactividad' => $activity($o2), 'inicio' => '2026-12-18 16:00:00', 'fin' => '2026-12-18 18:00:00', 'tecnicoid' => 23,
+        'es_extra' => 1, 'estatus_extra' => 'pendiente'];
+    $pendingExtra = $segment($extra);
+    $segment(['estatus_extra' => 'aprobada'] + $extra);
+    $otherOrder = $order('en_proceso', 20);
+    $segment(['idorden' => $otherOrder, 'idactividad' => $activity($otherOrder)] + $extra);
     $rows = $expect($tramos->review($consulta), 200, 'Tramos por revisar');
-    verify(array_column($rows, 'idtramo') === [$open, $mio], 'Lista de tramos por revisar.');
+    verify(array_column($rows, 'idtramo') === [$open, $mio, $pendingExtra], 'Agenda incluye la extra pendiente de la planta.');
+    verify($rows[2]['estatus_extra'] === 'pendiente' && $rows[2]['revision'] === 'no_requiere'
+        && $rows[2]['horas'] === 2.0, 'Pendiente de dictamen sin revisión ordinaria.');
     verify($tramoModel->review === ['2026-12-18 10:00:00', ['plantaid' => 10]], 'Límite de 10 horas o alcance.');
     verify($rows[0]['abierto'] && $rows[0]['excede_maximo'] && !$rows[0]['propio'] && $rows[1]['horas'] === 24.0, 'Datos del tramo.');
     verify($tramos->review($jefe)->data[1]['propio'], 'No distingue el tramo propio.');
@@ -741,7 +752,14 @@ try {
     $real->byPlant(10, true); $real->find(1); $real->lock(1); $real->findByName(10, 'A'); $real->create(10, 'A', '2026-12-01 08:00:00', 1);
     $real->rename(1, 'B', '2026-12-01 08:00:00', 1); $real->setActive(1, false, '2026-12-01 08:00:00', 1);
     $real = new Srv_tramoModel();
-    $real->find(1); $real->toReview('2026-12-01 08:00:00', $scope); $real->hasOpenWork(1);
+    $real->find(1);
+    $real->toReview('2026-12-01 08:00:00', $scope);
+    [$reviewSql, $params] = end(Mysql::$queries);
+    verify(str_contains($reviewSql, "t.estatus_extra = 'pendiente'")
+        && str_contains($reviewSql, 'COALESCE(c.es_extra_nuevo, t.es_extra) = 1')
+        && str_contains($reviewSql, 'AND o.plantaid = ?') && $params === ['2026-12-01 08:00:00', 1, 10, 1],
+        'Agenda usa la marca vigente y conserva los filtros de alcance.');
+    $real->hasOpenWork(1);
     $real->byOrder(1); $real->openByOrder(1); $real->measuredActivities(1); $real->openWork(1); $real->totals(1); $real->totals(1, 2);
     $real->overlapsWork(1, '2026-12-01 08:00:00', '2026-12-01 09:00:00', 1);
     $real->create(['idorden' => 1, 'idactividad' => 1, 'ciclo' => 1, 'tecnicoid' => 1, 'tipo' => 'pausa', 'inicio' => '2026-12-01 08:00:00'], '2026-12-01 08:00:00', 1);

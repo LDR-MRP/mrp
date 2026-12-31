@@ -307,25 +307,13 @@ const SrvAgenda = {
     // --- Motivo: quitar de la agenda, cerrar y corregir tramos ---
     askReason(action) {
         this.reasonAction = action;
-        $('#form-motivo')[0].reset();
-        $('#titulo-motivo').text(action.title);
-        $('#motivo-datos').text(action.text);
-        const times = !!action.times;
-        $('#motivo-horario').prop('disabled', !times).toggleClass('d-none', !times);
-        if (times) {
-            $('#motivo-inicio').val(this.toInput(action.times.inicio));
-            $('#motivo-fin').val(this.toInput(action.times.fin));
-        }
+        this.overtime = SrvHorasExtra.openReason(action);
         this.modal('modal-motivo');
     },
     saveReason($form) {
         const {url, times} = this.reasonAction;
-        const payload = {motivo: $('#motivo-texto').val().trim()};
-        if (times) {
-            payload.inicio = this.fromInput($('#motivo-inicio').val());
-            payload.fin = this.fromInput($('#motivo-fin').val());
-            if (payload.fin <= payload.inicio) return Sys_Core.UI.notify('El fin debe ser posterior al inicio.', 'warning');
-        }
+        const payload = SrvHorasExtra.reasonPayload(times, this.overtime);
+        if (!payload) return;
         Sys_Core.Net.post({url: `${this.api}${url}`, payload, $btn: $form.find(':submit'), onDone: () => {
             this.modal('modal-motivo', false);
             this.reload();
@@ -338,7 +326,8 @@ const SrvAgenda = {
             $('#ag-tramos-total').text(rows.length).toggleClass('d-none', !rows.length);
             const $body = $('#ag-tramos').empty();
             rows.forEach(row => {
-                const reason = [row.abierto && 'Sigue abierto', row.excede_maximo && 'Rebasa el máximo de horas', row.cerrado_por_otro && 'Lo cerró otra persona'].filter(Boolean).join(' · ') || 'Por validar';
+                const reason = [row.es_extra && `Hora extra · ${row.estatus_extra}`, row.abierto && 'Sigue abierto',
+                    row.excede_maximo && 'Rebasa el máximo de horas', row.cerrado_por_otro && 'Lo cerró otra persona'].filter(Boolean).join(' · ') || 'Por validar';
                 const $row = $('<tr>');
                 [row.folio, row.actividad, row.tecnico, this.dateTime(row.inicio), row.abierto ? 'En curso' : this.dateTime(row.fin), row.horas, reason, row.observaciones ?? '—'].forEach(text => $row.append($('<td>', {text: text ?? '—'})));
                 $body.append($row.append($('<td>').append(this.segmentButtons(row))));
@@ -349,7 +338,9 @@ const SrvAgenda = {
         if (!this.can('SRV_AGENDA', 'u')) return '—';
         if (row.propio) return $('<span>', {class: 'srv-tenue', text: 'Es tu tramo: lo revisa otra persona.'});
         const button = (action, text, style) => $('<button>', {type: 'button', class: `btn btn-sm srv-btn ${style} me-1 mb-1`, text, 'data-tramo': action}).data('row', row);
-        return row.abierto ? button('close', 'Cerrar', 'srv-btn-peligro') : [button('approve', 'Aprobar', 'srv-btn-primario'), button('correct', 'Corregir', '')];
+        if (row.abierto) return button('close', 'Cerrar', 'srv-btn-peligro');
+        const correct = button('correct', 'Corregir', '');
+        return row.revision === 'por_revisar' ? [button('approve', 'Aprobar', 'srv-btn-primario'), correct] : correct;
     },
     segmentAction($button) {
         const row = $button.data('row');

@@ -320,3 +320,36 @@ Usar datos de prueba y ambos permisos de gerencia salvo en las pruebas de acceso
 | CR-12 | Comparar los mismos casos y filtros en MariaDB 12.3 y MySQL 8 | Coinciden filas, fechas, importes, marcas y contenido de Excel. |
 | CR-13 | Consultar OT con horas manuales sin tramos y comparar con su pestaña Costos | Mismo importe y marca Mano de obra manual. |
 | CR-14 | Consultar como propietario con OT propias en dos plantas y ajenas en la misma planta | Selector opcional solo con plantas propias. Filas, agrupaciones, totales y Excel excluyen OT ajenas. |
+
+### MVP8-03 — Horas extra
+
+Usar OT de prueba con tarifa congelada de $100.00 por hora y factor inicial `2.00`. Preparar un técnico, un coordinador de su planta, otro de distinta planta y gerencia. Emplear actividades independientes para evitar traslapes. Las horas se registran en hora de México.
+
+| Caso | Acción | Resultado esperado |
+|---|---|---|
+| HE-01 | Trabajar de 08:00 a 16:00, tocar «Pasar a hora extra», terminar a las 18:00 y aprobar en Costos | El cambio deja un solo tramo abierto. El dictamen aprueba 2 h con factor 2.00. Mano de obra $1,200.00, de los cuales $400.00 corresponden a extras |
+| HE-02 | Consultar la misma jornada antes de aprobar | 10 h a tarifa normal, $1,000.00. La actividad figura en pendientes de Costos y el tramo aparece en Agenda aunque no requiera revisión ordinaria |
+| HE-03 | Iniciar y reanudar con «Hora extra». Terminar y rechazar por actividad con comentario | Todos los pendientes quedan rechazados, a tarifa normal y con auditoría por tramo |
+| HE-04 | Desmarcar una hora extra por error en el resumen de Terminar | La marca vigente queda normal, sin pendiente. La marca original se conserva |
+| HE-05 | Trabajar de 08:00 a 16:30 y cambiar a extra hasta las 18:00. Mover el corte a 16:00 al terminar | 8 h normales y 2 h extra pendientes. Conserva 10 h. Un corte fuera del intervalo devuelve 422 y revierte el cierre |
+| HE-06 | Intentar aprobar desde otra planta | 403 sin cambios |
+| HE-07 | Intentar cerrar una OT liberada con extras pendientes | 409 y aviso en Costos. Tras resolverlas, repetir el cierre |
+| HE-08 | En Ejecución de la OT, pulsar Corregir en un tramo ajeno de 08:00–17:30, cambiar el fin a 18:00 e indicar extra desde 16:00. Repetir en Agenda con otro tramo por revisar | Ambas pantallas usan el mismo formulario. Al guardar desde Ejecución se recarga la OT. Quedan 8 h normales y 2 h extra aprobadas con origen coordinador y factor 2.00. El técnico ve el tramo bloqueado y un intento de modificarlo devuelve 422 |
+| HE-09 | Cambiar el factor a `3.00` y corregir solo el fin del tramo aprobado de HE-08 a 17:30 | Conserva factor 2.00 y recalcula 1.5 h extra por $300.00. Una nueva aprobación usa 3.00 |
+| HE-10 | Consultar `GET /service-orders/{id}` y Costos con un coordinador sin `SRV_TARIFAS r` | Ve horas y estados. El JSON omite `importe_horas_extra` y la pantalla muestra «incluye 2 h extra» sin importe. El agregado de mano de obra sigue D62 |
+| HE-11 | Cerrar la OT de HE-01 y consultar el indicador y su Excel con mano de obra | Costos, indicador y Detalle muestran $1,200.00. Detalle incluye 2 h y $400.00 como desglose. Resumen conserva los rubros |
+| HE-12 | Agregar en Ejecución un tramo extra de 16:00 a 18:00 a una actividad terminada a las 16:00. Repetir la captura | Se agrega una sola extra aprobada de 2 h. El traslape devuelve 422. Probar también la división de una captura con «Extra desde» |
+| HE-13 | Como coordinador, consultar una actividad propia e intentar aprobar, corregir o agregar sus horas extra por API | Ejecución oculta Corregir en tramos propios y Agregar tramo en actividades propias. La API devuelve 403 sin cambios |
+
+En HE-08 comprobar que Corregir solo aparece con `SRV_AGENDA u` en tramos de trabajo cerrados y ajenos. Probar también una pausa, una espera, un tramo abierto y una OT finalizada o cancelada. Si ningún tramo admite corrección, se conserva la nota de Agenda.
+
+En dos sesiones, intentar resolver simultáneamente los mismos pendientes y luego repetir con un cierre concurrente. Comprobar una sola resolución por tramo y que ninguna OT quede cerrada con extras pendientes. Repetir la prueba de índices y bloqueos en MySQL 8 y MariaDB 12.
+
+Pruebas autónomas desde la raíz del repositorio.
+
+```sh
+docker exec mrp-app php tests/servicios/test_bandeja.php
+docker exec mrp-app php tests/servicios/test_tarifas.php --solo-dobles
+docker exec mrp-app php tests/servicios/test_costo_real.php
+node tests/servicios/test_horas_extra.js
+```

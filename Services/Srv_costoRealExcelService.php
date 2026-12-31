@@ -9,7 +9,10 @@ class Srv_costoRealExcelService
 
     public function build(Generator $rows, array $rubros)
     {
-        return (new Srv_xlsxWriter())->build($this->sheets($rows, $rubros), count($rubros) + 1);
+        $amounts = count($rubros) + 1;
+        return (new Srv_xlsxWriter())->build($this->sheets($rows, $rubros), [
+            'Detalle' => $amounts + (in_array('mano_obra', $rubros, true) ? 2 : 0), 'Resumen' => $amounts,
+        ]);
     }
 
     /** El detalle se consume por lotes. El resumen conserva solo los acumulados por grupo. */
@@ -24,7 +27,12 @@ class Srv_costoRealExcelService
 
     private function detail(Generator $rows, array &$groups, array $amounts, array $labels): Generator
     {
-        yield array_merge(['Folio', 'VIN', 'Tipo de servicio', 'Modelo', 'Fecha', 'Estatus', 'Marcas'], $labels);
+        $headers = ['Folio', 'VIN', 'Tipo de servicio', 'Modelo', 'Fecha', 'Estatus', 'Marcas'];
+        if (in_array('mano_obra', $amounts, true)) {
+            $headers[] = 'Horas extra';
+            $headers[] = 'Importe horas extra';
+        }
+        yield array_merge($headers, $labels);
         foreach ($rows as $row) {
             $marks = [];
             if ($row['cancelada']) {
@@ -41,6 +49,10 @@ class Srv_costoRealExcelService
             }
             $values = [$row['folio'], $row['vin'], $row['tipo_servicio']['nombre'], $row['modelo'],
                 $row['fecha'], Srv_estatusEnum::from($row['estatus'])->label(), implode(', ', $marks)];
+            if (in_array('mano_obra', $amounts, true)) {
+                $values[] = $row['horas_extra'] ?? 0;
+                $values[] = $row['importe_horas_extra'] ?? '0.00';
+            }
             foreach ($amounts as $key) {
                 $values[] = $row[$key];
             }

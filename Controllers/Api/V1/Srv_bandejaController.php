@@ -18,7 +18,15 @@ class Srv_bandejaController
 
     public function start(int $id)
     {
-        return $this->respond(fn() => $this->bandeja()->start($id, $this->request['auth_user']));
+        return $this->respond(
+            fn(array $payload) => $this->bandeja()->start($id, $this->request['auth_user'], $payload),
+            fn() => new BandejaRequests\MarcaExtraRequest()
+        );
+    }
+
+    public function switchToOvertime(int $id)
+    {
+        return $this->respond(fn() => $this->bandeja()->switchToOvertime($id, $this->request['auth_user']));
     }
 
     public function pause(int $id)
@@ -41,7 +49,7 @@ class Srv_bandejaController
     {
         return $this->respond(
             fn(array $payload) => $this->bandeja()->resume($id, $payload, $this->request['auth_user']),
-            fn() => new BandejaRequests\AvanceRequest()
+            fn() => new BandejaRequests\MarcaExtraRequest()
         );
     }
 
@@ -49,7 +57,7 @@ class Srv_bandejaController
     {
         return $this->respond(
             fn(array $payload) => $this->bandeja()->finish($id, $payload, $this->request['auth_user']),
-            fn() => new BandejaRequests\AvanceRequest()
+            fn() => new BandejaRequests\AvanceRequest(true)
         );
     }
 

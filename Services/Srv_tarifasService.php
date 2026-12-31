@@ -4,6 +4,8 @@ class Srv_tarifasService
 {
     use Loggable;
 
+    public const FACTOR_ERROR = 'Indica un factor de 1.01 a 5.00 con dos decimales.';
+
     private Srv_tarifaModel $model;
     private Srv_permisosService $policy;
     private PDO $db;
@@ -16,7 +18,7 @@ class Srv_tarifasService
     }
 
     /** Redondea cantidades no negativas representadas como cadenas decimales. */
-    private static function halfUp(string $value, int $scale): string
+    public static function halfUp(string $value, int $scale): string
     {
         return bcadd($value, '0.' . str_repeat('0', $scale) . '5', $scale);
     }
@@ -29,6 +31,50 @@ class Srv_tarifasService
     public static function calculateActivityCost(string $hours, string $rate): string
     {
         return self::halfUp(bcmul($hours, $rate, 3), 2);
+    }
+
+    public static function validOvertimeFactor(mixed $factor): bool
+    {
+        return is_string($factor) && preg_match('/^[1-5]\.[0-9]{2}$/D', $factor)
+            && bccomp($factor, '1.00', 2) > 0 && bccomp($factor, '5.00', 2) <= 0;
+    }
+
+    public function overtimeFactor(array $user): ServiceResponse
+    {
+        return $this->run($user, 'r', __FUNCTION__, 0, fn() => ['factor' => $this->readOvertimeFactor()]);
+    }
+
+    public function updateOvertimeFactor(array $payload, array $user): ServiceResponse
+    {
+        return $this->run($user, 'u', __FUNCTION__, 0, function () use ($payload, $user) {
+            $factor = $payload['factor'] ?? null;
+            if (!self::validOvertimeFactor($factor)) {
+                throw new InvalidArgumentException(json_encode(['factor' => self::FACTOR_ERROR]));
+            }
+            $previous = $this->readOvertimeFactor(true);
+            if ($previous !== $factor) {
+                $this->persisted($this->model->updateOvertimeFactor($previous, $factor, (int)$user['id']));
+            }
+            return ['factor' => $factor];
+        }, true);
+    }
+
+    public function lockOvertimeFactor(): string
+    {
+        $factor = $this->readOvertimeFactor(true);
+        if (!self::validOvertimeFactor($factor)) {
+            throw new Exception('El factor de horas extra configurado no es válido.', 409);
+        }
+        return $factor;
+    }
+
+    private function readOvertimeFactor(bool $lock = false): string
+    {
+        $factor = $this->model->overtimeFactor($lock);
+        if ($factor === false) {
+            throw new Exception('Factor de horas extra no encontrado.', 404);
+        }
+        return $factor;
     }
 
     public function index(array $user): ServiceResponse

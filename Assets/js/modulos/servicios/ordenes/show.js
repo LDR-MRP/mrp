@@ -1,5 +1,6 @@
 const SrvOrdenShow = {
     api: `${Sys_Core.Config.baseUrl}/api/v1/service-orders`,
+    scheduleApi: `${Sys_Core.Config.baseUrl}/api/v1/service-schedule`,
     data: null,
     users: [],
     technicians: [],
@@ -49,7 +50,9 @@ const SrvOrdenShow = {
     // UI.alert admite un nodo DOM: todos los mensajes remotos se insertan como texto.
     installSafeResponses() {
         $.ajaxPrefilter((options) => {
-            if (options.url !== this.api && !options.url.startsWith(`${this.api}/`)) return;
+            const decision = options.url.startsWith(`${this.scheduleApi}/activities/`) && options.url.endsWith('/overtime/decision');
+            const correction = options.url.startsWith(`${this.scheduleApi}/segments/`) && options.url.endsWith('/correct');
+            if (!decision && !correction && options.url !== this.api && !options.url.startsWith(`${this.api}/`)) return;
             if (options.url.startsWith(`${this.api}/supplies?`) || options.url === `${this.api}/${this.id}/consumption`
                 || options.url.startsWith(`${this.api}/${this.id}/providers?`)) return;
             const success = options.success;
@@ -64,6 +67,9 @@ const SrvOrdenShow = {
                 if (xhr.status === 401) {
                     Sys_Core.Net.handleError({status: 401, responseJSON: {message: 'La sesión ha expirado.'}});
                     return;
+                }
+                if (xhr.status === 409 && options.url === `${this.api}/${this.id}/close`) {
+                    bootstrap.Modal.getInstance(document.getElementById('modal-comentario'))?.hide();
                 }
                 this.showError(xhr);
                 if (xhr.status === 409 && options.type.toUpperCase() !== 'GET') this.load();
@@ -81,7 +87,9 @@ const SrvOrdenShow = {
             }
         };
         addErrors(res.errors, '');
-        const title = xhr.status === 409 ? 'Conflicto de proceso' : xhr.status === 422 ? 'Datos inválidos' : 'Error de solicitud';
+        const pending = xhr.status === 409 && String(res.message).includes('horas extra pendientes');
+        const title = pending ? 'Resuelve las horas extra en Costos' : xhr.status === 409 ? 'Conflicto de proceso'
+            : xhr.status === 422 ? 'Datos inválidos' : 'Error de solicitud';
         Sys_Core.UI.alert(title, $body[0], 'warning');
     },
     can(action) {
@@ -150,14 +158,22 @@ const SrvOrdenShow = {
         });
         $('#form-alcance').on('input', 'input[type=number]', () => this.scopeTotals());
         $('#form-adicional').on('input change', 'input[type=number]', () => this.extraTotals());
+        $('#form-motivo').on('submit', e => {
+            e.preventDefault();
+            this.saveCorrection($(e.currentTarget));
+        });
         $('#form-captura-tiempos').on('submit', e => {
             e.preventDefault();
             const $form = $(e.currentTarget);
             const values = this.values($form);
+            const extra = this.captureExtra ? SrvHorasExtra.payload(this.captureExtra) : {};
+            if ($form.data('append') && !extra.es_extra && !extra.extra_desde) {
+                return Sys_Core.UI.notify('Marca el tramo como extra o indica desde qué hora cuenta como extra.', 'warning');
+            }
             this.save('execution', {actividades: [{
                 idactividad: $form.data('idactividad'), captura_manual: true,
                 fecha_inicio: values.fecha_inicio, fecha_fin: values.fecha_fin,
-                motivo_captura: values.motivo_captura
+                motivo_captura: values.motivo_captura, ...extra
             }], materiales: []}, $form.find(':submit'), 'PUT');
         });
         $('#form-ejecucion').on('submit', e => {
@@ -583,6 +599,35 @@ const SrvOrdenShow = {
     },
     canWrite() {
         return Sys_Core.Auth.hasPermissions(MODS.SRV_ORDENES, 'w');
+    },
+    canCaptureExtra() {
+        return Sys_Core.Auth.hasPermissions(MODS.SRV_AGENDA, 'u')
+            && ['autorizada', 'en_proceso', 'en_calidad', 'liberada'].includes(this.data.estatus);
+    },
+    canCorrect(segment) {
+        return !!this.data && Sys_Core.Auth.hasPermissions(MODS.SRV_AGENDA, 'u')
+            && !['finalizada', 'cancelada'].includes(this.data.estatus)
+            && segment.tipo === 'trabajo' && !!segment.fin && segment.propio === false;
+    },
+    openCorrection(activity, segment) {
+        if (!this.canCorrect(segment)) return;
+        const text = `${this.data.folio} · ${activity.descripcion} · ${segment.tecnico ?? 'Sin técnico'}. `
+            + `Marca original: ${this.dateTime(segment.inicio_original)} a ${this.dateTime(segment.fin_original)}.`;
+        this.correction = {segment, fields: SrvHorasExtra.openReason({title: 'Corregir tramo', text, times: segment})};
+        this.modal('modal-motivo');
+    },
+    saveCorrection($form) {
+        if (!this.correction || !this.canCorrect(this.correction.segment)) return;
+        const {segment, fields} = this.correction;
+        const payload = SrvHorasExtra.reasonPayload(segment, fields);
+        if (!payload) return;
+        Sys_Core.Net.post({url: `${this.scheduleApi}/segments/${segment.idtramo}/correct`, payload,
+            $btn: $form.find(':submit'), onDone: () => {
+                bootstrap.Modal.getInstance(document.getElementById('modal-motivo'))?.hide();
+                this.correction = null;
+                this.load();
+                this.loadReview();
+            }});
     },
     external(activity) {
         return activity.tipo_ejecutor === 'proveedor';
@@ -1255,17 +1300,28 @@ const SrvOrdenShow = {
         const cycle = 1 + (this.data.historial || []).filter(entry => entry.accion === 'rechazar_calidad').length;
         const segments = activity.tramos || [];
         const previousCycle = cycle > 1 && (activity.captura_tiempos_pendiente === true || (segments.length && !segments.some(segment => Number(segment.ciclo) === cycle)));
-        if (!eligible || !this.canWrite() || !['autorizada', 'en_proceso'].includes(this.data.estatus)
-            || (activity.fecha_fin && !previousCycle) || activity.captura_tiempos_pendiente === false || segments.some(segment => !segment.fin)) return;
-        $row.append($('<button>', {type: 'button', class: buttonClass}).text('Capturar tiempos').on('click', () => {
+        const extra = !this.external(activity) && !activity.propio && this.canCaptureExtra();
+        if (extra && !activity.tecnicoid) return;
+        const append = extra && segments.some(segment => Number(segment.ciclo) === cycle);
+        const capture = this.canWrite() && ['autorizada', 'en_proceso'].includes(this.data.estatus);
+        if (!eligible || (!extra && !capture) || segments.some(segment => !segment.fin)
+            || (!append && ((activity.fecha_fin && !previousCycle) || activity.captura_tiempos_pendiente === false))) return;
+        const title = append ? 'Agregar tramo' : 'Capturar tiempos';
+        $row.append($('<button>', {type: 'button', class: buttonClass}).text(title).on('click', () => {
             const $form = $('#form-captura-tiempos');
             $form[0].reset();
-            $form.data('idactividad', activity.idactividad);
+            $form.data({idactividad: activity.idactividad, append: append || !capture});
+            $('#titulo-captura-tiempos').text(title);
+            const $extra = $('#captura-extra').empty().toggleClass('d-none', !extra);
+            this.captureExtra = extra ? SrvHorasExtra.fields($extra) : null;
+            $form.find(':submit').attr('data-permiso', extra ? 'SRV_AGENDA|u' : 'SRV_ORDENES|w').removeData('permiso');
+            Sys_Core.Auth.applyUIPermissions();
             $('#captura-actividad').text(activity.descripcion);
             const required = !this.external(activity);
             $('#captura-motivo').prop('required', required);
             $('#captura-motivo-label').text(required ? 'Motivo *' : 'Motivo (opcional)');
-            if (!previousCycle && activity.fecha_inicio) $form.find('[name=fecha_inicio]').val(activity.fecha_inicio.replace(' ', 'T'));
+            const start = append ? activity.fecha_fin : previousCycle ? null : activity.fecha_inicio;
+            if (start) $form.find('[name=fecha_inicio]').val(start.replace(' ', 'T'));
             this.modal('modal-captura-tiempos');
         }));
     },
@@ -1347,23 +1403,35 @@ const SrvOrdenShow = {
         const reviews = {por_revisar: 'Por validar', revisado: 'Revisado', corregido: 'Corregido'};
         const showReview = segments.some(item => reviews[item.revision]);
         const showNotes = segments.some(item => String(item.observaciones || '').trim());
+        const showCorrection = segments.some(item => this.canCorrect(item));
         const $body = $('<tbody>');
         segments.forEach(item => {
             const reason = [item.motivo, item.motivo_detalle].filter(Boolean).join(': ');
             const $line = $('<tr>');
-            const values = [item.ciclo, `${types[item.tipo] ?? item.tipo}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.tipo === 'trabajo' ? (item.horas ?? '—') : 'No suma'];
+            const type = item.es_extra ? `Hora extra · ${item.estatus_extra}` : types[item.tipo] ?? item.tipo;
+            const values = [item.ciclo, `${type}${reason ? ` (${reason})` : ''}`, item.tecnico ?? '—', this.dateTime(item.inicio), item.fin ? this.dateTime(item.fin) : 'En curso', item.tipo === 'trabajo' ? (item.horas ?? '—') : 'No suma'];
             if (showReview) values.push(reviews[item.revision] ?? '—');
             if (showNotes) values.push(item.observaciones || '—');
             values.forEach(text => $line.append($('<td>').text(text)));
             $line.children().eq(1).addClass(item.tipo === 'trabajo' ? 'srv-tramo-trabajo' : item.tipo === 'en_proceso' ? 'srv-tramo-curso' : '');
+            if (showCorrection) {
+                const $cell = $('<td>');
+                if (this.canCorrect(item)) {
+                    $cell.append($('<button>', {type: 'button', class: 'btn btn-sm srv-btn', text: 'Corregir'})
+                        .on('click', () => this.openCorrection(activity, item)));
+                }
+                $line.append($cell);
+            }
             $body.append($line);
         });
         const columns = ['Ciclo', 'Tipo', 'Técnico', 'Inicio', 'Fin', 'Horas'];
         if (showReview) columns.push('Revisión');
         if (showNotes) columns.push('Observaciones');
+        if (showCorrection) columns.push('Acciones');
         const $head = $('<tr>').append(columns.map(text => $('<th>').text(text)));
+        const note = showCorrection ? 'Para cambiarlos, usa Corregir en cada tramo.' : 'Para cambiarlos, corrige el tramo en la agenda.';
         $row.append($('<div>', {class: 'table-responsive srv-tabla-marco mt-3'}).append($('<table>', {class: 'table table-sm srv-tabla srv-tramos-tabla'}).append($('<thead>').append($head), $body)),
-            $('<p>', {class: 'form-text mt-1 mb-0', text: 'Tiempos medidos en el taller. Para cambiarlos, corrige el tramo en la agenda.'}));
+            $('<p>', {class: 'form-text mt-1 mb-0', text: `Tiempos medidos en el taller. ${note}`}));
     },
     /** De Iniciar a Terminar, con pausas y esperas; cada ciclo se suma por separado. */
     elapsed(segments) {
@@ -1423,12 +1491,46 @@ const SrvOrdenShow = {
             const planned = estimated?.[key];
             const real = this.data.costos?.real?.[key];
             const nodes = () => [this.moneyNode(planned), document.createTextNode(' / '), this.moneyNode(real)];
-            $body.append($('<tr>').append($('<th>', {scope: 'row', text: label}), $('<td>').append(this.moneyNode(planned)), $('<td>').append(this.moneyNode(real))));
+            const $real = $('<td>').append(this.moneyNode(real));
+            const costs = this.data.costos?.real;
+            if (key === 'mano_obra' && costs?.horas_extra > 0) {
+                const amount = costs.importe_horas_extra == null ? '' : ` (${this.money(costs.importe_horas_extra)})`;
+                $real.append($('<div>', {class: 'srv-tenue small'}).text(`incluye ${costs.horas_extra} h extra${amount}`));
+            }
+            $body.append($('<tr>').append($('<th>', {scope: 'row', text: label}), $('<td>').append(this.moneyNode(planned)), $real));
             [$summary, $kpi].forEach($table => $table.append($('<tr>', {class: key === 'total' ? 'srv-total' : ''}).append(
                 $('<th>', {scope: 'row', class: 'fw-normal', text: label}), $('<td>').append(nodes()))));
         });
         $('#ot-estimado').attr('title', this.data.total_estimado == null ? 'Restringido' : null);
         $('#ot-real').attr('title', this.data.costos?.real?.total == null ? 'Restringido' : null);
+        this.renderPendingOvertime();
+    },
+    renderPendingOvertime() {
+        const pending = this.data.horas_extra_pendientes || [];
+        const $block = $('#ot-extra-pendientes').empty().toggleClass('d-none', !pending.length);
+        if (!pending.length) return;
+        $block.append($('<h6>').text('Horas extra pendientes'));
+        pending.forEach(item => {
+            const $row = $('<div>', {class: 'srv-item mb-2'}).append(
+                $('<p>', {class: 'fw-semibold mb-1'}).text(`${item.actividad} · ${item.horas} h · ${item.tramos} ${item.tramos === 1 ? 'tramo' : 'tramos'}`));
+            if (item.puede_dictaminar === true) {
+                const $comment = $('<input>', {type: 'text', maxlength: 500, class: 'form-control mb-2',
+                    placeholder: 'Comentario (opcional)', 'aria-label': 'Comentario opcional'});
+                const $actions = $('<div>', {class: 'd-flex gap-2 flex-wrap'});
+                for (const [decision, label, style] of [['aprobar', 'Aprobar', 'srv-btn-primario'], ['rechazar', 'Rechazar', 'srv-btn-peligro']]) {
+                    const $button = $('<button>', {type: 'button', class: `btn srv-btn ${style}`, text: label});
+                    $button.on('click', () => {
+                        const comentario = $comment.val().trim();
+                        const payload = comentario ? {decision, comentario} : {decision};
+                        Sys_Core.Net.post({url: `${this.scheduleApi}/activities/${item.idactividad}/overtime/decision`,
+                            payload, $btn: $button, onDone: () => this.load()});
+                    });
+                    $actions.append($button);
+                }
+                $row.append($comment, $actions);
+            }
+            $block.append($row);
+        });
     },
     evidenceLink(ev, item = true, group = [ev]) {
         const label = `${ev.nombre_original ?? 'Abrir evidencia'}${item && ev.reactivo_clave ? ` (${this.itemLabel(ev.reactivo_clave, ev.etapa)})` : ''}`;
@@ -1493,7 +1595,8 @@ const SrvOrdenShow = {
         $('#form-inspeccion').toggleClass('d-none', initialRegistered);
         $('#inspeccion-ayuda, #inspeccion-progreso').toggleClass('d-none', initialRegistered);
         const documentOnly = this.data.estatus === 'adicional_por_autorizar' && this.canWrite();
-        $('#form-ejecucion > fieldset').prop('disabled', !(execution || authorizedCapture || invoice || documentOnly));
+        const correction = this.data.actividades?.some(activity => activity.tramos?.some(item => this.canCorrect(item)));
+        $('#form-ejecucion > fieldset').prop('disabled', !(execution || authorizedCapture || invoice || documentOnly || this.canCaptureExtra() || correction));
         this.updateExecutionSave(invoice);
         $('#form-evidencias > fieldset').prop('disabled', !evidence);
         $('#subir-evidencias').toggleClass('d-none', !evidence);

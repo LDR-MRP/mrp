@@ -114,6 +114,14 @@ class Srv_agendaController
         );
     }
 
+    public function decideOvertime(int $id)
+    {
+        return $this->respond(
+            fn(array $payload) => $this->tramos()->decideOvertime($id, $payload, $this->request['auth_user']),
+            fn() => new AgendaRequests\DecisionExtraRequest()
+        );
+    }
+
     public function correctSegment(int $id)
     {
         return $this->respond(

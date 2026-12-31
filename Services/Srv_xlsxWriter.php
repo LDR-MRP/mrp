@@ -9,8 +9,8 @@ class Srv_xlsxWriter
     private const TYPES = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
     private const RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
-    /** Las últimas columnas de cada hoja son importes. Devuelve un recurso listo para descargar. */
-    public function build(iterable $sheets, int $amountColumns)
+    /** Las últimas columnas de cada hoja son decimales. Devuelve un recurso listo para descargar. */
+    public function build(iterable $sheets, int|array $amountColumns)
     {
         $archive = tmpfile();
         if (!$archive) {
@@ -31,7 +31,7 @@ class Srv_xlsxWriter
                     throw new RuntimeException('No se pudo crear la hoja temporal.');
                 }
                 $files[] = $file;
-                $this->writeSheet($file, $rows, $amountColumns);
+                $this->writeSheet($file, $rows, is_array($amountColumns) ? $amountColumns[$name] : $amountColumns);
                 $entry = 'xl/worksheets/sheet' . count($names) . '.xml';
                 if (!fflush($file) || !$zip->addFile(stream_get_meta_data($file)['uri'], $entry)) {
                     throw new RuntimeException('No se pudo agregar la hoja al XLSX.');

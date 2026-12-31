@@ -731,3 +731,17 @@ Se documentaron las tres rutas, los 14 casos de aceptación y la habilitación d
 
 ## 2026-12-30 · Habilitación y numeración de MVP8
 Se retiró el paso manual de Composer tras verificar el autoload por ruta en la demo. Horas extra corresponde a MVP8-03 y notificaciones a MVP8-04. El guion usa identificadores CR para distinguir los casos de costo real de las actividades del MVP.
+
+## 2026-12-31 · MVP8-03, horas extra
+
+Se incorporaron `srv_012`, el factor configurable y las operaciones de Bandeja, Agenda, Ejecución y Costos. El coordinador puede corregir o agregar trabajo cerrado con una marca o un corte. Se conserva el factor aprobado al corregir el horario. El cierre se bloquea con pendientes. El Excel muestra el importe completo de las extras en Detalle.
+
+Se agregó `origen_extra` a la respuesta de Bandeja para bloquear los tramos definidos por el coordinador. Se actualizaron D89, el contrato, el guion HE-01 a HE-13 y la habilitación. Las cuatro rutas se prepararon en un diff independiente.
+
+Pasaron 13 suites PHP sin BD con 3,337 comprobaciones y casos y seis suites JS sin HTTP con 272 comprobaciones. Cristian informó que `srv_012` está aplicada en local. Quedan pendientes la prueba en navegador, la concurrencia y la verificación de migración y reversa en ambos motores.
+
+## 2026-12-31 · MVP8-03, corrección desde Ejecución
+
+La OT y Agenda comparten el formulario de corrección. El detalle identifica actividades y tramos propios para limitar las acciones. Agenda incluye las extras pendientes. Se verificaron los tres mensajes de autorización en dictamen, corrección y captura.
+
+Pasaron 13 suites PHP sin BD con 3,341 comprobaciones y casos y seis suites JS sin HTTP con 286 comprobaciones. Queda pendiente la prueba en navegador.

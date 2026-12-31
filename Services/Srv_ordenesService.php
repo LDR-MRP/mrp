@@ -304,11 +304,22 @@ class Srv_ordenesService
     public function saveExecution(int $idorden, array $payload, array $user): ServiceResponse
     {
         return $this->run(function () use ($idorden, $payload, $user): array {
-            $order = $this->editable($idorden, $user, [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO, Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA]);
+            $rows = $payload['actividades'] ?? null;
+            if (!is_array($rows) || !is_array($payload['materiales'] ?? null)) {
+                $this->invalid(['ejecucion' => 'Se requieren actividades y materiales como arreglos.']);
+            }
+            $overtime = array_filter($rows, static fn($row): bool => is_array($row)
+                && (array_key_exists('es_extra', $row) || array_key_exists('extra_desde', $row)));
+            $order = $this->order($idorden, $user, true, (bool)$overtime);
+            if (!in_array(Srv_estatusEnum::from($order['estatus']), [Srv_estatusEnum::AUTORIZADA, Srv_estatusEnum::EN_PROCESO,
+                Srv_estatusEnum::EN_CALIDAD, Srv_estatusEnum::LIBERADA], true)) {
+                throw new Exception('La acción no está permitida en el estatus actual.', 409);
+            }
             $starting = $order['estatus'] === Srv_estatusEnum::AUTORIZADA->value;
             $invoiceOnly = !$starting && $order['estatus'] !== Srv_estatusEnum::EN_PROCESO->value;
-            if (!is_array($payload['actividades'] ?? null) || !is_array($payload['materiales'] ?? null)) {
-                $this->invalid(['ejecucion' => 'Se requieren actividades y materiales como arreglos.']);
+            // O6 usa Agenda u. Una solicitud mixta conserva el permiso de escritura de Ejecución.
+            if ($payload['materiales'] || !$overtime || count($overtime) !== count($rows)) {
+                $this->permission($user, 'w');
             }
             if ($invoiceOnly && $payload['materiales']) {
                 throw new Exception('En Calidad o Liberada solo se permite capturar la factura de proveedor.', 409);
@@ -323,7 +334,7 @@ class Srv_ordenesService
             $materials = array_column($this->materials($idorden), null, 'idmaterial');
             $measured = $this->tramos()->measuredActivities($idorden);
             $uid = (int)$user['id'];
-            foreach ($payload['actividades'] as $activity) {
+            foreach ($rows as $index => $activity) {
                 if (!is_array($activity)) {
                     $this->invalid(['actividades' => 'Cada actividad debe ser un objeto.']);
                 }
@@ -332,15 +343,22 @@ class Srv_ordenesService
                     $this->invalid(['idactividad' => 'La actividad no pertenece al alcance autorizado de la OT.']);
                 }
                 $external = ($activities[$id]['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
+                if (isset($overtime[$index]) && !isset($activity['captura_manual']) && !isset($activity['motivo_captura'])) {
+                    $this->invalid(['captura_manual' => 'Usa la captura manual para registrar horas extra.']);
+                }
                 foreach (['captura_manual', 'iniciar_proveedor'] as $action) {
                     if (array_key_exists($action, $activity) && $activity[$action] !== true) {
                         $this->invalid([$action => 'Debe ser verdadero.']);
                     }
                 }
                 if (array_key_exists('captura_manual', $activity) || array_key_exists('motivo_captura', $activity)) {
-                    if ($invoiceOnly) throw new Exception('La captura manual requiere una OT autorizada o en proceso.', 409);
+                    if ($invoiceOnly && !isset($overtime[$index])) {
+                        throw new Exception('La captura manual requiere una OT autorizada o en proceso.', 409);
+                    }
                     $this->captureManual($order, $activities[$id], $activity, $user);
-                    $order['estatus'] = Srv_estatusEnum::EN_PROCESO->value;
+                    if ($starting) {
+                        $order['estatus'] = Srv_estatusEnum::EN_PROCESO->value;
+                    }
                     $starting = false;
                     $activities[$id] = $this->alcanceModel->getActivity($idorden, $id);
                     continue;
@@ -382,9 +400,12 @@ class Srv_ordenesService
                 }
                 if (in_array($id, $measured, true)) {
                     $values = $this->withoutMeasured($values, $activities[$id]);
+                    if (isset($activities[$id]['tarifa_hora'])) {
+                        unset($values['costo_real']);
+                    }
                 }
                 $merged = array_replace($activities[$id], $values);
-                if (isset($merged['tarifa_hora'])) {
+                if (isset($merged['tarifa_hora']) && !in_array($id, $measured, true)) {
                     $values['costo_real'] = isset($merged['horas_reales'])
                         ? Srv_tarifasService::calculateActivityCost(
                             number_format((float)$merged['horas_reales'], 2, '.', ''), (string)$merged['tarifa_hora'])
@@ -444,6 +465,13 @@ class Srv_ordenesService
         $end = $payload['fecha_fin'] ?? null;
         $reason = $payload['motivo_captura'] ?? '';
         $external = ($activity['tipo_ejecutor'] ?? 'tecnico') === 'proveedor';
+        $options = array_intersect_key($payload, ['es_extra' => true, 'extra_desde' => true]);
+        if ($options) {
+            if ($external) {
+                $this->invalid(['es_extra' => 'Solo un tramo de trabajo de técnico puede ser extra.']);
+            }
+            Srv_tiemposService::checkCoordinator($this->policy, $user, $order, (int)$activity['tecnicoid']);
+        }
         $this->dateValue($start, 'Y-m-d H:i:s', 'fecha_inicio');
         $this->dateValue($end, 'Y-m-d H:i:s', 'fecha_fin');
         $now = ($this->reloj ??= new Srv_relojService())->now();
@@ -482,7 +510,8 @@ class Srv_ordenesService
         $current = $external ? 0 : (int)$this->tramos()->totals($id, $cycle)['tramos'];
         $previousCycle = $cycle > 1 && ($current < (int)$totals['tramos']
             || ($rejected !== null && !empty($activity['fecha_fin']) && $activity['fecha_fin'] <= $local($rejected)));
-        if ((int)$totals['abiertos'] > 0 || (!empty($activity['fecha_fin']) && (!$previousCycle || $current > 0))) {
+        $append = $options && $current > 0;
+        if ((int)$totals['abiertos'] > 0 || (!$append && !empty($activity['fecha_fin']) && (!$previousCycle || $current > 0))) {
             throw new Exception('La actividad tiene un tramo abierto o ya está terminada.', 409);
         }
         if ($order['estatus'] === Srv_estatusEnum::AUTORIZADA->value) {
@@ -515,8 +544,8 @@ class Srv_ordenesService
                 $this->persisted($this->alcanceModel->updateActivity($orderId, $id, $rate + ['tarifa_asignada_at' => $now], $uid));
             }
             try {
-                (new Srv_tiemposService($this->tramos(), $this->alcanceModel))->captureClosed(
-                    $orderId, $id, $cycle, $tech, $start, $end, $reason, $now, $uid);
+                (new Srv_tiemposService($this->tramos(), $this->alcanceModel, $this->tarifas))->captureClosed(
+                    $orderId, $id, $cycle, $tech, $start, $end, $reason, $now, $uid, $options);
             } catch (PDOException $e) {
                 if (!in_array((int)($e->errorInfo[1] ?? 0), [1205, 1213], true)) throw $e;
                 throw new Exception('Otro registro de tiempo está en curso. Vuelve a intentar.', 409, $e);
@@ -652,9 +681,27 @@ class Srv_ordenesService
             }
             $item['campos'] = $values[(int)$activity['idactividad']] ?? [];
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
+            $item['propio'] = (int)$item['tecnicoid'] === (int)$user['id'];
             $data['actividades'][] = $item;
         }
-        $data['actividades'] = $this->withWorkshop($id, $data['actividades']);
+        $approved = [];
+        $data['actividades'] = $this->withWorkshop($id, $data['actividades'], $approved, (int)$user['id']);
+        $data['horas_extra_pendientes'] = [];
+        $canDecide = defined('SRV_AGENDA') && $this->policy->can($user, 'u', SRV_AGENDA)
+            && (int)($user['plantaid'] ?? 0) > 0 && (int)$user['plantaid'] === (int)$order['plantaid']
+            && !in_array($order['estatus'], [Srv_estatusEnum::FINALIZADA->value, Srv_estatusEnum::CANCELADA->value], true);
+        foreach ($data['actividades'] as $item) {
+            $pending = array_filter($item['tramos'] ?? [], static fn(array $t): bool => $t['es_extra'] && $t['estatus_extra'] === 'pendiente');
+            if (!$pending) {
+                continue;
+            }
+            $allowed = $canDecide && !$item['propio'];
+            foreach ($pending as $segment) {
+                $allowed = $allowed && $segment['fin'] !== null && !$segment['propio'];
+            }
+            $data['horas_extra_pendientes'][] = ['idactividad' => $item['idactividad'], 'actividad' => $item['descripcion'],
+                'horas' => round(array_sum(array_column($pending, 'horas')), 2), 'tramos' => count($pending), 'puede_dictaminar' => $allowed];
+        }
         // Las respuestas anteriores no guardaron etiqueta: se resuelve con el checklist de la OT
         // (los 9 puntos fijos en las OT de versión 1).
         $labels = [
@@ -695,6 +742,9 @@ class Srv_ordenesService
         }
         unset($item);
         $data['costos'] = $this->visibleCosts($costs, $canReadCosts);
+        if ($approved || $data['horas_extra_pendientes']) {
+            $data['costos']['real'] += Srv_tiemposService::overtimeSummary($approved, $canReadRates);
+        }
         return $data;
     }
 
@@ -702,7 +752,7 @@ class Srv_ordenesService
      * Agrega programación y tramos a cada actividad. Son informativos: si no se pueden leer, la OT
      * se devuelve sin esa sección.
      */
-    private function withWorkshop(int $id, array $activities): array
+    private function withWorkshop(int $id, array $activities, array &$approved, int $userId): array
     {
         $sections = [
             'programacion' => function () use ($id): array {
@@ -711,15 +761,24 @@ class Srv_ordenesService
                     $this->fields($row, 'idprogramacion ciclo tecnicoid tecnico idlugar lugar inicio fin'),
                     ['idprogramacion', 'ciclo', 'tecnicoid', 'idlugar']), $rows);
             },
-            'tramos' => function () use ($id): array {
+            'tramos' => function () use ($id, $activities, &$approved, $userId): array {
                 $grouped = [];
+                $rates = array_column($activities, 'tarifa_hora', 'idactividad');
                 foreach ($this->tramos()->byOrder($id) as $row) {
+                    $seconds = $row['fin'] === null ? null : Srv_tiemposService::seconds($row['inicio_vigente'], $row['fin_vigente']);
+                    $extra = $row['tipo'] === 'trabajo' && !empty($row['es_extra_vigente']);
+                    if ($extra && $seconds !== null && $row['estatus_extra'] === 'aprobada' && isset($row['factor_extra'])) {
+                        $approved[] = ['idactividad' => $row['idactividad'], 'tarifa_hora' => $rates[$row['idactividad']] ?? null,
+                            'segundos' => $seconds, 'factor_extra' => $row['factor_extra']];
+                    }
                     $grouped[(int)$row['idactividad']][] = $this->numbers($this->fields($row,
                         'idtramo ciclo tipo motivo motivo_detalle tecnicoid tecnico revision observaciones'), ['idtramo', 'ciclo', 'tecnicoid'])
                         + ['inicio' => $row['inicio_vigente'], 'fin' => $row['fin_vigente'],
+                            'propio' => (int)$row['tecnicoid'] === $userId,
                             'inicio_original' => $row['inicio'], 'fin_original' => $row['fin'],
-                            'horas' => $row['fin'] === null ? null
-                                : round(Srv_tiemposService::seconds($row['inicio_vigente'], $row['fin_vigente']) / 3600, 2)];
+                            'es_extra' => $extra, 'estatus_extra' => $extra ? ($row['estatus_extra'] ?? null) : null,
+                            'origen_extra' => $extra ? ($row['origen_extra'] ?? null) : null,
+                            'horas' => $seconds === null ? null : round($seconds / 3600, 2)];
                 }
                 return $grouped;
             },
@@ -759,9 +818,13 @@ class Srv_ordenesService
         return $this->tramoModel ??= new Srv_tramoModel();
     }
 
-    private function order(int $id, array $user, bool $lock = false): array
+    private function order(int $id, array $user, bool $lock = false, bool $overtime = false): array
     {
         $order = $lock ? $this->ordenModel->getForUpdate($id) : $this->ordenModel->get($id);
+        if ($order && $overtime) {
+            Srv_tiemposService::checkCoordinatorAccess($this->policy, $user, $order);
+            return $order;
+        }
         if (!$order || !$this->policy->canView($user, $order)) {
             throw new Exception('Orden no encontrada.', 404);
         }

@@ -5,6 +5,7 @@ class Srv_tarifaModel extends Mysql
     use Auditable;
 
     private string $auditTable = 'srv_cat_tarifas_tecnico';
+    private const OVERTIME_FACTOR = 'SRV_HE_FACTOR';
 
     public function getTableName(): string { return $this->auditTable; }
 
@@ -83,6 +84,27 @@ class Srv_tarifaModel extends Mysql
     {
         return $this->update('UPDATE srv_cat_periodos_salario SET horas = ?, updated_by = ?, updated_at = NOW() WHERE idperiodo = ?',
             [$hours, $actor, $period]);
+    }
+
+    public function overtimeFactor(bool $lock = false): string|false
+    {
+        $row = $this->select('SELECT valor FROM srv_cat_parametros WHERE clave = ? LIMIT 1'
+            . ($lock ? ' FOR UPDATE' : ''), [self::OVERTIME_FACTOR]);
+        return $row['valor'] ?? false;
+    }
+
+    public function updateOvertimeFactor(string $previous, string $factor, int $actor): bool
+    {
+        $saved = $this->update('UPDATE srv_cat_parametros SET valor = ?, updated_by = ?, updated_at = NOW() WHERE clave = ?',
+            [$factor, $actor, self::OVERTIME_FACTOR]);
+        $previousTable = $this->auditTable;
+        $this->auditTable = 'srv_cat_parametros';
+        try {
+            return $saved && $this->logAudit(0, AuditAction::UPDATED,
+                self::OVERTIME_FACTOR . ": {$previous} a {$factor}", $actor);
+        } finally {
+            $this->auditTable = $previousTable;
+        }
     }
 
     public function audit(int $id, AuditAction $action, int $actor, bool $period = false): bool

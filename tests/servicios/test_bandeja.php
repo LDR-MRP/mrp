@@ -91,6 +91,12 @@ foreach (['Srv_tarifasService', 'Srv_relojService', 'Srv_tallerService', 'Srv_co
 }
 require_once $project . '/Requests/Srv_ordenes/BaseOrdenRequest.php';
 require_once $project . '/Requests/Srv_bandeja/AvanceRequest.php';
+require_once $project . '/Requests/Srv_bandeja/MarcaExtraRequest.php';
+require_once $project . '/Requests/Srv_ordenes/StoreExecutionRequest.php';
+require_once $project . '/Requests/Srv_catalogos/BaseCatalogoRequest.php';
+require_once $project . '/Requests/Srv_agenda/BaseAgendaRequest.php';
+require_once $project . '/Requests/Srv_agenda/CorreccionRequest.php';
+require_once $project . '/Requests/Srv_agenda/DecisionExtraRequest.php';
 require_once $project . '/Requests/Srv_bandeja/EsperaRequest.php';
 require_once $project . '/Controllers/Api/V1/Srv_bandejaController.php';
 
@@ -120,7 +126,15 @@ trait EnMemoria
 }
 class RateFake extends Srv_tarifasService
 {
+    public int $factorReads = 0;
+
     public function __construct(private PDO $pdo) {}
+    public function lockOvertimeFactor(): string
+    {
+        if (!$this->pdo->inTransaction()) { throw new LogicException('Factor fuera de transacción.'); }
+        ++$this->factorReads;
+        return $this->pdo->t['factor'] ?? '2.00';
+    }
     public function lockActiveRate(int $technician): array
     {
         if (!$this->pdo->inTransaction()) { throw new LogicException('Tarifa fuera de transacción.'); }
@@ -196,6 +210,7 @@ class TramoFake extends Srv_tramoModel
             foreach ($this->pdo->t['correcciones'] as $row) { if ($row['idtramo'] === $id) { $c = $row; } }
             $o = $this->pdo->t['ordenes'][$t['idorden']];
             $row = $t + ['inicio_vigente' => $c['inicio_nuevo'] ?? $t['inicio'], 'fin_vigente' => $c['fin_nuevo'] ?? $t['fin'], 'tecnico' => 'T',
+                'es_extra_vigente' => $c['es_extra_nuevo'] ?? $t['es_extra'] ?? 0,
                 'actividad' => $this->pdo->t['actividades'][$t['idactividad']]['descripcion'], 'folio' => $o['folio'], 'estatus' => $o['estatus'],
                 'plantaid' => $o['plantaid'], 'usuarioid' => 1];
             if ($filter($row)) { $rows[] = $row; }
@@ -204,6 +219,35 @@ class TramoFake extends Srv_tramoModel
     }
     public function find(int $id): array|false { return $this->rows(fn(array $t): bool => $t['idtramo'] === $id)[0] ?? false; }
     public function byOrder(int $orderId): array { return $this->rows(fn(array $t): bool => $t['idorden'] === $orderId); }
+    public function activityOrder(int $activityId): array|false
+    {
+        return $this->pdo->t['actividades'][$activityId] ?? false;
+    }
+    public function pendingOvertime(int $activityId): array
+    {
+        $this->requireTransaction();
+        return $this->rows(fn($row) => $row['idactividad'] === $activityId && $row['es_extra_vigente']
+            && ($row['estatus_extra'] ?? null) === 'pendiente');
+    }
+    public function hasPendingOvertime(int $orderId): bool
+    {
+        $this->requireTransaction();
+        return (bool)$this->rows(fn($row) => $row['idorden'] === $orderId && $row['es_extra_vigente']
+            && ($row['estatus_extra'] ?? null) === 'pendiente');
+    }
+    public function forActivity(int $activityId, ?int $cycle = null): array
+    {
+        return $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && ($cycle === null || $cycle === $t['ciclo']));
+    }
+    public function setOvertime(int $id, ?string $status, ?string $origin, ?string $factor, string $now, int $actor): bool
+    {
+        $this->requireTransaction();
+        $resolved = in_array($status, ['aprobada', 'rechazada'], true);
+        $this->pdo->t['tramos'][$id] = ['estatus_extra' => $status, 'origen_extra' => $origin, 'factor_extra' => $factor,
+            'extra_resuelto_por' => $resolved ? $actor : null, 'extra_resuelto_at' => $resolved ? $now : null]
+            + $this->pdo->t['tramos'][$id];
+        return true;
+    }
     public function openByOrder(int $orderId): array { return $this->rows(fn(array $t): bool => $t['idorden'] === $orderId && $t['fin'] === null); }
     public function measuredActivities(int $orderId): array { return array_values(array_unique(array_column($this->byOrder($orderId), 'idactividad'))); }
     public function openWork(int $technicianId): array|false
@@ -224,9 +268,26 @@ class TramoFake extends Srv_tramoModel
         $rows = $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && ($cycle === null || $t['ciclo'] === $cycle));
         $ends = array_filter(array_column($rows, 'fin_vigente'));
         return ['tramos' => count($rows), 'abiertos' => count(array_filter($rows, fn(array $t): bool => $t['fin'] === null)),
+            'tiene_extra_aprobada' => (bool)array_filter($rows, self::isApprovedOvertime(...)),
             'inicio' => $rows ? min(array_column($rows, 'inicio_vigente')) : null, 'fin' => $ends ? max($ends) : null,
             'segundos_trabajo' => array_sum(array_map(fn(array $t): int => $t['tipo'] === 'trabajo' && $t['fin'] !== null
                 ? strtotime($t['fin_vigente']) - strtotime($t['inicio_vigente']) : 0, $rows))];
+    }
+    private static function isApprovedOvertime(array $row): bool
+    {
+        return $row['tipo'] === 'trabajo' && $row['fin'] !== null && $row['es_extra_vigente']
+            && ($row['estatus_extra'] ?? null) === 'aprobada' && isset($row['factor_extra']);
+    }
+    public function approvedOvertime(int $activityId): array
+    {
+        $rows = $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && self::isApprovedOvertime($t));
+        $groups = [];
+        foreach ($rows as $row) {
+            $factor = $row['factor_extra'];
+            $groups[$factor] ??= ['factor_extra' => $factor, 'segundos' => 0];
+            $groups[$factor]['segundos'] += Srv_tiemposService::seconds($row['inicio_vigente'], $row['fin_vigente']);
+        }
+        return array_values($groups);
     }
     /** Aplica los mismos índices únicos que srv_005. */
     public function create(array $data, string $now, int $userId): int
@@ -249,7 +310,10 @@ class TramoFake extends Srv_tramoModel
     public function setReview(int $id, string $review, string $now, int $userId): bool
     { $this->pdo->t['tramos'][$id]['revision'] = $review; return true; }
     public function addCorrection(int $id, array $previous, array $new, string $reason, string $now, int $userId): int
-    { return $this->pdo->add('correcciones', 'idcorreccion', ['idtramo' => $id, 'inicio_nuevo' => $new['inicio'], 'fin_nuevo' => $new['fin']]); }
+    {
+        return $this->pdo->add('correcciones', 'idcorreccion', ['idtramo' => $id, 'inicio_nuevo' => $new['inicio'],
+            'fin_nuevo' => $new['fin'], 'es_extra_nuevo' => $new['es_extra'] ?? null]);
+    }
 }
 class BandejaFake extends Srv_bandejaModel
 {
@@ -271,6 +335,7 @@ class BandejaFake extends Srv_bandejaModel
             $p = current(array_filter($this->pdo->t['programacion'], fn(array $p): bool => $p['idactividad'] === $id && $p['ciclo'] === $o['ciclo'])) ?: [];
             $rows[] = ['actividad' => $a['descripcion'], 'ciclo' => $o['ciclo'], 'programado_inicio' => $p['inicio'] ?? null, 'programado_fin' => $p['fin'] ?? null,
                 'lugar' => null, 'idtramo' => $open['idtramo'] ?? null, 'tipo' => $open['tipo'] ?? null, 'motivo' => $open['motivo'] ?? null,
+                'es_extra' => $open['es_extra'] ?? false,
                 'motivo_detalle' => $open['motivo_detalle'] ?? null, 'inicio' => $open['inicio'] ?? null, 'tramos_total' => count($tramos),
                 'tramos_ciclo' => count(array_filter($tramos, fn(array $t): bool => $t['ciclo'] === $o['ciclo']))] + $a + $o;
         }
@@ -301,7 +366,8 @@ try {
     $clock = new RelojFijo();
     $policy = new Srv_permisosService();
     [$ordenModel, $alcance, $agendaModel, $tramoModel] = [new OrdenFake($pdo), new AlcanceFake($pdo), new AgendaFake($pdo), new TramoFake($pdo)];
-    $tiempos = new Srv_tiemposService($tramoModel, $alcance);
+    $timeRates = new RateFake($pdo);
+    $tiempos = new Srv_tiemposService($tramoModel, $alcance, $timeRates);
     $tramos = new Srv_tramosService($tramoModel, $agendaModel, $ordenModel, $policy, $clock, $tiempos);
     $flujo = new Srv_flujoService($ordenModel, $alcance, new InspeccionFake($pdo), new EvidenciaFake($pdo), $policy,
         new Srv_costosService(), new Srv_camposService(), $agendaModel, $tramoModel, $clock, new RateFake($pdo));
@@ -333,6 +399,66 @@ try {
     };
     $fail = fn(ServiceResponse $response, int $code, string $case, array $before): mixed => $expect($response, $code, $case, $before);
 
+    // D89. Sin extras se conserva el redondeo histórico de horas antes de multiplicar.
+    foreach ([0, 1, 18, 3599, 3601, 5400, 86399] as $seconds) {
+        $hours = round($seconds / 3600, 2);
+        $expected = ['horas_reales' => $hours, 'costo_real' => Srv_tarifasService::calculateActivityCost((string)$hours, '48.0769')];
+        verify(Srv_tiemposService::activityCost(['tarifa_hora' => '48.0769'], $seconds) === $expected,
+            "D89: costo histórico sin extras para {$seconds} segundos");
+    }
+    $fraction = Srv_tiemposService::activityCost(['tarifa_hora' => '1.0000'], 36,
+        [['factor_extra' => '2.00', 'segundos' => 9], ['factor_extra' => '3.00', 'segundos' => 9]]);
+    verify($fraction === ['horas_reales' => 0.01, 'importe_horas_extra' => '0.01', 'costo_real' => '0.02'],
+        'D89: 0.0175 se redondea una vez por actividad');
+    $half = Srv_tiemposService::activityCost(['tarifa_hora' => '1.0000'], 9, [['factor_extra' => '2.00', 'segundos' => 9]]);
+    verify($half['costo_real'] === '0.01', 'D89: medio centavo exacto se redondea hacia arriba');
+
+    $pdo->beginTransaction();
+    $extraOrder = $order('en_proceso');
+    $extraActivity = $activity($extraOrder, 21, ['tarifa_hora' => '100.0000']);
+    foreach ([null, 'pendiente', 'rechazada', 'aprobada', 'aprobada', 'aprobada'] as $offset => $status) {
+        $start = sprintf('2026-12-17 %02d:00:00', 8 + $offset);
+        $end = sprintf('2026-12-17 %02d:00:00', 9 + $offset);
+        $segmentId = $tramoModel->createClosed(['idorden' => $extraOrder, 'idactividad' => $extraActivity, 'ciclo' => 1,
+            'tecnicoid' => 21, 'inicio' => $start, 'fin' => $end, 'es_extra' => (int)($status !== null),
+            'estatus_extra' => $status, 'factor_extra' => $status === 'aprobada' ? ($offset === 5 ? '3.00' : '2.00') : null], $end, 21);
+    }
+    $tiempos->refresh($extraOrder, $extraActivity, 7);
+    $measured = $alcance->getActivity($extraOrder, $extraActivity);
+    verify($measured['horas_reales'] === 6.0 && $measured['costo_real'] === '1000.00',
+        'D89: 3 h normales, 2 h con factor 2 y 1 h con factor 3, sin duplicar horas');
+    $last = $tramoModel->find($segmentId);
+    $tramoModel->addCorrection($segmentId, $last, ['es_extra' => 0] + $last, 'Quitar marca', $end, 7);
+    $tiempos->refresh($extraOrder, $extraActivity, 7);
+    verify($tramoModel->find($segmentId)['es_extra'] === 1
+        && $alcance->getActivity($extraOrder, $extraActivity)['costo_real'] === '800.00',
+        'D89: la corrección quita la marca sin alterar el tramo original');
+    $pdo->t['tramos'][$segmentId]['factor_extra'] = null;
+    $tramoModel->addCorrection($segmentId, $last, ['es_extra' => 1] + $last, 'Restaurar marca', $end, 7);
+    verify($tramoModel->approvedOvertime($extraActivity) === [['factor_extra' => '2.00', 'segundos' => 7200]],
+        'D89: un aprobado sin factor queda fuera de los grupos');
+    $pdo->rollBack();
+
+    $realModel = new class extends Srv_tramoModel {
+        public function select(string $query, array $arrValues = []): array
+        {
+            parent::select($query, $arrValues);
+            return ['tramos' => 0];
+        }
+    };
+    $realModel->totals($extraActivity);
+    [$totalsSql] = end(Mysql::$queries);
+    $realModel->approvedOvertime($extraActivity);
+    [$groupSql, $params] = end(Mysql::$queries);
+    foreach ([$totalsSql, $groupSql] as $sql) {
+        verify(str_contains($sql, 'COALESCE(c.es_extra_nuevo, t.es_extra) = 1')
+            && str_contains($sql, 't.factor_extra IS NOT NULL'), 'D89: marca vigente y factor obligatorio');
+    }
+    verify($params === [$extraActivity] && str_contains($groupSql, "t.estatus_extra = 'aprobada'")
+        && str_contains($groupSql, 't.fin IS NOT NULL') && str_contains($groupSql, 'GROUP BY t.factor_extra')
+        && str_contains($groupSql, 'c.inicio_nuevo') && str_contains($groupSql, 'c.fin_nuevo'),
+        'D89: solo trabajo aprobado y cerrado con horario vigente, agrupado por factor');
+
     // --- Dos tiempos por actividad: horas hombre y tiempo de la actividad ---
     $o1 = $order('en_proceso');
     $a1 = $activity($o1);
@@ -347,7 +473,7 @@ try {
     $fail($bandeja->start($a1, $coord), 403, 'El coordinador no registra avance', $before);
 
     $data = $expect($bandeja->start($a1, $ana), 200, 'Iniciar');
-    verify($data['actividad']['estado'] === 'trabajo' && $data['actividad']['acciones'] === ['pausar', 'en_proceso', 'terminar'] && $data['avisos'] === [], 'Estado al iniciar.');
+    verify($data['actividad']['estado'] === 'trabajo' && $data['actividad']['acciones'] === ['pausar', 'en_proceso', 'terminar', 'pasar_a_extra'] && $data['avisos'] === [], 'Estado al iniciar.');
     verify($pdo->t['actividades'][$a1]['fecha_inicio'] === '2026-12-17 08:00:00' && $pdo->t['ordenes'][$o1]['estatus'] === 'en_proceso', 'Marca de inicio.');
     $before = $pdo->t;
     $fail($bandeja->start($a1, $ana), 409, 'Iniciar dos veces', $before);
@@ -794,6 +920,172 @@ try {
     verify(str_contains($pdo->t['actividades'][$externalWithReason]['observaciones'], 'Registro tardío')
         && (bool)array_filter($pdo->t['audit'], fn($entry) => str_contains($entry[3] ?? '', 'Registro tardío')
             && str_contains($entry[3] ?? '', "Actividad {$externalWithReason}:")), 'D87 motivo opcional en observaciones y auditoría.');
+    $pdo->t = array_fill_keys(array_keys($pdo->t), []);
+    $at('08:00', '2026-12-24');
+    $heOrder = $order('en_proceso');
+    $pdo->t['ordenes'][$heOrder]['test_history'] = [['accion' => 'autorizar', 'created_at' => '2026-12-23 14:00:00']];
+    $heActivity = $activity($heOrder, 21, ['tarifa_hora' => '100.0000']);
+    $expect($bandeja->start($heActivity, $ana), 200, 'HE-05 iniciar');
+    $at('16:30', '2026-12-24');
+    $switched = $expect($bandeja->switchToOvertime($heActivity, $ana), 200, 'HE-05 pasar a extra');
+    [$normal, $extra] = $switched['actividad']['tramos'];
+    verify($normal['fin'] === $extra['inicio'] && $extra['estatus_extra'] === 'pendiente'
+        && $extra['fin'] === null && !isset($extra['factor_extra']), 'HE-05 cambio sin hueco ni importes');
+    $fail($bandeja->switchToOvertime($heActivity, $ana), 409, 'Repetir cambio', $pdo->t);
+    $at('18:00', '2026-12-24');
+    $cut = ['id_normal' => $normal['idtramo'], 'id_extra' => $extra['idtramo'], 'corte' => '2026-12-24 16:00:00'];
+    $fail($bandeja->finish($heActivity, ['cortes' => [['corte' => '2026-12-24 18:00:00'] + $cut]], $ana), 422,
+        'HE-05 corte fuera del intervalo revierte el cierre', $pdo->t);
+    $expect($bandeja->finish($heActivity, ['cortes' => [$cut]], $ana), 200, 'HE-05 corte');
+    [$normal, $extra] = $tramoModel->forActivity($heActivity);
+    verify($normal['inicio_vigente'] === '2026-12-24 08:00:00' && $normal['fin_vigente'] === $cut['corte']
+        && $extra['inicio_vigente'] === $cut['corte'] && $extra['fin_vigente'] === $clock->hora
+        && $extra['estatus_extra'] === 'pendiente' && $pdo->t['actividades'][$heActivity]['horas_reales'] === 10.0
+        && $pdo->t['actividades'][$heActivity]['costo_real'] === '1000.00', 'HE-02 y HE-05 costo normal y total conservado');
+
+    $heRemove = $activity($heOrder, 21, ['tarifa_hora' => '100.0000']);
+    $at('08:00', '2026-12-25');
+    $expect($bandeja->start($heRemove, $ana, ['es_extra' => true]), 200, 'HE-04 inicio extra');
+    $at('09:00', '2026-12-25');
+    $expect($bandeja->pause($heRemove, [], $ana), 200, 'Pausa');
+    $at('10:00', '2026-12-25');
+    $resumed = $expect($bandeja->resume($heRemove, ['es_extra' => true], $ana), 200, 'Reanudar extra');
+    $marks = array_map(fn($t) => ['idtramo' => $t['idtramo'], 'es_extra' => false], $resumed['actividad']['tramos']);
+    $at('11:00', '2026-12-25');
+    $fail($bandeja->finish($heRemove, ['marcas' => [['idtramo' => $extra['idtramo'], 'es_extra' => false]]], $ana),
+        422, 'Marca de otra actividad', $pdo->t);
+    $expect($bandeja->finish($heRemove, ['marcas' => $marks], $ana), 200, 'HE-04 quitar marca');
+    foreach ($marks as $mark) {
+        $row = $tramoModel->find($mark['idtramo']);
+        verify($row['es_extra'] && !$row['es_extra_vigente'] && $row['estatus_extra'] === null, 'HE-04 marca vigente');
+    }
+
+    $at('18:00', '2026-12-26');
+    $heCorrection = $activity($heOrder, 22, ['tarifa_hora' => '100.0000']);
+    $interval = ['fecha_inicio' => '2026-12-26 08:00:00', 'fecha_fin' => '2026-12-26 17:30:00'] + $manualPayload;
+    $expect($capture($heOrder, $heCorrection, $interval), 200, 'HE-08 tramo inicial');
+    $id = $tramoModel->forActivity($heCorrection)[0]['idtramo'];
+    $_POST = ['inicio' => $interval['fecha_inicio'], 'fin' => $clock->hora, 'extra_desde' => '16:00', 'motivo' => 'Ajuste de jornada'];
+    $request = new Requests\Srv_agenda\CorreccionRequest();
+    $request->validate();
+    $fail($tramos->correct($id, $request->all(), ['id' => 22] + $coord), 403, 'HE-13 corrección propia', $pdo->t);
+    $fail($tramos->correct($id, ['extra_desde' => '18:00'] + $request->all(), $coord), 422, 'HE-08 corte inválido', $pdo->t);
+    $expect($tramos->correct($id, $request->all(), $coord), 200, 'HE-08 corregir y dividir');
+    [$normal, $extra] = $tramoModel->forActivity($heCorrection);
+    verify($normal['fin'] === $interval['fecha_fin'] && $normal['fin_vigente'] === '2026-12-26 16:00:00'
+        && $extra['inicio'] === $normal['fin_vigente'] && $extra['fin'] === $clock->hora
+        && $extra['estatus_extra'] === 'aprobada' && $extra['factor_extra'] === '2.00'
+        && $extra['origen_extra'] === 'coordinador' && $extra['extra_resuelto_por'] === 7
+        && $pdo->t['actividades'][$heCorrection]['costo_real'] === '1200.00', 'HE-08 dos horas aprobadas y factor congelado');
+    $pdo->t['factor'] = '3.00';
+    $heAppend = $activity($heOrder, 21, ['tarifa_hora' => '100.0000']);
+    $expect($capture($heOrder, $heAppend, ['fecha_fin' => $normal['fin_vigente']] + $interval), 200, 'HE-12 normal');
+    $append = ['fecha_inicio' => $normal['fin_vigente'], 'fecha_fin' => $clock->hora, 'es_extra' => true] + $interval;
+    $_POST = ['actividades' => [['idactividad' => $heAppend] + $append], 'materiales' => []];
+    $request = new Requests\Srv_ordenes\StoreExecutionRequest();
+    $request->validate();
+    $fail($capture($heOrder, $heAppend, $append, ['id' => 21] + $coord), 403, 'HE-13 captura propia', $pdo->t);
+    $fail($capture($heOrder, $heAppend, $append, ['plantaid' => 99] + $coord), 403, 'HE-12 captura de otra planta', $pdo->t);
+    $expect($ordenes->saveExecution($heOrder, $request->all(), $coord), 200, 'HE-12 agregar extra');
+    $fail($capture($heOrder, $heAppend, $append), 422, 'HE-12 traslape', $pdo->t);
+    $added = $tramoModel->forActivity($heAppend)[1];
+    verify($added['factor_extra'] === '3.00' && $added['estatus_extra'] === 'aprobada'
+        && $added['origen_extra'] === 'coordinador' && $pdo->t['actividades'][$heAppend]['costo_real'] === '1400.00',
+        'HE-12 extra aprobado con factor actual');
+    $expect($capture($heOrder, $heAppend, ['observaciones' => 'Revisada']), 200, 'Guardar observaciones');
+    verify($pdo->t['actividades'][$heAppend]['costo_real'] === '1400.00', 'Conservar costo medido');
+    $heSplit = $activity($heOrder, 32, ['tarifa_hora' => '100.0000']);
+    $expect($capture($heOrder, $heSplit, ['fecha_fin' => $clock->hora, 'extra_desde' => '16:00'] + $interval),
+        200, 'HE-12 captura con corte');
+    [$normal, $extra] = $tramoModel->forActivity($heSplit);
+    verify(!$normal['es_extra_vigente'] && $normal['fin_vigente'] === $extra['inicio_vigente']
+        && $extra['estatus_extra'] === 'aprobada' && $pdo->t['actividades'][$heSplit]['costo_real'] === '1400.00',
+        'O6 divide el intervalo y congela el factor actual');
+    $_POST = ['decision' => 'aprobar', 'comentario' => 'Trabajo verificado'];
+    $request = new Requests\Srv_agenda\DecisionExtraRequest();
+    $request->validate();
+    $approval = $request->all();
+    foreach ([
+        [['plantaid' => 99] + $ana, 'Necesitas permiso de Agenda para registrar o aprobar horas extra.'],
+        [['plantaid' => 99, 'id' => 21] + $coord, 'La OT pertenece a otra planta.'],
+        [['id' => 21] + $coord, 'No puedes registrar ni aprobar horas extra de tus propios tramos.'],
+    ] as [$actor, $message]) {
+        $before = $pdo->t;
+        foreach ([
+            $tramos->decideOvertime($heActivity, $approval, $actor),
+            $tramos->correct($added['idtramo'], ['es_extra' => true, 'inicio' => $added['inicio'],
+                'fin' => $added['fin'], 'motivo' => 'Ajuste de jornada'], $actor),
+            $capture($heOrder, $heAppend, $append, $actor),
+        ] as $response) {
+            verify($response->code === 403 && $response->message === $message && $pdo->t === $before,
+                'D89: prioridad del mensaje de autorización y operación sin cambios');
+        }
+    }
+    $fail($tramos->decideOvertime(9999, $approval, $coord), 404, 'Actividad inexistente', $pdo->t);
+    $pdo->t['ordenes'][$heOrder]['estatus'] = 'liberada';
+    $fail($flujo->close($heOrder, $coord), 409, 'HE-07 cierre pendiente', $pdo->t);
+    $pdo->t['factor'] = '2.00';
+    $expect($tramos->decideOvertime($heActivity, $approval, $coord), 200, 'HE-01 aprobar actividad terminada');
+    $approved = $tramoModel->forActivity($heActivity)[1];
+    verify($approved['estatus_extra'] === 'aprobada' && $approved['factor_extra'] === '2.00'
+        && $approved['origen_extra'] === 'tecnico' && $pdo->t['actividades'][$heActivity]['costo_real'] === '1200.00',
+        'HE-01 8 normales y 2 aprobadas');
+    $fail($tramos->decideOvertime($heActivity, $approval, $coord), 409, 'Dictamen repetido', $pdo->t);
+    $pdo->t['factor'] = '3.00';
+    $pdo->beginTransaction();
+    $tiempos->refresh($heOrder, $heActivity, 7);
+    $pdo->commit();
+    verify($pdo->t['actividades'][$heActivity]['costo_real'] === '1200.00', 'HE-09 factor congelado tras cambio');
+    $reads = $timeRates->factorReads;
+    $expect($tramos->correct($approved['idtramo'], ['inicio' => $approved['inicio_vigente'],
+        'fin' => '2026-12-24 17:30:00', 'motivo' => 'Ajustar la salida'], $coord), 200, 'HE-09 corregir solo el horario');
+    $corrected = $tramoModel->find($approved['idtramo']);
+    verify($corrected['estatus_extra'] === 'aprobada' && $corrected['factor_extra'] === '2.00'
+        && $timeRates->factorReads === $reads && $pdo->t['actividades'][$heActivity]['costo_real'] === '1100.00',
+        'HE-09 la corrección conserva el factor aprobado sin consultar el vigente');
+    $pdo->t['ordenes'][$heOrder]['estatus'] = 'en_proceso';
+    $protected = $activity($heOrder, 21, ['tarifa_hora' => '100.0000']);
+    $at('08:00', '2026-12-27');
+    $expect($bandeja->start($protected, $ana), 200, 'Iniciar jornada');
+    $at('10:00', '2026-12-27');
+    $expect($bandeja->pause($protected, [], $ana), 200, 'Pausar antes de corregir');
+    $work = $tramoModel->forActivity($protected)[0];
+    $expect($tramos->correct($work['idtramo'], ['inicio' => $work['inicio'], 'fin' => $work['fin'],
+        'extra_desde' => '09:00', 'motivo' => 'Autorizar la última hora'], $coord), 200, 'Corte del coordinador');
+    $coordinatorExtra = array_column($tramoModel->forActivity($protected), null, 'origen_extra')['coordinador'];
+    $groups = $expect($bandeja->index($ana), 200, 'Bandeja para revisar la marca del coordinador');
+    $tasks = array_column(array_merge(...array_values($groups)), null, 'idactividad');
+    $visible = array_column($tasks[$protected]['tramos'], null, 'idtramo')[$coordinatorExtra['idtramo']];
+    verify($visible['origen_extra'] === 'coordinador' && $visible['es_extra']
+        && !isset($visible['factor_extra']), 'Bandeja identifica la marca del coordinador sin mostrar el factor');
+    $fail($bandeja->finish($protected, ['marcas' => [['idtramo' => $coordinatorExtra['idtramo'], 'es_extra' => false]]], $ana),
+        422, 'El técnico no puede quitar la marca del coordinador', $pdo->t);
+    $fail($bandeja->finish($protected, ['cortes' => [['id_normal' => $work['idtramo'],
+        'id_extra' => $coordinatorExtra['idtramo'], 'corte' => '2026-12-27 08:30:00']]], $ana),
+        422, 'El técnico no puede mover el corte del coordinador', $pdo->t);
+    $expect($bandeja->finish($protected, [], $ana), 200, 'Terminar sin cambiar el tramo del coordinador');
+    $rejectActivity = $activity($heOrder, 22, ['tarifa_hora' => '100.0000']);
+    $at('08:00', '2026-12-27');
+    $expect($bandeja->start($rejectActivity, $beto, ['es_extra' => true]), 200, 'HE-03 extra');
+    $fail($tramos->decideOvertime($rejectActivity, $approval, $coord), 409, 'Extra abierto', $pdo->t);
+    $at('09:00', '2026-12-27');
+    $expect($bandeja->pause($rejectActivity, [], $beto), 200, 'HE-03 pausa');
+    $at('10:00', '2026-12-27');
+    $expect($bandeja->resume($rejectActivity, ['es_extra' => true], $beto), 200, 'HE-03 segunda extra');
+    $at('11:00', '2026-12-27');
+    $expect($bandeja->finish($rejectActivity, [], $beto), 200, 'HE-03 terminar');
+    $rejected = $expect($tramos->decideOvertime($rejectActivity, ['decision' => 'rechazar', 'comentario' => 'Sin autorización'], $coord),
+        200, 'HE-03 rechazo por actividad');
+    verify($rejected['tramos'] === 2 && $pdo->t['actividades'][$rejectActivity]['costo_real'] === '200.00'
+        && count(array_filter($pdo->t['audit'], fn($entry) => str_contains($entry[3], 'Sin autorización'))) === 2,
+        'HE-03 tarifa normal y auditoría por tramo');
+    $pdo->t['ordenes'][$heOrder]['estatus'] = 'finalizada';
+    $fail($tramos->decideOvertime($heActivity, $approval, $coord), 409, 'OT cerrada', $pdo->t);
+    $realModel->pendingOvertime($heActivity);
+    [$sql, $params] = end(Mysql::$queries);
+    verify($params === [$heActivity] && str_contains($sql, 'FOR UPDATE') && str_contains($sql, 'COALESCE(c.es_extra_nuevo, t.es_extra)'),
+        'Dictamen bloquea todas las marcas vigentes');
+    $_POST = [];
     echo "OK: bandeja, tiempos e integración con la OT, {$checks} comprobaciones; sin BD.\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, 'ERROR: ' . $exception->getMessage() . ' (' . basename($exception->getFile()) . ':' . $exception->getLine() . ")\n");
