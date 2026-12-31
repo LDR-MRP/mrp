@@ -292,6 +292,8 @@ Route::post('api/v1/service-rates/technicians/{id}/status', [Srv_tarifasControll
 Route::get('api/v1/service-rates/periods', [Srv_tarifasController::class, 'periods'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-rates/periods/{id}/preview', [Srv_tarifasController::class, 'preview'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-rates/periods/{id}', [Srv_tarifasController::class, 'updatePeriod'])->middleware([AuthMiddleware::class]);
+Route::get('api/v1/service-rates/overtime-factor', [Srv_tarifasController::class, 'overtimeFactor'])->middleware([AuthMiddleware::class]);
+Route::put('api/v1/service-rates/overtime-factor', [Srv_tarifasController::class, 'updateOvertimeFactor'])->middleware([AuthMiddleware::class]);
 // Servicios: catálogos de almacén
 Route::get('api/v1/service-inventory/users', [Srv_inventarioController::class, 'users'])->middleware([AuthMiddleware::class]);
 Route::get('api/v1/service-inventory/warehouses', [Srv_inventarioController::class, 'warehouses'])->middleware([AuthMiddleware::class]);
@@ -353,6 +355,7 @@ Route::get('api/v1/service-schedule/segments/review', [Srv_agendaController::cla
 Route::post('api/v1/service-schedule/segments/{id}/approve', [Srv_agendaController::class, 'approveSegment'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-schedule/segments/{id}/close', [Srv_agendaController::class, 'closeSegment'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-schedule/segments/{id}/correct', [Srv_agendaController::class, 'correctSegment'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-schedule/activities/{id}/overtime/decision', [Srv_agendaController::class, 'decideOvertime'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-schedule', [Srv_agendaController::class, 'store'])->middleware([AuthMiddleware::class]);
 Route::put('api/v1/service-schedule/{id}', [Srv_agendaController::class, 'update'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-schedule/{id}/remove', [Srv_agendaController::class, 'remove'])->middleware([AuthMiddleware::class]);
@@ -362,5 +365,6 @@ Route::post('api/v1/service-tasks/{id}/start', [Srv_bandejaController::class, 's
 Route::post('api/v1/service-tasks/{id}/pause', [Srv_bandejaController::class, 'pause'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-tasks/{id}/hold', [Srv_bandejaController::class, 'hold'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-tasks/{id}/resume', [Srv_bandejaController::class, 'resume'])->middleware([AuthMiddleware::class]);
+Route::post('api/v1/service-tasks/{id}/switch-to-overtime', [Srv_bandejaController::class, 'switchToOvertime'])->middleware([AuthMiddleware::class]);
 Route::post('api/v1/service-tasks/{id}/finish', [Srv_bandejaController::class, 'finish'])->middleware([AuthMiddleware::class]);
 ?>
