@@ -10,6 +10,7 @@ const SrvTarifas = {
         this.installSafeResponses();
         $('#tar-form').on('submit', e => { e.preventDefault(); this.saveRate(); });
         $('#tar-periodo-form').on('submit', e => { e.preventDefault(); this.previewHours(); });
+        $('#tar-factor-form').on('submit', e => { e.preventDefault(); this.saveFactor(); });
         this.load();
     },
     can(permission) {
@@ -74,6 +75,7 @@ const SrvTarifas = {
     },
     load() {
         const sequence = ++this.loadSequence;
+        this.loadFactor(sequence);
         let loadedPeriods = false;
         Sys_Core.Net.get({url: `${this.api}/periods`, onSuccess: res => {
             if (sequence !== this.loadSequence) return;
@@ -94,6 +96,34 @@ const SrvTarifas = {
                 this.message($('#tar-tecnicos'), 6, 'No se pudieron cargar los técnicos.');
             }
         }});
+    },
+    loadFactor(sequence) {
+        const $input = $('#tar-factor').prop('disabled', true);
+        const $button = $('#tar-factor-form :submit').prop('disabled', true).toggleClass('d-none', !this.can('u'));
+        const $notice = $('#tar-factor-aviso').text('Cargando…');
+        let loaded = false;
+        Sys_Core.Net.get({url: `${this.api}/overtime-factor`, onSuccess: res => {
+            if (sequence !== this.loadSequence) return;
+            loaded = true;
+            $input.val(res.data.factor).prop('disabled', !this.can('u'));
+            $button.prop('disabled', !this.can('u'));
+            $notice.text('Se aplica al aprobar horas extra. Las ya aprobadas conservan su factor.');
+        }, onComplete: () => {
+            if (sequence === this.loadSequence && !loaded) $notice.text('No se pudo consultar el factor.');
+        }});
+    },
+    saveFactor() {
+        if (!this.can('u')) return;
+        const value = $('#tar-factor').val();
+        if (!/^\d+(\.\d{1,2})?$/.test(value) || Number(value) < 1.01 || Number(value) > 5) {
+            return Sys_Core.UI.notify('Indica un factor de 1.01 a 5.00 con máximo dos decimales.', 'warning');
+        }
+        const factor = Number(value).toFixed(2);
+        Sys_Core.Net.post({url: `${this.api}/overtime-factor`, method: 'PUT', payload: {factor},
+            $btn: $('#tar-factor-form :submit'), onDone: res => {
+                $('#tar-factor').val(res.data.factor);
+                $('#tar-factor-aviso').text('Factor guardado. Las horas ya aprobadas conservan su factor.');
+            }});
     },
     renderTechnicians(rows) {
         const $body = $('#tar-tecnicos').empty();

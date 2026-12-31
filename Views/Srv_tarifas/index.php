@@ -9,6 +9,19 @@
         </ol></nav>
     </div>
     <div class="alert alert-info">La tarifa se congela al asignar. Cambiar el salario o las horas del periodo no afecta las actividades ya asignadas.</div>
+    <div class="srv-card">
+        <h2 class="srv-card-titulo">Factor de horas extra</h2>
+        <div class="srv-card-body">
+            <form id="tar-factor-form" class="d-flex flex-wrap gap-2 align-items-end">
+                <div>
+                    <label for="tar-factor" class="form-label">Multiplicador</label>
+                    <input id="tar-factor" type="number" min="1.01" max="5.00" step="0.01" required class="form-control" disabled>
+                </div>
+                <button type="submit" class="btn srv-btn srv-btn-primario d-none" disabled>Guardar factor</button>
+            </form>
+            <p class="srv-tenue mt-2 mb-0" id="tar-factor-aviso" role="status">Cargando…</p>
+        </div>
+    </div>
     <?php foreach ([
         'tecnicos' => ['Técnicos elegibles', ['Técnico', 'Salario neto', 'Periodo', 'Tarifa por hora', 'Estado', 'Acciones']],
         'periodos' => ['Periodos', ['Periodo', 'Horas', 'Estado', 'Acciones']],

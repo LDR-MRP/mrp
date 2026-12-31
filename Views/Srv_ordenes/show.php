@@ -98,6 +98,7 @@
 </section>
 </div></div></div>
 <script defer src="<?= media(); ?>/js/modulos/servicios/fechas.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/horas-extra.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/inventario/utils.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/proveedores.js?v=<?= time(); ?>"></script>
 <script defer src="<?= media(); ?>/js/modulos/servicios/visor.js?v=<?= time(); ?>"></script>

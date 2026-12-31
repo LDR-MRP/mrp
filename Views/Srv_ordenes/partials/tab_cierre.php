@@ -1,5 +1,6 @@
 <h5>Costos y cierre</h5>
 <div class="table-responsive srv-tabla-marco mb-3"><table class="table srv-tabla"><thead><tr><th>Concepto</th><th>Estimado</th><th>Real</th></tr></thead><tbody id="ot-costos"></tbody></table></div>
+<section id="ot-extra-pendientes" class="d-none mb-3" aria-label="Horas extra pendientes"></section>
 <div id="cierre-proveedores-bloque" class="d-none mb-3">
     <h6>Facturas de proveedores</h6>
     <p id="cierre-aviso-facturas" class="alert alert-warning d-none" role="status"></p>

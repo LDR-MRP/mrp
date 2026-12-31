@@ -1040,7 +1040,11 @@ try {
     $expect($tramos->correct($work['idtramo'], ['inicio' => $work['inicio'], 'fin' => $work['fin'],
         'extra_desde' => '09:00', 'motivo' => 'Autorizar la última hora'], $coord), 200, 'Corte del coordinador');
     $coordinatorExtra = array_column($tramoModel->forActivity($protected), null, 'origen_extra')['coordinador'];
-    verify($coordinatorExtra['origen_extra'] === 'coordinador', 'Tramo definido por el coordinador');
+    $groups = $expect($bandeja->index($ana), 200, 'Bandeja para revisar la marca del coordinador');
+    $tasks = array_column(array_merge(...array_values($groups)), null, 'idactividad');
+    $visible = array_column($tasks[$protected]['tramos'], null, 'idtramo')[$coordinatorExtra['idtramo']];
+    verify($visible['origen_extra'] === 'coordinador' && $visible['es_extra']
+        && !isset($visible['factor_extra']), 'Bandeja identifica la marca del coordinador sin mostrar el factor');
     $fail($bandeja->finish($protected, ['marcas' => [['idtramo' => $coordinatorExtra['idtramo'], 'es_extra' => false]]], $ana),
         422, 'El técnico no puede quitar la marca del coordinador', $pdo->t);
     $fail($bandeja->finish($protected, ['cortes' => [['id_normal' => $work['idtramo'],

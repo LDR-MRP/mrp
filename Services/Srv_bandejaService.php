@@ -280,7 +280,7 @@ class Srv_bandejaService extends Srv_tallerService
                 if ((int)$segment['tecnicoid'] === (int)$row['tecnicoid'] && $segment['tipo'] === Srv_tiemposService::TRABAJO) {
                     $item['tramos'][] = ['idtramo' => (int)$segment['idtramo'], 'inicio' => $segment['inicio_vigente'],
                         'fin' => $segment['fin_vigente'], 'es_extra' => (bool)$segment['es_extra_vigente'],
-                        'estatus_extra' => $segment['estatus_extra'] ?? null];
+                        'estatus_extra' => $segment['estatus_extra'] ?? null, 'origen_extra' => $segment['origen_extra'] ?? null];
                 }
             }
         }

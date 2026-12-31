@@ -312,6 +312,9 @@ const SrvAgenda = {
         $('#motivo-datos').text(action.text);
         const times = !!action.times;
         $('#motivo-horario').prop('disabled', !times).toggleClass('d-none', !times);
+        const work = action.times?.tipo === 'trabajo';
+        const $extra = $('#motivo-extra').empty().toggleClass('d-none', !work);
+        this.overtime = work ? SrvHorasExtra.fields($extra, action.times.es_extra) : null;
         if (times) {
             $('#motivo-inicio').val(this.toInput(action.times.inicio));
             $('#motivo-fin').val(this.toInput(action.times.fin));
@@ -325,6 +328,10 @@ const SrvAgenda = {
             payload.inicio = this.fromInput($('#motivo-inicio').val());
             payload.fin = this.fromInput($('#motivo-fin').val());
             if (payload.fin <= payload.inicio) return Sys_Core.UI.notify('El fin debe ser posterior al inicio.', 'warning');
+            if (this.overtime) {
+                const extra = SrvHorasExtra.payload(this.overtime);
+                if (extra.extra_desde || extra.es_extra !== !!times.es_extra) Object.assign(payload, extra);
+            }
         }
         Sys_Core.Net.post({url: `${this.api}${url}`, payload, $btn: $form.find(':submit'), onDone: () => {
             this.modal('modal-motivo', false);
@@ -338,7 +345,8 @@ const SrvAgenda = {
             $('#ag-tramos-total').text(rows.length).toggleClass('d-none', !rows.length);
             const $body = $('#ag-tramos').empty();
             rows.forEach(row => {
-                const reason = [row.abierto && 'Sigue abierto', row.excede_maximo && 'Rebasa el máximo de horas', row.cerrado_por_otro && 'Lo cerró otra persona'].filter(Boolean).join(' · ') || 'Por validar';
+                const reason = [row.es_extra && `Hora extra · ${row.estatus_extra}`, row.abierto && 'Sigue abierto',
+                    row.excede_maximo && 'Rebasa el máximo de horas', row.cerrado_por_otro && 'Lo cerró otra persona'].filter(Boolean).join(' · ') || 'Por validar';
                 const $row = $('<tr>');
                 [row.folio, row.actividad, row.tecnico, this.dateTime(row.inicio), row.abierto ? 'En curso' : this.dateTime(row.fin), row.horas, reason, row.observaciones ?? '—'].forEach(text => $row.append($('<td>', {text: text ?? '—'})));
                 $body.append($row.append($('<td>').append(this.segmentButtons(row))));

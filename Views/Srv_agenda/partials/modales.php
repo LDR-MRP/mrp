@@ -41,6 +41,7 @@
                 <div class="col-sm-6"><label for="motivo-inicio" class="form-label">Inicio *</label><input type="datetime-local" step="1" id="motivo-inicio" required class="form-control mb-3"></div>
                 <div class="col-sm-6"><label for="motivo-fin" class="form-label">Fin *</label><input type="datetime-local" step="1" id="motivo-fin" required class="form-control mb-3"></div>
             </fieldset>
+            <div id="motivo-extra" class="srv-captura mb-3 d-none"></div>
             <label for="motivo-texto" class="form-label">Motivo *</label><textarea id="motivo-texto" minlength="10" maxlength="500" rows="3" required class="form-control"></textarea>
             <div class="form-text">Mínimo 10 caracteres. Queda en el historial.</div>
         </div>

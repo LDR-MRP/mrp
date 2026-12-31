@@ -51,4 +51,5 @@
 <?php require __DIR__ . '/partials/modales.php'; ?>
 </div></div></div>
 <script defer src="<?= media(); ?>/js/modulos/servicios/fechas.js?v=<?= time(); ?>"></script>
+<script defer src="<?= media(); ?>/js/modulos/servicios/horas-extra.js?v=<?= time(); ?>"></script>
 <?php footerAdmin($data); ?>
