@@ -51,7 +51,8 @@ const SrvOrdenShow = {
     installSafeResponses() {
         $.ajaxPrefilter((options) => {
             const decision = options.url.startsWith(`${this.scheduleApi}/activities/`) && options.url.endsWith('/overtime/decision');
-            if (!decision && options.url !== this.api && !options.url.startsWith(`${this.api}/`)) return;
+            const correction = options.url.startsWith(`${this.scheduleApi}/segments/`) && options.url.endsWith('/correct');
+            if (!decision && !correction && options.url !== this.api && !options.url.startsWith(`${this.api}/`)) return;
             if (options.url.startsWith(`${this.api}/supplies?`) || options.url === `${this.api}/${this.id}/consumption`
                 || options.url.startsWith(`${this.api}/${this.id}/providers?`)) return;
             const success = options.success;
@@ -157,6 +158,10 @@ const SrvOrdenShow = {
         });
         $('#form-alcance').on('input', 'input[type=number]', () => this.scopeTotals());
         $('#form-adicional').on('input change', 'input[type=number]', () => this.extraTotals());
+        $('#form-motivo').on('submit', e => {
+            e.preventDefault();
+            this.saveCorrection($(e.currentTarget));
+        });
         $('#form-captura-tiempos').on('submit', e => {
             e.preventDefault();
             const $form = $(e.currentTarget);
@@ -598,6 +603,31 @@ const SrvOrdenShow = {
     canCaptureExtra() {
         return Sys_Core.Auth.hasPermissions(MODS.SRV_AGENDA, 'u')
             && ['autorizada', 'en_proceso', 'en_calidad', 'liberada'].includes(this.data.estatus);
+    },
+    canCorrect(segment) {
+        return !!this.data && Sys_Core.Auth.hasPermissions(MODS.SRV_AGENDA, 'u')
+            && !['finalizada', 'cancelada'].includes(this.data.estatus)
+            && segment.tipo === 'trabajo' && !!segment.fin && segment.propio === false;
+    },
+    openCorrection(activity, segment) {
+        if (!this.canCorrect(segment)) return;
+        const text = `${this.data.folio} · ${activity.descripcion} · ${segment.tecnico ?? 'Sin técnico'}. `
+            + `Marca original: ${this.dateTime(segment.inicio_original)} a ${this.dateTime(segment.fin_original)}.`;
+        this.correction = {segment, fields: SrvHorasExtra.openReason({title: 'Corregir tramo', text, times: segment})};
+        this.modal('modal-motivo');
+    },
+    saveCorrection($form) {
+        if (!this.correction || !this.canCorrect(this.correction.segment)) return;
+        const {segment, fields} = this.correction;
+        const payload = SrvHorasExtra.reasonPayload(segment, fields);
+        if (!payload) return;
+        Sys_Core.Net.post({url: `${this.scheduleApi}/segments/${segment.idtramo}/correct`, payload,
+            $btn: $form.find(':submit'), onDone: () => {
+                bootstrap.Modal.getInstance(document.getElementById('modal-motivo'))?.hide();
+                this.correction = null;
+                this.load();
+                this.loadReview();
+            }});
     },
     external(activity) {
         return activity.tipo_ejecutor === 'proveedor';
@@ -1270,7 +1300,7 @@ const SrvOrdenShow = {
         const cycle = 1 + (this.data.historial || []).filter(entry => entry.accion === 'rechazar_calidad').length;
         const segments = activity.tramos || [];
         const previousCycle = cycle > 1 && (activity.captura_tiempos_pendiente === true || (segments.length && !segments.some(segment => Number(segment.ciclo) === cycle)));
-        const extra = !this.external(activity) && this.canCaptureExtra();
+        const extra = !this.external(activity) && !activity.propio && this.canCaptureExtra();
         if (extra && !activity.tecnicoid) return;
         const append = extra && segments.some(segment => Number(segment.ciclo) === cycle);
         const capture = this.canWrite() && ['autorizada', 'en_proceso'].includes(this.data.estatus);
@@ -1373,6 +1403,7 @@ const SrvOrdenShow = {
         const reviews = {por_revisar: 'Por validar', revisado: 'Revisado', corregido: 'Corregido'};
         const showReview = segments.some(item => reviews[item.revision]);
         const showNotes = segments.some(item => String(item.observaciones || '').trim());
+        const showCorrection = segments.some(item => this.canCorrect(item));
         const $body = $('<tbody>');
         segments.forEach(item => {
             const reason = [item.motivo, item.motivo_detalle].filter(Boolean).join(': ');
@@ -1383,14 +1414,24 @@ const SrvOrdenShow = {
             if (showNotes) values.push(item.observaciones || '—');
             values.forEach(text => $line.append($('<td>').text(text)));
             $line.children().eq(1).addClass(item.tipo === 'trabajo' ? 'srv-tramo-trabajo' : item.tipo === 'en_proceso' ? 'srv-tramo-curso' : '');
+            if (showCorrection) {
+                const $cell = $('<td>');
+                if (this.canCorrect(item)) {
+                    $cell.append($('<button>', {type: 'button', class: 'btn btn-sm srv-btn', text: 'Corregir'})
+                        .on('click', () => this.openCorrection(activity, item)));
+                }
+                $line.append($cell);
+            }
             $body.append($line);
         });
         const columns = ['Ciclo', 'Tipo', 'Técnico', 'Inicio', 'Fin', 'Horas'];
         if (showReview) columns.push('Revisión');
         if (showNotes) columns.push('Observaciones');
+        if (showCorrection) columns.push('Acciones');
         const $head = $('<tr>').append(columns.map(text => $('<th>').text(text)));
+        const note = showCorrection ? 'Para cambiarlos, usa Corregir en cada tramo.' : 'Para cambiarlos, corrige el tramo en la agenda.';
         $row.append($('<div>', {class: 'table-responsive srv-tabla-marco mt-3'}).append($('<table>', {class: 'table table-sm srv-tabla srv-tramos-tabla'}).append($('<thead>').append($head), $body)),
-            $('<p>', {class: 'form-text mt-1 mb-0', text: 'Tiempos medidos en el taller. Para cambiarlos, corrige el tramo en la agenda.'}));
+            $('<p>', {class: 'form-text mt-1 mb-0', text: `Tiempos medidos en el taller. ${note}`}));
     },
     /** De Iniciar a Terminar, con pausas y esperas; cada ciclo se suma por separado. */
     elapsed(segments) {
@@ -1554,7 +1595,8 @@ const SrvOrdenShow = {
         $('#form-inspeccion').toggleClass('d-none', initialRegistered);
         $('#inspeccion-ayuda, #inspeccion-progreso').toggleClass('d-none', initialRegistered);
         const documentOnly = this.data.estatus === 'adicional_por_autorizar' && this.canWrite();
-        $('#form-ejecucion > fieldset').prop('disabled', !(execution || authorizedCapture || invoice || documentOnly || this.canCaptureExtra()));
+        const correction = this.data.actividades?.some(activity => activity.tramos?.some(item => this.canCorrect(item)));
+        $('#form-ejecucion > fieldset').prop('disabled', !(execution || authorizedCapture || invoice || documentOnly || this.canCaptureExtra() || correction));
         this.updateExecutionSave(invoice);
         $('#form-evidencias > fieldset').prop('disabled', !evidence);
         $('#subir-evidencias').toggleClass('d-none', !evidence);

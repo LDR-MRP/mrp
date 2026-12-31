@@ -44,12 +44,22 @@ class Srv_tiemposService
         return $id;
     }
 
+    public static function checkCoordinatorAccess(Srv_permisosService $policy, array $user, ?array $order = null): void
+    {
+        if (!$policy->can($user, 'u', SRV_AGENDA)) {
+            throw new Exception('Necesitas permiso de Agenda para registrar o aprobar horas extra.', 403);
+        }
+        if ($order !== null && (!$policy->canView($user, $order) || (int)($user['plantaid'] ?? 0) <= 0
+            || (int)$user['plantaid'] !== (int)$order['plantaid'])) {
+            throw new Exception('La OT pertenece a otra planta.', 403);
+        }
+    }
+
     public static function checkCoordinator(Srv_permisosService $policy, array $user, array $order, int $technician): void
     {
-        if (!$policy->can($user, 'u', SRV_AGENDA) || !$policy->canView($user, $order)
-            || (int)($user['plantaid'] ?? 0) <= 0 || (int)$user['plantaid'] !== (int)$order['plantaid']
-            || (int)$user['id'] === $technician) {
-            throw new Exception('Se requiere autorización de Agenda para un técnico ajeno de tu planta.', 403);
+        self::checkCoordinatorAccess($policy, $user, $order);
+        if ((int)$user['id'] === $technician) {
+            throw new Exception('No puedes registrar ni aprobar horas extra de tus propios tramos.', 403);
         }
     }
 

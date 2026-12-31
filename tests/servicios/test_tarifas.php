@@ -379,6 +379,13 @@ try {
     $response = $orderController->show($orderId);
     $detail = $response->data;
     $internal = array_column($detail['actividades'], null, 'idactividad')[$internalId];
+    verify(!$internal['propio'] && array_column($internal['tramos'], 'propio') === [false, false],
+        'El detalle distingue actividad y tramos ajenos');
+    $orderController->request = ['auth_user' => ['id' => 9, 'agenda' => true] + $reader];
+    $ownDetail = $orderController->show($orderId)->data;
+    $ownActivity = array_column($ownDetail['actividades'], null, 'idactividad')[$internalId];
+    verify($ownActivity['propio'] && array_column($ownActivity['tramos'], 'propio') === [true, true]
+        && !$ownDetail['horas_extra_pendientes'][0]['puede_dictaminar'], 'El detalle identifica los tramos propios del usuario actual');
     verify($response->code === 200 && $detail['costos']['real']['horas_extra'] === 1.0
         && $detail['horas_extra_pendientes'][0]['horas'] === 1.0 && $detail['horas_extra_pendientes'][0]['puede_dictaminar']
         && array_column($internal['tramos'], 'estatus_extra') === ['aprobada', 'pendiente']

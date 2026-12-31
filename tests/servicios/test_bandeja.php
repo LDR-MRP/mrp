@@ -1005,9 +1005,22 @@ try {
     $request = new Requests\Srv_agenda\DecisionExtraRequest();
     $request->validate();
     $approval = $request->all();
-    $fail($tramos->decideOvertime($heActivity, $approval, ['plantaid' => 99] + $coord), 403, 'HE-06 otra planta', $pdo->t);
-    $fail($tramos->decideOvertime($heActivity, $approval, ['id' => 21] + $coord), 403, 'HE-13 dictamen propio', $pdo->t);
-    $fail($tramos->decideOvertime($heActivity, $approval, $ana), 403, 'Sin Agenda u', $pdo->t);
+    foreach ([
+        [['plantaid' => 99] + $ana, 'Necesitas permiso de Agenda para registrar o aprobar horas extra.'],
+        [['plantaid' => 99, 'id' => 21] + $coord, 'La OT pertenece a otra planta.'],
+        [['id' => 21] + $coord, 'No puedes registrar ni aprobar horas extra de tus propios tramos.'],
+    ] as [$actor, $message]) {
+        $before = $pdo->t;
+        foreach ([
+            $tramos->decideOvertime($heActivity, $approval, $actor),
+            $tramos->correct($added['idtramo'], ['es_extra' => true, 'inicio' => $added['inicio'],
+                'fin' => $added['fin'], 'motivo' => 'Ajuste de jornada'], $actor),
+            $capture($heOrder, $heAppend, $append, $actor),
+        ] as $response) {
+            verify($response->code === 403 && $response->message === $message && $pdo->t === $before,
+                'D89: prioridad del mensaje de autorización y operación sin cambios');
+        }
+    }
     $fail($tramos->decideOvertime(9999, $approval, $coord), 404, 'Actividad inexistente', $pdo->t);
     $pdo->t['ordenes'][$heOrder]['estatus'] = 'liberada';
     $fail($flujo->close($heOrder, $coord), 409, 'HE-07 cierre pendiente', $pdo->t);

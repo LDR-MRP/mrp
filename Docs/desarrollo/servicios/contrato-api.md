@@ -257,7 +257,9 @@ Las rutas de esta sección usan `AuthMiddleware` y la base `/api/v1`. El éxito 
 
 El servidor cierra el tramo abierto y aplica los cambios en la misma transacción. Solo admite tramos propios de trabajo del ciclo actual. El corte debe conservar los extremos de un par normal y extra contiguos. Un tramo solo puede intervenir en un ajuste. Alterar una marca o corte de origen `coordinador` devuelve 422.
 
-**Agenda y Ejecución.** `POST /service-schedule/segments/{id}/correct` (O4) requiere `inicio`, `fin` y `motivo`. `PUT /service-orders/{id}/execution` (O6, `saveExecution`) mantiene el cuerpo de D87 y admite los campos nuevos en cada actividad de captura manual.
+**Agenda y Ejecución.** `GET /service-schedule/segments/review` con `SRV_AGENDA r` incluye los tramos de trabajo con marca vigente de hora extra y estado pendiente, además de los tramos por revisar y abiertos que superan el límite. Mantiene el alcance y el límite de 500 filas. El dictamen de horas extra se realiza por actividad en Costos.
+
+`POST /service-schedule/segments/{id}/correct` (O4) requiere `inicio`, `fin` y `motivo`. Agenda y Ejecución usan el mismo formulario. `PUT /service-orders/{id}/execution` (O6, `saveExecution`) mantiene el cuerpo de D87 y admite los campos nuevos en cada actividad de captura manual.
 
 ```json
 {"inicio":"2026-12-30 08:00:00","fin":"2026-12-30 18:00:00","motivo":"Ajuste de jornada","extra_desde":"16:00"}
@@ -272,7 +274,9 @@ El servidor cierra el tramo abierto y aplica los cambios en la misma transacció
 - Los extras que define el coordinador quedan aprobados con `origen_extra = coordinador`. Una corrección que conserva una extra aprobada mantiene su factor. Un traslape, un corte fuera del intervalo o una marca sobre un tramo distinto de trabajo devuelve 422. La operación se revierte completa.
 - El dictamen bloquea todos los pendientes de la actividad con `FOR UPDATE`, conserva el origen y congela el factor al aprobar. Un pendiente abierto o un dictamen sin pendientes devuelve 409. Las acciones del técnico sobre una actividad terminada devuelven 409. La OT cerrada o cancelada impide cambios. La planta ajena o la intervención del coordinador en sus propios tramos devuelve 403.
 
-**Detalle de OT.** `GET /service-orders/{id}` incluye `horas_extra_pendientes` con `idactividad`, `actividad`, `horas`, `tramos` y `puede_dictaminar`. Con extras aprobadas o pendientes, `costos.real.horas_extra` suma las aprobadas. Solo con `SRV_TARIFAS r` se incluye `costos.real.importe_horas_extra`, cadena decimal con el importe completo de las horas aprobadas. La mano de obra total sigue D62. El cierre con pendientes devuelve 409.
+**Detalle de OT.** `GET /service-orders/{id}` incluye `propio` en cada actividad y tramo. Es verdadero si su técnico coincide con el usuario de sesión. Ejecución ofrece Corregir con `SRV_AGENDA u` en tramos de trabajo ajenos y cerrados de OT abiertas. Oculta Agregar tramo en actividades propias.
+
+El detalle incluye `horas_extra_pendientes` con `idactividad`, `actividad`, `horas`, `tramos` y `puede_dictaminar`. Con extras aprobadas o pendientes, `costos.real.horas_extra` suma las aprobadas. Solo con `SRV_TARIFAS r` se incluye `costos.real.importe_horas_extra`, cadena decimal con el importe completo de las horas aprobadas. La mano de obra total sigue D62. El cierre con pendientes devuelve 409.
 
 ## Indicadores — costo real
 

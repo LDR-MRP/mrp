@@ -681,10 +681,11 @@ class Srv_ordenesService
             }
             $item['campos'] = $values[(int)$activity['idactividad']] ?? [];
             $item['materiales'] = $grouped[(int)$activity['idactividad']] ?? [];
+            $item['propio'] = (int)$item['tecnicoid'] === (int)$user['id'];
             $data['actividades'][] = $item;
         }
         $approved = [];
-        $data['actividades'] = $this->withWorkshop($id, $data['actividades'], $approved);
+        $data['actividades'] = $this->withWorkshop($id, $data['actividades'], $approved, (int)$user['id']);
         $data['horas_extra_pendientes'] = [];
         $canDecide = defined('SRV_AGENDA') && $this->policy->can($user, 'u', SRV_AGENDA)
             && (int)($user['plantaid'] ?? 0) > 0 && (int)$user['plantaid'] === (int)$order['plantaid']
@@ -694,9 +695,9 @@ class Srv_ordenesService
             if (!$pending) {
                 continue;
             }
-            $allowed = $canDecide && (int)$item['tecnicoid'] !== (int)$user['id'];
+            $allowed = $canDecide && !$item['propio'];
             foreach ($pending as $segment) {
-                $allowed = $allowed && $segment['fin'] !== null && (int)$segment['tecnicoid'] !== (int)$user['id'];
+                $allowed = $allowed && $segment['fin'] !== null && !$segment['propio'];
             }
             $data['horas_extra_pendientes'][] = ['idactividad' => $item['idactividad'], 'actividad' => $item['descripcion'],
                 'horas' => round(array_sum(array_column($pending, 'horas')), 2), 'tramos' => count($pending), 'puede_dictaminar' => $allowed];
@@ -751,7 +752,7 @@ class Srv_ordenesService
      * Agrega programación y tramos a cada actividad. Son informativos: si no se pueden leer, la OT
      * se devuelve sin esa sección.
      */
-    private function withWorkshop(int $id, array $activities, array &$approved): array
+    private function withWorkshop(int $id, array $activities, array &$approved, int $userId): array
     {
         $sections = [
             'programacion' => function () use ($id): array {
@@ -760,7 +761,7 @@ class Srv_ordenesService
                     $this->fields($row, 'idprogramacion ciclo tecnicoid tecnico idlugar lugar inicio fin'),
                     ['idprogramacion', 'ciclo', 'tecnicoid', 'idlugar']), $rows);
             },
-            'tramos' => function () use ($id, $activities, &$approved): array {
+            'tramos' => function () use ($id, $activities, &$approved, $userId): array {
                 $grouped = [];
                 $rates = array_column($activities, 'tarifa_hora', 'idactividad');
                 foreach ($this->tramos()->byOrder($id) as $row) {
@@ -773,6 +774,7 @@ class Srv_ordenesService
                     $grouped[(int)$row['idactividad']][] = $this->numbers($this->fields($row,
                         'idtramo ciclo tipo motivo motivo_detalle tecnicoid tecnico revision observaciones'), ['idtramo', 'ciclo', 'tecnicoid'])
                         + ['inicio' => $row['inicio_vigente'], 'fin' => $row['fin_vigente'],
+                            'propio' => (int)$row['tecnicoid'] === $userId,
                             'inicio_original' => $row['inicio'], 'fin_original' => $row['fin'],
                             'es_extra' => $extra, 'estatus_extra' => $extra ? ($row['estatus_extra'] ?? null) : null,
                             'origen_extra' => $extra ? ($row['origen_extra'] ?? null) : null,
@@ -819,8 +821,9 @@ class Srv_ordenesService
     private function order(int $id, array $user, bool $lock = false, bool $overtime = false): array
     {
         $order = $lock ? $this->ordenModel->getForUpdate($id) : $this->ordenModel->get($id);
-        if ($order && $overtime && !$this->policy->canView($user, $order)) {
-            throw new Exception('La OT está fuera de tu alcance.', 403);
+        if ($order && $overtime) {
+            Srv_tiemposService::checkCoordinatorAccess($this->policy, $user, $order);
+            return $order;
         }
         if (!$order || !$this->policy->canView($user, $order)) {
             throw new Exception('Orden no encontrada.', 404);

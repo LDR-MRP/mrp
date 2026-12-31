@@ -45,7 +45,7 @@ class Srv_tramoModel extends Mysql
         return $this->select(self::TRAMO . ' WHERE t.idtramo = ? AND t.estado != 0 LIMIT 1', [$id]);
     }
 
-    /** Marcados por revisar y tramos de trabajo abiertos desde antes de $openSince. */
+    /** Pendientes de revisión o de dictamen y trabajos abiertos desde antes de $openSince. */
     public function toReview(string $openSince, array $filters): array
     {
         $where = '';
@@ -58,7 +58,8 @@ class Srv_tramoModel extends Mysql
         }
         return $this->select_all(
             self::TRAMO . " WHERE t.estado != 0 AND o.estado != 0
-                AND (t.revision = 'por_revisar' OR (t.fin IS NULL AND t.tipo = 'trabajo' AND t.inicio < ?)){$where}
+                AND (t.revision = 'por_revisar' OR (t.fin IS NULL AND t.tipo = 'trabajo' AND t.inicio < ?)
+                    OR (" . self::EXTRA_PENDIENTE . ")){$where}
              ORDER BY t.inicio, t.idtramo LIMIT 500",
             $params
         );

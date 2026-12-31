@@ -83,7 +83,7 @@ class Srv_tramosService extends Srv_tallerService
     public function decideOvertime(int $activityId, array $payload, array $user): ServiceResponse
     {
         return $this->run(function () use ($activityId, $payload, $user): array {
-            $this->permission($user, 'u', SRV_AGENDA);
+            Srv_tiemposService::checkCoordinatorAccess($this->policy, $user);
             $activity = $this->tramoModel->activityOrder($activityId);
             $orderId = (int)($activity['idorden'] ?? 0);
             $order = $orderId ? $this->ordenModel->get($orderId) : false;
@@ -152,7 +152,11 @@ class Srv_tramosService extends Srv_tallerService
     private function change(int $id, array $user, Closure $operation, bool $overtime = false): ServiceResponse
     {
         return $this->run(function () use ($id, $user, $operation, $overtime): array {
-            $this->permission($user, 'u', SRV_AGENDA);
+            if ($overtime) {
+                Srv_tiemposService::checkCoordinatorAccess($this->policy, $user);
+            } else {
+                $this->permission($user, 'u', SRV_AGENDA);
+            }
             $segment = $this->segment($id, $user, $overtime);
             if ((int)$segment['tecnicoid'] === (int)$user['id']) {
                 throw new Exception('No puedes revisar ni corregir tus propios tramos.', 403);

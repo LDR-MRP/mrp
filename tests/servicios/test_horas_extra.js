@@ -16,7 +16,7 @@ class Control {
     constructor(attrs = {}) {
         this.attrs = {...attrs};
         this.store = {};
-        this.children = [];
+        this.childrenList = [];
         this.events = {};
         this.value = '';
         this[0] = {reset() {}};
@@ -44,14 +44,16 @@ class Control {
         this.value = value;
         return this;
     }
-    empty() { this.children = []; return this; }
-    append(...nodes) { this.children.push(...nodes.flat()); return this; }
+    empty() { this.childrenList = []; return this; }
+    append(...nodes) { this.childrenList.push(...nodes.flat()); return this; }
+    children() { return {eq: index => this.childrenList[index]}; }
+    addClass(name) { return this.toggleClass(name, true); }
     toggleClass(name, value) { this.attrs[name] = value; return this; }
     on(name, callback, delegated) { (this.events[name] ??= []).push(delegated || callback); return this; }
     trigger(name) { this.events[name].forEach(callback => callback({preventDefault() {}, currentTarget: this})); }
     find(selector) { return $(selector); }
-    each(callback) { this.children.forEach((node, index) => callback(index, node)); }
-    all() { return [this, ...this.children.filter(node => node instanceof Control).flatMap(node => node.all())]; }
+    each(callback) { this.childrenList.forEach((node, index) => callback(index, node)); }
+    all() { return [this, ...this.childrenList.filter(node => node instanceof Control).flatMap(node => node.all())]; }
 }
 const nodes = new Map();
 const document = {getElementById() {}, createTextNode: value => value};
@@ -65,7 +67,7 @@ function $(selector, attrs) {
 const requests = [];
 const alerts = [];
 const permissions = new Set(['bandeja:u', 'agenda:u', 'tarifas:r']);
-const context = vm.createContext({$, document, bootstrap: {Modal: {getOrCreateInstance: () => ({show() {}})}},
+const context = vm.createContext({$, document, bootstrap: {Modal: {getOrCreateInstance: () => ({show() {}}), getInstance: () => ({hide() {}})}},
     MODS: {SRV_BANDEJA: 'bandeja', SRV_AGENDA: 'agenda', SRV_TARIFAS: 'tarifas', SRV_ORDENES: 'ordenes'},
     Sys_Core: {
         Config: {baseUrl: '/mrp'},
@@ -137,11 +139,66 @@ check(last().payload.extra_desde === '16:00' && !('es_extra' in last().payload),
 order.data = {estatus: 'en_proceso'};
 order.id = 1;
 order.bind();
+const work = {...normal, tipo: 'trabajo', ciclo: 1, propio: false, tecnicoid: 21, inicio_original: normal.inicio, fin_original: normal.fin};
+const activity = {idactividad: 5, descripcion: 'Pintar', tecnicoid: 21, tipo_ejecutor: 'tecnico', fecha_fin: normal.fin,
+    tramos: [work], captura_tiempos_pendiente: false, propio: false};
+const workshop = (...tramos) => {
+    const row = new Control();
+    order.renderWorkshop(row, {...activity, tramos}, new Control());
+    return row.all();
+};
+const corrections = nodes => nodes.filter(node => node.attr('type') === 'button' && node.text() === 'Corregir');
+const visible = workshop(work, {...work, idtramo: 2, propio: true}, {...work, idtramo: 3, tipo: 'pausa'});
+check(corrections(visible).length === 1 && visible.some(node => String(node.text()).endsWith('Para cambiarlos, usa Corregir en cada tramo.')),
+    'Solo se ofrece corregir el trabajo cerrado ajeno');
+const hidden = (segment, label) => {
+    const nodes = workshop(segment);
+    check(!corrections(nodes).length && nodes.some(node => String(node.text()).endsWith('Para cambiarlos, corrige el tramo en la agenda.')), label);
+};
+permissions.delete('agenda:u');
+hidden(work, 'Sin Agenda u se conserva la nota anterior');
+permissions.add('agenda:u');
+hidden({...work, fin: null}, 'Tramo abierto');
+hidden({...work, tipo: 'pausa'}, 'Pausa');
+hidden({...work, tipo: 'en_proceso'}, 'Espera');
+hidden({...work, propio: true}, 'Tramo propio');
+for (const status of ['finalizada', 'cancelada']) {
+    order.data.estatus = status;
+    hidden(work, 'OT ' + status);
+}
+order.data.estatus = 'en_proceso';
+corrections(visible)[0].trigger('click');
+check($('#motivo-inicio').val() === '2026-12-30T08:00:00' && $('#motivo-fin').val() === '2026-12-30T16:30:00',
+    'La OT utiliza las fechas vigentes del mismo formulario de Agenda');
+$('#motivo-fin').val('2026-12-30T18:00');
+$('#motivo-texto').val('  Ajuste de jornada  ');
+order.correction.fields.$cut.val('16:00').trigger('input');
+$('#form-motivo').trigger('submit');
+check(last().url.endsWith('/service-schedule/segments/1/correct') && (last().method ?? 'POST') === 'POST'
+    && last().payload.inicio === normal.inicio && last().payload.fin === '2026-12-30 18:00:00'
+    && last().payload.motivo === 'Ajuste de jornada' && last().payload.extra_desde === '16:00'
+    && !('es_extra' in last().payload), 'HE-08 corrección con corte desde la OT');
+let reloads = 0;
+order.load = () => { reloads++; };
+last().onDone();
+check(reloads === 1 && order.correction === null, 'Recargar la OT tras guardar');
+corrections(workshop(work))[0].trigger('click');
+order.correction.fields.$mark.prop('checked', true).trigger('change');
+$('#form-motivo').trigger('submit');
+check(last().payload.es_extra && !('extra_desde' in last().payload), 'Corrección del tramo completo');
+const pendingWork = {...work, es_extra: true, estatus_extra: 'pendiente', revision: 'no_requiere'};
+agenda.loadSegments();
+last().onSuccess({data: [pendingWork]});
+const review = $('#ag-tramos').all();
+check(review.some(node => node.text() === 'Hora extra · pendiente') && corrections(review).length === 1
+    && !review.some(node => node.text() === 'Aprobar'), 'Agenda diferencia el dictamen de la revisión ordinaria');
+const ownCapture = new Control();
+order.manualCaptureButton(ownCapture, {...activity, propio: true}, true);
+check(!ownCapture.childrenList.length, 'No ofrecer Agregar tramo al técnico de la actividad');
 const capture = new Control();
-order.manualCaptureButton(capture, {idactividad: 5, tecnicoid: 21, tipo_ejecutor: 'tecnico', fecha_fin: normal.fin,
-    tramos: [{...normal, ciclo: 1}], captura_tiempos_pendiente: false}, true);
-check(capture.children[0].text() === 'Agregar tramo', 'O6 permite agregar a una actividad terminada');
-capture.children[0].trigger('click');
+order.manualCaptureButton(capture, activity, true);
+check(capture.childrenList[0].text() === 'Agregar tramo', 'O6 permite agregar a una actividad terminada');
+capture.childrenList[0].trigger('click');
 const form = $('#form-captura-tiempos');
 for (const [name, value] of [['fecha_inicio', '2026-12-30T16:30'], ['fecha_fin', '2026-12-30T18:00']]) {
     const input = new Control().val(value);
@@ -167,7 +224,7 @@ check(last().payload.actividades[0].extra_desde === '17:00' && !('es_extra' in l
 const provider = new Control();
 permissions.add('ordenes:w');
 order.manualCaptureButton(provider, {idactividad: 6, tipo_ejecutor: 'proveedor'}, true);
-provider.children[0].trigger('click');
+provider.childrenList[0].trigger('click');
 form.trigger('submit');
 check(!('es_extra' in last().payload.actividades[0]) && !('extra_desde' in last().payload.actividades[0]),
     'El proveedor conserva su captura sin horas extra');
@@ -177,7 +234,7 @@ const real = {mano_obra: 1200, horas_extra: 2, total: 1200};
 permissions.delete('tarifas:r');
 order.data = {costos: {real}, horas_extra_pendientes: [pending]};
 order.renderCosts();
-const labor = () => $('#ot-costos').children[0].children[2].all().map(node => node.text()).filter(Boolean);
+const labor = () => $('#ot-costos').childrenList[0].childrenList[2].all().map(node => node.text()).filter(Boolean);
 check(labor().join('|') === '$1,200.00|incluye 2 h extra', 'HE-10 sin importe de extras con lectura de OT');
 const block = $('#ot-extra-pendientes');
 check(block.all().some(node => node.text()?.includes('<Pintar>')), 'Actividad como texto');
@@ -197,7 +254,7 @@ order.data.costos.real = {...real, importe_horas_extra: '400.00'};
 order.renderCosts();
 check(labor()[0] === indicator.money('1200.00') && labor()[1] === 'incluye 2 h extra ($400.00)',
     'HE-11 importe incluido en la mano de obra del indicador');
-check($('#ot-costos').children[3].children[2].all().at(-1).text() === '$1,200.00', 'HE-11 el total no duplica los extras');
+check($('#ot-costos').childrenList[3].childrenList[2].all().at(-1).text() === '$1,200.00', 'HE-11 el total no duplica los extras');
 order.showError({status: 409, responseJSON: {message: 'Resuelve las horas extra pendientes antes de cerrar la OT.'}});
 check(alerts.at(-1)[0].includes('Costos'), 'HE-07 mensaje de cierre con pendientes');
 

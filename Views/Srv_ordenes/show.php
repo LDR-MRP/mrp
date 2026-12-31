@@ -95,6 +95,7 @@
         </aside>
     </div>
     <?php require __DIR__ . '/partials/modales.php'; ?>
+    <?php require __DIR__ . '/../Srv_agenda/partials/modal_motivo.php'; ?>
 </section>
 </div></div></div>
 <script defer src="<?= media(); ?>/js/modulos/servicios/fechas.js?v=<?= time(); ?>"></script>
