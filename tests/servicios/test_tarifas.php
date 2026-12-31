@@ -154,11 +154,13 @@ require_once "$root/Requests/Srv_catalogos/BaseCatalogoRequest.php";
 require_once "$root/Requests/Srv_catalogos/EstadoRequest.php";
 require_once "$root/Requests/Srv_tarifas/TarifaRequest.php";
 require_once "$root/Requests/Srv_tarifas/HorasPeriodoRequest.php";
+require_once "$root/Requests/Srv_tarifas/FactorExtraRequest.php";
 
 class TarifaPolicy extends Srv_permisosService
 {
     public function can(array $user, string $permiso, ?int $modulo = null): bool {
-        return $modulo === SRV_TARIFAS && ($user['tarifas'] ?? false);
+        return $modulo === SRV_TARIFAS && ($user['tarifas'] ?? false)
+            && (!isset($user['permiso_tarifas']) || $user['permiso_tarifas'] === $permiso);
     }
 }
 class OtVisibilityPolicy extends Srv_permisosService
@@ -175,10 +177,12 @@ class OtVisibilityPolicy extends Srv_permisosService
 class TarifaFake extends Srv_tarifaModel
 {
     public bool $failVersion = false;
+    public bool $failFactorAudit = false;
     public function __construct(private IntegracionPDO $db) {
         $db->t['tarifas'] = [];
         $db->t['versiones'] = [];
         $db->t['audit'] = [];
+        $db->t['factor'] = '2.00';
         $db->t['periodos'] = [
             1 => ['idperiodo' => 1, 'horas' => '48.00', 'estado' => 2],
             2 => ['idperiodo' => 2, 'horas' => '96.00', 'estado' => 2],
@@ -209,6 +213,22 @@ class TarifaFake extends Srv_tarifaModel
         $id = count($this->db->t['versiones']) + 1;
         $this->db->t['versiones'][] = $row + ['idhistorial_tarifa' => $id, 'estado_tarifa' => $row['estado'], 'accion' => $action];
         return $id;
+    }
+    public function select(string $query, array $arrValues): array|false
+    {
+        self::record($query, $arrValues);
+        return isset($this->db->t['factor']) ? ['valor' => $this->db->t['factor']] : false;
+    }
+    public function update(string $query, array $arrValues): bool
+    {
+        self::record($query, $arrValues);
+        $this->db->t['factor'] = $arrValues[0];
+        return true;
+    }
+    public function logAudit(int $resourceId, AuditAction $action, ?string $comment = '', ?int $userId = null): bool
+    {
+        $this->db->t['audit'][] = [$this->getTableName(), $resourceId, $action->value, $comment, $userId];
+        return !$this->failFactorAudit;
     }
     public function updateHours(int $period, string $hours, int $actor): bool {
         $this->db->t['periodos'][$period]['horas'] = $hours;
@@ -429,6 +449,38 @@ try {
     $controller->request = ['auth_user' => $authorized];
     (new ReflectionProperty(Controllers\Api\V1\Srv_tarifasController::class, 'service'))->setValue($controller, $rates);
     $_GET = [];
+    $controller->request = ['auth_user' => ['permiso_tarifas' => 'r'] + $authorized];
+    verify($controller->overtimeFactor()->data === ['factor' => '2.00']
+        && Mysql::$lastParams === ['SRV_HE_FACTOR'], 'Factor de horas extra por clave');
+    $_POST = ['factor' => '3.00'];
+    verify($controller->updateOvertimeFactor()->code === 403 && $db->t['factor'] === '2.00', 'Lectura sin edición');
+    $controller->request = ['auth_user' => ['permiso_tarifas' => 'u'] + $authorized];
+    verify($controller->overtimeFactor()->code === 403, 'Edición sin permiso de lectura');
+    foreach (['1.00', '5.01', '2.001', '2.0', '2', 2.0, null] as $invalidFactor) {
+        $_POST = ['factor' => $invalidFactor];
+        verify($controller->updateOvertimeFactor()->code === 422 && $db->t['factor'] === '2.00', 'Factor inválido');
+    }
+    $previousTable = $model->getTableName();
+    foreach (['1.01', '5.00', '3.00'] as $factor) {
+        $_POST = ['factor' => $factor];
+        verify($controller->updateOvertimeFactor()->data === ['factor' => $factor]
+            && $db->t['factor'] === $factor && Mysql::$lastParams === [$factor, 7, 'SRV_HE_FACTOR']
+            && str_ends_with(Mysql::$queries[count(Mysql::$queries) - 2], ' FOR UPDATE'), 'Cambio de factor bajo bloqueo');
+    }
+    verify(end($db->t['audit']) === ['srv_cat_parametros', 0, AuditAction::UPDATED->value, 'SRV_HE_FACTOR: 5.00 a 3.00', 7],
+        'Auditoría del cambio de factor');
+    verify($model->getTableName() === $previousTable, 'Restaura la tabla tras auditar el factor');
+    $before = $db->t;
+    verify($controller->updateOvertimeFactor()->code === 200 && $db->t === $before, 'Repetir el factor no duplica auditoría');
+    $model->failFactorAudit = true;
+    $_POST = ['factor' => '2.00'];
+    verify($controller->updateOvertimeFactor()->code === 500 && $db->t === $before && !$db->inTransaction(),
+        'Reversión del cambio si falla auditoría');
+    verify($model->getTableName() === $previousTable, 'Restaura la tabla si falla la auditoría del factor');
+    $model->failFactorAudit = false;
+    unset($db->t['factor']);
+    verify($controller->updateOvertimeFactor()->code === 404 && !$db->inTransaction(), 'Parámetro ausente');
+    $controller->request = ['auth_user' => $authorized];
     $_POST = ['tecnicoid' => 3, 'idperiodo' => 1, 'salario_neto' => '2400.00'];
     verify($controller->store()->code === 201 && $model->find(3)['tarifa_hora'] === '50.0000', 'Alta por controlador');
     $_POST = ['idperiodo' => 2, 'salario_neto' => '7777.77'];

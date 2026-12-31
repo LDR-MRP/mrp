@@ -83,21 +83,35 @@ class Srv_tiemposService
             return;
         }
         $activity = $this->alcanceModel->getActivity($orderId, $activityId);
+        $overtime = !empty($totals['tiene_extra_aprobada']) ? $this->tramoModel->approvedOvertime($activityId) : [];
         $values = [
             'fecha_inicio' => $totals['inicio'],
             'fecha_fin' => (int)$totals['abiertos'] > 0 ? null : $totals['fin'],
-        ] + self::activityCost($activity, (int)$totals['segundos_trabajo']);
+        ] + self::activityCost($activity, (int)$totals['segundos_trabajo'], $overtime);
         $this->persisted($this->alcanceModel->updateActivity($orderId, $activityId, $values, $userId));
     }
 
-    /** Solo cálculo. El recargo de horas extra se incorporará aquí por actividad (D89). */
-    public static function activityCost(array $activity, int $seconds): array
+    /** D89. El total incluye todos los tramos de trabajo. Solo los extras aprobados llevan factor. */
+    public static function activityCost(array $activity, int $seconds, array $overtime = []): array
     {
         $values = ['horas_reales' => round($seconds / 3600, 2)];
-        if (isset($activity['tarifa_hora'])) {
+        if (!isset($activity['tarifa_hora'])) {
+            return $values;
+        }
+        if (!$overtime) {
             $values['costo_real'] = Srv_tarifasService::calculateActivityCost(
                 (string)$values['horas_reales'], (string)$activity['tarifa_hora']);
+            return $values;
         }
+
+        // Cada grupo ya está incluido una vez en el total. Se añade solo su recargo.
+        $weightedSeconds = (string)$seconds;
+        foreach ($overtime as $group) {
+            $surcharge = bcsub($group['factor_extra'], '1', 2);
+            $weightedSeconds = bcadd($weightedSeconds, bcmul((string)$group['segundos'], $surcharge, 2), 2);
+        }
+        $amount = bcmul($weightedSeconds, (string)$activity['tarifa_hora'], 6);
+        $values['costo_real'] = Srv_tarifasService::halfUp(bcdiv($amount, '3600', 3), 2);
         return $values;
     }
 

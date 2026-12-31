@@ -11,6 +11,12 @@ class Srv_tramoModel extends Mysql
     private const VIGENTE = 'LEFT JOIN srv_tra_tramo_correcciones c ON c.idcorreccion =
             (SELECT MAX(x.idcorreccion) FROM srv_tra_tramo_correcciones x WHERE x.idtramo = t.idtramo)';
 
+    private const SEGUNDOS = 'TIMESTAMPDIFF(SECOND, COALESCE(c.inicio_nuevo, t.inicio), COALESCE(c.fin_nuevo, t.fin))';
+
+    private const EXTRA_APROBADA = "t.tipo = 'trabajo' AND t.fin IS NOT NULL
+        AND COALESCE(c.es_extra_nuevo, t.es_extra) = 1 AND t.estatus_extra = 'aprobada'
+        AND t.factor_extra IS NOT NULL";
+
     private const TRAMO =
         "SELECT t.*, COALESCE(c.inicio_nuevo, t.inicio) AS inicio_vigente, COALESCE(c.fin_nuevo, t.fin) AS fin_vigente,
                 a.descripcion AS actividad, o.folio, o.estatus, o.plantaid, o.usuarioid,
@@ -91,11 +97,21 @@ class Srv_tramoModel extends Mysql
         return $this->select(
             "SELECT COUNT(*) AS tramos, COALESCE(SUM(t.fin IS NULL), 0) AS abiertos,
                     MIN(COALESCE(c.inicio_nuevo, t.inicio)) AS inicio, MAX(COALESCE(c.fin_nuevo, t.fin)) AS fin,
-                    COALESCE(SUM(IF(t.tipo = 'trabajo' AND t.fin IS NOT NULL,
-                        TIMESTAMPDIFF(SECOND, COALESCE(c.inicio_nuevo, t.inicio), COALESCE(c.fin_nuevo, t.fin)), 0)), 0) AS segundos_trabajo
+                    MAX(IF(" . self::EXTRA_APROBADA . ", 1, 0)) AS tiene_extra_aprobada,
+                    COALESCE(SUM(IF(t.tipo = 'trabajo' AND t.fin IS NOT NULL, " . self::SEGUNDOS . ", 0)), 0) AS segundos_trabajo
              FROM srv_tra_tramos t INNER JOIN srv_tra_actividades a ON a.idactividad = t.idactividad AND a.tipo_ejecutor = 'tecnico' " . self::VIGENTE . '
              WHERE t.idactividad = ? AND t.estado != 0' . ($cycle === null ? '' : ' AND t.ciclo = ?'),
             $cycle === null ? [$activityId] : [$activityId, $cycle]
+        );
+    }
+
+    public function approvedOvertime(int $activityId): array
+    {
+        return $this->select_all(
+            'SELECT t.factor_extra, SUM(' . self::SEGUNDOS . ') AS segundos
+             FROM srv_tra_tramos t ' . self::VIGENTE . '
+             WHERE t.idactividad = ? AND t.estado != 0 AND ' . self::EXTRA_APROBADA . '
+             GROUP BY t.factor_extra', [$activityId]
         );
     }
 

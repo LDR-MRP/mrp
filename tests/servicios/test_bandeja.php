@@ -196,6 +196,7 @@ class TramoFake extends Srv_tramoModel
             foreach ($this->pdo->t['correcciones'] as $row) { if ($row['idtramo'] === $id) { $c = $row; } }
             $o = $this->pdo->t['ordenes'][$t['idorden']];
             $row = $t + ['inicio_vigente' => $c['inicio_nuevo'] ?? $t['inicio'], 'fin_vigente' => $c['fin_nuevo'] ?? $t['fin'], 'tecnico' => 'T',
+                'es_extra_vigente' => $c['es_extra_nuevo'] ?? $t['es_extra'] ?? 0,
                 'actividad' => $this->pdo->t['actividades'][$t['idactividad']]['descripcion'], 'folio' => $o['folio'], 'estatus' => $o['estatus'],
                 'plantaid' => $o['plantaid'], 'usuarioid' => 1];
             if ($filter($row)) { $rows[] = $row; }
@@ -224,9 +225,26 @@ class TramoFake extends Srv_tramoModel
         $rows = $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && ($cycle === null || $t['ciclo'] === $cycle));
         $ends = array_filter(array_column($rows, 'fin_vigente'));
         return ['tramos' => count($rows), 'abiertos' => count(array_filter($rows, fn(array $t): bool => $t['fin'] === null)),
+            'tiene_extra_aprobada' => (bool)array_filter($rows, self::isApprovedOvertime(...)),
             'inicio' => $rows ? min(array_column($rows, 'inicio_vigente')) : null, 'fin' => $ends ? max($ends) : null,
             'segundos_trabajo' => array_sum(array_map(fn(array $t): int => $t['tipo'] === 'trabajo' && $t['fin'] !== null
                 ? strtotime($t['fin_vigente']) - strtotime($t['inicio_vigente']) : 0, $rows))];
+    }
+    private static function isApprovedOvertime(array $row): bool
+    {
+        return $row['tipo'] === 'trabajo' && $row['fin'] !== null && $row['es_extra_vigente']
+            && ($row['estatus_extra'] ?? null) === 'aprobada' && isset($row['factor_extra']);
+    }
+    public function approvedOvertime(int $activityId): array
+    {
+        $rows = $this->rows(fn(array $t): bool => $t['idactividad'] === $activityId && self::isApprovedOvertime($t));
+        $groups = [];
+        foreach ($rows as $row) {
+            $factor = $row['factor_extra'];
+            $groups[$factor] ??= ['factor_extra' => $factor, 'segundos' => 0];
+            $groups[$factor]['segundos'] += Srv_tiemposService::seconds($row['inicio_vigente'], $row['fin_vigente']);
+        }
+        return array_values($groups);
     }
     /** Aplica los mismos índices únicos que srv_005. */
     public function create(array $data, string $now, int $userId): int
@@ -249,7 +267,10 @@ class TramoFake extends Srv_tramoModel
     public function setReview(int $id, string $review, string $now, int $userId): bool
     { $this->pdo->t['tramos'][$id]['revision'] = $review; return true; }
     public function addCorrection(int $id, array $previous, array $new, string $reason, string $now, int $userId): int
-    { return $this->pdo->add('correcciones', 'idcorreccion', ['idtramo' => $id, 'inicio_nuevo' => $new['inicio'], 'fin_nuevo' => $new['fin']]); }
+    {
+        return $this->pdo->add('correcciones', 'idcorreccion', ['idtramo' => $id, 'inicio_nuevo' => $new['inicio'],
+            'fin_nuevo' => $new['fin'], 'es_extra_nuevo' => $new['es_extra'] ?? null]);
+    }
 }
 class BandejaFake extends Srv_bandejaModel
 {
@@ -332,6 +353,65 @@ try {
         return $response->data;
     };
     $fail = fn(ServiceResponse $response, int $code, string $case, array $before): mixed => $expect($response, $code, $case, $before);
+
+    // D89. Sin extras se conserva el redondeo histórico de horas antes de multiplicar.
+    foreach ([0, 1, 18, 3599, 3601, 5400, 86399] as $seconds) {
+        $hours = round($seconds / 3600, 2);
+        $expected = ['horas_reales' => $hours, 'costo_real' => Srv_tarifasService::calculateActivityCost((string)$hours, '48.0769')];
+        verify(Srv_tiemposService::activityCost(['tarifa_hora' => '48.0769'], $seconds) === $expected,
+            "D89: costo histórico sin extras para {$seconds} segundos");
+    }
+    $fraction = Srv_tiemposService::activityCost(['tarifa_hora' => '1.0000'], 36,
+        [['factor_extra' => '2.00', 'segundos' => 9], ['factor_extra' => '3.00', 'segundos' => 9]]);
+    verify($fraction === ['horas_reales' => 0.01, 'costo_real' => '0.02'], 'D89: 0.0175 se redondea una vez por actividad');
+    $half = Srv_tiemposService::activityCost(['tarifa_hora' => '1.0000'], 9, [['factor_extra' => '2.00', 'segundos' => 9]]);
+    verify($half['costo_real'] === '0.01', 'D89: medio centavo exacto se redondea hacia arriba');
+
+    $pdo->beginTransaction();
+    $extraOrder = $order('en_proceso');
+    $extraActivity = $activity($extraOrder, 21, ['tarifa_hora' => '100.0000']);
+    foreach ([null, 'pendiente', 'rechazada', 'aprobada', 'aprobada', 'aprobada'] as $offset => $status) {
+        $start = sprintf('2026-12-17 %02d:00:00', 8 + $offset);
+        $end = sprintf('2026-12-17 %02d:00:00', 9 + $offset);
+        $segmentId = $tramoModel->createClosed(['idorden' => $extraOrder, 'idactividad' => $extraActivity, 'ciclo' => 1,
+            'tecnicoid' => 21, 'inicio' => $start, 'fin' => $end, 'es_extra' => (int)($status !== null),
+            'estatus_extra' => $status, 'factor_extra' => $status === 'aprobada' ? ($offset === 5 ? '3.00' : '2.00') : null], $end, 21);
+    }
+    $tiempos->refresh($extraOrder, $extraActivity, 7);
+    $measured = $alcance->getActivity($extraOrder, $extraActivity);
+    verify($measured['horas_reales'] === 6.0 && $measured['costo_real'] === '1000.00',
+        'D89: 3 h normales, 2 h con factor 2 y 1 h con factor 3, sin duplicar horas');
+    $last = $tramoModel->find($segmentId);
+    $tramoModel->addCorrection($segmentId, $last, ['es_extra' => 0] + $last, 'Quitar marca', $end, 7);
+    $tiempos->refresh($extraOrder, $extraActivity, 7);
+    verify($tramoModel->find($segmentId)['es_extra'] === 1
+        && $alcance->getActivity($extraOrder, $extraActivity)['costo_real'] === '800.00',
+        'D89: la corrección quita la marca sin alterar el tramo original');
+    $pdo->t['tramos'][$segmentId]['factor_extra'] = null;
+    $tramoModel->addCorrection($segmentId, $last, ['es_extra' => 1] + $last, 'Restaurar marca', $end, 7);
+    verify($tramoModel->approvedOvertime($extraActivity) === [['factor_extra' => '2.00', 'segundos' => 7200]],
+        'D89: un aprobado sin factor queda fuera de los grupos');
+    $pdo->rollBack();
+
+    $realModel = new class extends Srv_tramoModel {
+        public function select(string $query, array $arrValues = []): array
+        {
+            parent::select($query, $arrValues);
+            return ['tramos' => 0];
+        }
+    };
+    $realModel->totals($extraActivity);
+    [$totalsSql] = end(Mysql::$queries);
+    $realModel->approvedOvertime($extraActivity);
+    [$groupSql, $params] = end(Mysql::$queries);
+    foreach ([$totalsSql, $groupSql] as $sql) {
+        verify(str_contains($sql, 'COALESCE(c.es_extra_nuevo, t.es_extra) = 1')
+            && str_contains($sql, 't.factor_extra IS NOT NULL'), 'D89: marca vigente y factor obligatorio');
+    }
+    verify($params === [$extraActivity] && str_contains($groupSql, "t.estatus_extra = 'aprobada'")
+        && str_contains($groupSql, 't.fin IS NOT NULL') && str_contains($groupSql, 'GROUP BY t.factor_extra')
+        && str_contains($groupSql, 'c.inicio_nuevo') && str_contains($groupSql, 'c.fin_nuevo'),
+        'D89: solo trabajo aprobado y cerrado con horario vigente, agrupado por factor');
 
     // --- Dos tiempos por actividad: horas hombre y tiempo de la actividad ---
     $o1 = $order('en_proceso');

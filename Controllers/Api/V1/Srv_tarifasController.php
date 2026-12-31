@@ -3,6 +3,7 @@ namespace Controllers\Api\V1;
 
 use Requests\Srv_tarifas\TarifaRequest;
 use Requests\Srv_tarifas\HorasPeriodoRequest;
+use Requests\Srv_tarifas\FactorExtraRequest;
 use Requests\Srv_catalogos\EstadoRequest;
 
 class Srv_tarifasController
@@ -51,6 +52,18 @@ class Srv_tarifasController
     public function updatePeriod(int $id)
     {
         return $this->respond('u', fn(array $data) => $this->rates()->updatePeriod($id, $data, $this->request['auth_user']), fn() => new HorasPeriodoRequest());
+    }
+
+    public function overtimeFactor()
+    {
+        return $this->respond('r', fn() => $this->rates()->overtimeFactor($this->request['auth_user']));
+    }
+
+    public function updateOvertimeFactor()
+    {
+        return $this->respond('u',
+            fn(array $data) => $this->rates()->updateOvertimeFactor($data, $this->request['auth_user']),
+            fn() => new FactorExtraRequest());
     }
 
     private function rates(): \Srv_tarifasService
